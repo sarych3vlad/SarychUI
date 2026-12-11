@@ -13,6 +13,13 @@ local tooltipRefreshRequested = false
 -- Ignore raw modifier reads briefly after load (Windows /reload Alt stick).
 local ignoreUntil = 0
 local lastModifierEvent = 0
+local function CallSubscriber(callback, pressed)
+	local ok, err = pcall(callback, pressed)
+	if not ok and type(geterrorhandler) == "function" then
+		local handler = geterrorhandler()
+		if type(handler) == "function" then pcall(handler, err) end
+	end
+end
 
 local function TryRefreshContext(ctx)
 	if not ctx or not ctx.tooltip or not ctx.tooltip:IsShown() or type(ctx.refresh) ~= "function" then
@@ -46,7 +53,7 @@ local function NotifyCallbacks(pressed)
 	notifyingCallbacks = true
 	for _, callback in pairs(altCallbacks) do
 		if type(callback) == "function" then
-			callback(pressed)
+			CallSubscriber(callback, pressed)
 		end
 	end
 	notifyingCallbacks = false
@@ -140,6 +147,9 @@ updateFrame:SetScript("OnUpdate", function(self, elapsed)
 end)
 
 function AltMode:Initialize()
+	eventFrame:RegisterEvent("MODIFIER_STATE_CHANGED")
+	eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+	eventFrame:RegisterEvent("PLAYER_LOGIN")
 	updateFrame:Show()
 	ignoreUntil = (GetTime and GetTime() or 0) + 1.25
 	SetAltPressed(false, true)
@@ -147,6 +157,10 @@ end
 
 function AltMode:Shutdown()
 	updateFrame:Hide()
+	eventFrame:UnregisterAllEvents()
+	if self._syncDelayFrame then self._syncDelayFrame:Hide() end
+	notifyingCallbacks, tooltipRefreshRequested = false, false
+	isAltPressed = false
 	wipe(altCallbacks)
 end
 
@@ -154,7 +168,7 @@ function AltMode:RegisterCallback(moduleName, callback)
 	if type(callback) == "function" then
 		altCallbacks[moduleName] = callback
 		-- Sync new subscriber to current state immediately.
-		callback(isAltPressed)
+		CallSubscriber(callback, isAltPressed)
 	end
 end
 

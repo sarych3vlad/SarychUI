@@ -39,6 +39,7 @@ focuserBox = {
 						desc = "ui.focus_target_settings_f315d58d",
 						order = 1,
 						inline = true,
+						suiHeaderToggleKey = "enableFocuser",
 						args = {
 							enableFocuser = {
 								type = "toggle",

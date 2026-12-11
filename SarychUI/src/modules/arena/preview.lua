@@ -257,7 +257,7 @@ local function TickPreviewCooldown(btn)
 	end
 end
 
-local function MakeRow(parent, sample)
+local function MakeArenaBase(parent, sample)
 	local row = CreateFrame("Frame", nil, parent, nil, "arena.preview:4")
 	row:SetSize(ROW_W, ROW_H)
 
@@ -334,6 +334,13 @@ local function MakeRow(parent, sample)
 	row.name = name
 	row.nameR, row.nameG, row.nameB, row.nameA = name:GetTextColor()
 
+	return row
+end
+
+local function MakeRow(parent, sample)
+	local row = MakeArenaBase(parent, sample)
+	local portrait, health, mana = row.portrait, row.health, row.mana
+	local chrome, name = row.chrome, row.name
 	local trinket = MakeIcon(row, "Interface\\Icons\\inv_jewelry_trinketpvp_02")
 	trinket:SetPoint("LEFT", row, "RIGHT", 2, -2)
 	trinket._remain = 45
@@ -1250,17 +1257,8 @@ SarychUI.ArenaNumbersPreview = MakeBucket("ArenaNumbersPreview")
 local NumbersPreview = SarychUI.ArenaNumbersPreview
 NumbersPreview._activeKey = nil
 
-local NP_PLATE_W = 88
-local NP_PLATE_H = 7
-local NP_PLATE_ROW_H = 20
-local NP_ACTIVE = { 1, 0.82, 0.2, 1 }
-local NP_SAMPLES = {
-	{ name = SarychUI:T("ui.options_4c5f0585f4"), class = "WARRIOR", hp = 0.82, mana = 0.35 },
-	{ name = SarychUI:T("ui.options_73b4a59c4e"), class = "PRIEST", hp = 0.61, mana = 0.78 },
-	{ name = SarychUI:T("ui.options_b9a2d8a9c3"), class = "MAGE", hp = 0.44, mana = 0.92 },
-}
-local NP_CONTENT_H = 24 + #NP_SAMPLES * NP_PLATE_ROW_H + 5 + 12 + 9
-local NP_PREVIEW_H = NP_CONTENT_H + 16
+local NP_SAMPLE = { name = SarychUI:T("ui.options_4c5f0585f4"), class = "WARRIOR", hp = 0.82, mana = 0.35 }
+local NP_PREVIEW_H = 150
 
 function NumbersPreview:SetActiveKey(key)
 	self._activeKey = key
@@ -1289,190 +1287,143 @@ local function NumbersLiveFlag(key, fallback)
 	return v == 1 or v == true
 end
 
-local function MakeMiniPlate(parent, sample, index)
-	local f = CreateFrame("Frame", nil, parent, nil, "arena.preview:21")
-	f:SetSize(NP_PLATE_W, NP_PLATE_ROW_H)
-
-	local nameFs = f:CreateFontString(nil, "OVERLAY")
-	nameFs:SetFont(STANDARD_TEXT_FONT, 10)
-	nameFs:SetPoint("TOP", f, "TOP", 0, -1)
-	nameFs:SetTextColor(1, 1, 1)
-	f.nameFs = nameFs
-
-	local plate = CreateFrame("Frame", nil, f, nil, "arena.preview:22")
-	plate:SetSize(NP_PLATE_W, NP_PLATE_H)
-	plate:SetPoint("BOTTOM", 0, 0)
-	plate:SetFrameLevel((f:GetFrameLevel() or 1) + 1)
-
-	local edge = plate:CreateTexture(nil, "BACKGROUND")
-	edge:SetPoint("TOPLEFT", -1, 1)
-	edge:SetPoint("BOTTOMRIGHT", 1, -1)
-	edge:SetTexture("Interface\\Buttons\\WHITE8X8")
-	edge:SetVertexColor(0, 0, 0, 0.85)
-
-	local bar = plate:CreateTexture(nil, "ARTWORK")
-	bar:SetPoint("TOPLEFT")
-	bar:SetPoint("BOTTOMLEFT")
-	bar:SetWidth(NP_PLATE_W * (sample.hp or 0.7))
-	local colors = RAID_CLASS_COLORS and RAID_CLASS_COLORS[sample.class]
-	if colors then
-		bar:SetTexture("Interface\\Buttons\\WHITE8X8")
-		bar:SetVertexColor(colors.r, colors.g, colors.b, 0.95)
-	else
-		bar:SetTexture("Interface\\Buttons\\WHITE8X8")
-		bar:SetVertexColor(0.12, 0.72, 0.12, 0.95)
-	end
-
-	local fillBg = plate:CreateTexture(nil, "BACKGROUND")
-	fillBg:SetAllPoints()
-	fillBg:SetTexture("Interface\\Buttons\\WHITE8X8")
-	fillBg:SetVertexColor(0.08, 0.08, 0.08, 0.95)
-
-	f._index = index
-	f._sampleName = Tr(sample.name)
-	return f
+-- Classic nameplates are client-created (there is no NamePlate.xml in 3.3.5).
+-- Use the native health fill and Nameplate-Border identified by LibNameplates.
+local function MakeMiniPlate(parent, sample)
+    local frame = CreateFrame("Frame", nil, parent, nil, "arena.preview:21")
+    frame:SetSize(128, 45)
+    local health = CreateFrame("StatusBar", nil, frame, nil, "arena.preview:22")
+    -- Native 128x32 atlas: the bar occupies x=4..107, y=19..28;
+    -- the level badge is centred at (116, 23.5), not at the bar's end.
+    health:SetSize(104, 10)
+    health:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -29)
+    health:SetStatusBarTexture([[Interface\TargetingFrame\UI-StatusBar]])
+    health:SetMinMaxValues(0, 1)
+    health:SetValue(sample.hp)
+    health:SetStatusBarColor(1, 0, 0)
+    local background = health:CreateTexture(nil, "BACKGROUND")
+    background:SetAllPoints()
+    background:SetTexture([[Interface\Buttons\WHITE8X8]])
+    background:SetVertexColor(0, 0, 0, .65)
+    local chrome = CreateFrame("Frame", nil, frame, nil, "arena.preview:plateChrome")
+    chrome:SetAllPoints()
+    chrome:SetFrameLevel(health:GetFrameLevel() + 1)
+    local border = chrome:CreateTexture(nil, "ARTWORK")
+    border:SetTexture([[Interface\Tooltips\Nameplate-Border]])
+    border:SetSize(128, 32)
+    border:SetTexCoord(0, 1, 0, 1)
+    border:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -10)
+    local name = chrome:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    name:SetPoint("BOTTOM", health, "TOP", 0, 5)
+    name:SetShadowColor(0, 0, 0, 1)
+    name:SetShadowOffset(1, -1)
+    local level = chrome:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    level:SetPoint("CENTER", border, "TOPLEFT", 116, -23.5)
+    level:SetText("80")
+    level:SetTextColor(1, .82, 0)
+    frame.nameFs, frame.health, frame.border, frame.level = name, health, border, level
+    return frame
 end
 
 local function MakeNumbersArenaFrame(parent, sample)
-	local gladius = ArenaDB().frameType == "gladius"
-	local frame = CreateFrame("Frame", nil, parent, nil, "arena.preview:23")
-	frame:SetSize(gladius and 142 or 105, gladius and 34 or 32)
-	local portrait = frame:CreateTexture(nil, "ARTWORK")
-	portrait:SetSize(gladius and 32 or 29, gladius and 32 or 29)
-	portrait:SetPoint(gladius and "TOPLEFT" or "TOPRIGHT", frame, gladius and "TOPLEFT" or "TOPRIGHT", 0, gladius and 0 or -2)
-	if gladius and CLASS_BUTTONS and CLASS_BUTTONS[sample.class] then
-		portrait:SetTexture([[Interface\Glues\CharacterCreate\UI-CharacterCreate-Classes]])
-		portrait:SetTexCoord(unpack(CLASS_BUTTONS[sample.class]))
-	else
-		SetClassIcon(portrait, sample.class)
-	end
-	local barTexture = gladius and [[Interface\AddOns\SarychUI\media\arena\Minimalist]]
-		or [[Interface\TargetingFrame\UI-StatusBar]]
-	local health = CreateFrame("StatusBar", nil, frame, nil, "arena.preview:24")
-	health:SetSize(gladius and 108 or 70, gladius and 20 or 9)
-	health:SetPoint("TOPLEFT", frame, "TOPLEFT", gladius and 34 or 2, gladius and 0 or -12)
-	health:SetStatusBarTexture(barTexture)
-	health:SetMinMaxValues(0, 1)
-	health:SetValue(sample.hp)
-	health:SetStatusBarColor(ClassColor(sample.class))
-	local mana = CreateFrame("StatusBar", nil, frame, nil, "arena.preview:25")
-	mana:SetSize(gladius and 108 or 70, gladius and 10 or 7)
-	mana:SetPoint("TOPLEFT", frame, "TOPLEFT", gladius and 34 or 2, gladius and -22 or -21)
-	mana:SetStatusBarTexture(barTexture)
-	mana:SetMinMaxValues(0, 1)
-	mana:SetValue(sample.mana)
-	mana:SetStatusBarColor(0.23, 0.42, 0.88)
-	if not gladius then
-		local chrome = frame:CreateTexture(nil, "OVERLAY")
-		chrome:SetSize(105, 33)
-		chrome:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-		chrome:SetTexture([[Interface\ArenaEnemyFrame\UI-ArenaTargetingFrame]])
-		chrome:SetTexCoord(0.0, 0.796, 0.0, 0.5)
-	end
-	local name = (gladius and health or frame):CreateFontString(nil, "OVERLAY")
-	name:SetFont(STANDARD_TEXT_FONT, gladius and 11 or 10)
-	name:SetPoint("LEFT", health, "LEFT", gladius and 5 or 2, gladius and 0 or 11)
-	name:SetTextColor(1, 0.82, 0, 1)
-	name:SetShadowOffset(1, -1)
-	name:SetShadowColor(0, 0, 0, 1)
-	frame.name = name
-	return frame
+    if ArenaDB().frameType ~= "gladius" then
+        local frame = MakeArenaBase(parent, sample)
+        frame.health:SetStatusBarColor(ClassColor(sample.class))
+        if sample.class == "WARRIOR" then frame.mana:SetStatusBarColor(1, 0, 0)
+        elseif sample.class == "ROGUE" then frame.mana:SetStatusBarColor(1, 1, 0) end
+        return frame
+    end
+    local frame = CreateFrame("Frame", nil, parent, nil, "arena.preview:23")
+    frame:SetSize(142, 34)
+    local portrait = frame:CreateTexture(nil, "ARTWORK")
+    portrait:SetSize(32, 32)
+    portrait:SetPoint("TOPLEFT", 0, 0)
+    portrait:SetTexture([[Interface\Glues\CharacterCreate\UI-CharacterCreate-Classes]])
+    if CLASS_BUTTONS and CLASS_BUTTONS[sample.class] then portrait:SetTexCoord(unpack(CLASS_BUTTONS[sample.class])) end
+    local health = CreateFrame("StatusBar", nil, frame, nil, "arena.preview:24")
+    health:SetSize(108, 20)
+    health:SetPoint("TOPLEFT", 34, 0)
+    health:SetStatusBarTexture([[Interface\AddOns\SarychUI\media\arena\Minimalist]])
+    health:SetMinMaxValues(0, 1)
+    health:SetValue(sample.hp)
+    health:SetStatusBarColor(ClassColor(sample.class))
+    local mana = CreateFrame("StatusBar", nil, frame, nil, "arena.preview:25")
+    mana:SetSize(108, 10)
+    mana:SetPoint("TOPLEFT", 34, -22)
+    mana:SetStatusBarTexture([[Interface\AddOns\SarychUI\media\arena\Minimalist]])
+    mana:SetMinMaxValues(0, 1)
+    mana:SetValue(sample.mana)
+    mana:SetStatusBarColor(.23, .42, .88)
+    if sample.class == "WARRIOR" then mana:SetStatusBarColor(1, 0, 0)
+    elseif sample.class == "ROGUE" then mana:SetStatusBarColor(1, 1, 0) end
+    local name = health:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    name:SetPoint("LEFT", health, "LEFT", 5, 0)
+    name:SetTextColor(1, .82, 0, 1)
+    name:SetShadowOffset(1, -1)
+    name:SetShadowColor(0, 0, 0, 1)
+    frame.name = name
+    return frame
 end
 
 local MakePreviewPlayer
 
 function NumbersPreview:Create(parent)
-	self:ClearStickyHosts()
-
-	local host, stage = SarychUI.OptionsPreviews:CreateHost(parent, NP_PREVIEW_H)
-	local content = CreateFrame("Frame", nil, stage, nil, "arena.preview:26")
-	content:SetSize(550, NP_CONTENT_H)
-	content:SetPoint("CENTER", stage, "CENTER", 0, 0)
-	local plateColumn = CreateFrame("Frame", nil, stage, nil, "arena.preview:27")
-	plateColumn:SetSize(NP_PLATE_W, #NP_SAMPLES * NP_PLATE_ROW_H)
-	plateColumn:SetPoint("TOPLEFT", content, "TOPLEFT", 20, -24)
-
-	local plateTitle = stage:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	plateTitle:SetPoint("TOP", plateColumn, "BOTTOM", 0, -5)
-	plateTitle:SetText(Tr(SarychUI:T("ui.options_46806837b2")))
-	plateTitle:SetTextColor(0.72, 0.72, 0.72)
-
-	local plates = {}
-	for i, sample in ipairs(NP_SAMPLES) do
-		local plate = MakeMiniPlate(plateColumn, sample, i)
-		plates[i] = plate
-		if i == 1 then
-			plate:SetPoint("TOP", plateColumn, "TOP", 0, 0)
-		else
-			plate:SetPoint("TOP", plates[i - 1], "BOTTOM", 0, 0)
-		end
-	end
-	local arenaFrame = MakeNumbersArenaFrame(stage, NP_SAMPLES[1])
-	arenaFrame:SetPoint("TOPLEFT", content, "TOPLEFT", 142, -35)
-	local frameTitle = stage:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	frameTitle:SetPoint("TOP", arenaFrame, "BOTTOM", 0, -5)
-	frameTitle:SetText(Tr(SarychUI:T("ui.options_7ff17c0b3a")))
-	frameTitle:SetTextColor(0.72, 0.72, 0.72)
-	local playerFrame = MakePreviewPlayer(stage)
-	playerFrame:SetScale(0.8)
-	playerFrame:SetPoint("TOPLEFT", content, "TOPLEFT", 338, -15)
-	local playerTitle = stage:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	playerTitle:SetPoint("TOP", playerFrame, "BOTTOM", 0, -5)
-	playerTitle:SetText(Tr(SarychUI:T("ui.options_cf5fc9adb7")))
-	playerTitle:SetTextColor(0.72, 0.72, 0.72)
-
-	local function Layout()
-		local activeKey = NumbersPreview._activeKey
-		local masterHovered = activeKey == "arenaNumbers"
-		local plateHovered = activeKey == "arenaNumbersNameplates"
-		local framesHovered = activeKey == "arenaNumbersArenaFrames"
-		-- Hover only highlights the affected text. The actual preview state always
-		-- follows the toggle value, matching the Group/Raid-title preview.
-		local enabled = NumbersLiveFlag("arenaNumbers", false)
-		local platesNumbered = enabled and NumbersLiveFlag("arenaNumbersNameplates", true)
-		local framesNumbered = enabled and NumbersLiveFlag("arenaNumbersArenaFrames", true)
-
-		for i, plate in ipairs(plates) do
-			if platesNumbered then
-				plate.nameFs:SetFont(STANDARD_TEXT_FONT, 11, "OUTLINE")
-				plate.nameFs:SetText(tostring(i))
-			else
-				plate.nameFs:SetFont(STANDARD_TEXT_FONT, 10, "")
-				plate.nameFs:SetText(plate._sampleName)
-			end
-			if masterHovered or plateHovered then
-				plate.nameFs:SetTextColor(NP_ACTIVE[1], NP_ACTIVE[2], NP_ACTIVE[3], 1)
-			else
-				plate.nameFs:SetTextColor(1, 1, 1, 1)
-			end
-		end
-		if framesNumbered then
-			arenaFrame.name:SetText("1")
-		else
-			arenaFrame.name:SetText(Tr(NP_SAMPLES[1].name))
-		end
-		if masterHovered or framesHovered then
-			arenaFrame.name:SetTextColor(NP_ACTIVE[1], NP_ACTIVE[2], NP_ACTIVE[3], 1)
-		else
-			arenaFrame.name:SetTextColor(1, 0.82, 0, 1)
-		end
-		if NumbersLiveFlag("hideGroupRaidText", false) then
-			playerFrame.group:Hide()
-		else
-			playerFrame.group:Show()
-			local hovered = activeKey == "hideGroupRaidText"
-			playerFrame.group.fs:SetTextColor(hovered and NP_ACTIVE[1] or 1,
-				hovered and NP_ACTIVE[2] or 1, hovered and NP_ACTIVE[3] or 1)
-		end
-	end
-
-	host.LayoutLive = Layout
-	host.Refresh = Layout
-	host:SetScript("OnShow", Layout)
-	host:SetScript("OnSizeChanged", Layout)
-	Layout()
-	if SarychUI.OptionsPool then SarychUI.OptionsPool:TrackPreview(self, host) else tinsert(self._instances, host) end
-	return host
+    self:ClearStickyHosts()
+    local host, stage = SarychUI.UnitFramePreview:CreateHost(parent, NP_PREVIEW_H)
+    local content = CreateFrame("Frame", nil, stage, nil, "arena.preview:26")
+    content:SetSize(610, 126)
+    content:SetPoint("CENTER", stage, "CENTER", 0, 0)
+    local slots = {}
+    for index = 1, 3 do
+        local slot = CreateFrame("Frame", nil, content, nil, "arena.preview:extraSlot")
+        slot:SetSize(1, 1)
+        slots[index] = slot
+    end
+    local playerFrame = MakePreviewPlayer(slots[1])
+    playerFrame:SetScale(SarychUI.UnitFramePreview.SCALE)
+    -- Centre the visible artwork, excluding the transparent margins of each atlas.
+    -- Player silhouette: x=42..232, y=12..76; plate border: x=2..126, y=27..40.
+    playerFrame:SetPoint("TOPLEFT", slots[1], "CENTER", -137, 44)
+    local plate = MakeMiniPlate(slots[2], NP_SAMPLE)
+    plate:SetPoint("TOPLEFT", slots[2], "CENTER", -64, 33.5)
+    local arenaFrame = MakeNumbersArenaFrame(slots[3], NP_SAMPLE)
+    local gladius = ArenaDB().frameType == "gladius"
+    arenaFrame:SetPoint("TOPLEFT", slots[3], "CENTER", gladius and -71 or -51, gladius and 16 or 18)
+    host.plate, host.arenaFrame, host.playerFrame = plate, arenaFrame, playerFrame
+    local function Layout()
+        -- Player, nameplate, arena: equal columns on the preview's centre line.
+        local width = math.max(1, (host:GetWidth() or 626) - 16)
+        content:SetWidth(width)
+        for index, slot in ipairs(slots) do
+            slot:ClearAllPoints()
+            slot:SetPoint("CENTER", content, "CENTER", (index - 2) * width / 3, 0)
+        end
+        SarychUI.UnitFramePreview:Refresh(playerFrame)
+        local active = NumbersPreview._activeKey
+        local moduleOn = ArenaDB().enabled == true or ArenaDB().enabled == 1
+        local enabled = moduleOn and NumbersLiveFlag("arenaNumbers", false)
+        local platesNumbered = enabled and NumbersLiveFlag("arenaNumbersNameplates", true)
+        local framesNumbered = enabled and NumbersLiveFlag("arenaNumbersArenaFrames", true)
+        plate.nameFs:SetFont(STANDARD_TEXT_FONT, platesNumbered and 14 or 12, platesNumbered and "OUTLINE" or "")
+        plate.nameFs:SetText(platesNumbered and "1" or Tr(NP_SAMPLE.name))
+        local plateActive = active == "arenaNumbers" or active == "arenaNumbersNameplates"
+        plate.nameFs:SetTextColor(1, plateActive and .82 or 1, plateActive and .2 or 1, 1)
+        arenaFrame.name:SetText(framesNumbered and "1" or Tr(NP_SAMPLE.name))
+        arenaFrame.name:SetTextColor(1, .82, active == "arenaNumbersArenaFrames" and .2 or 0, 1)
+        if moduleOn and NumbersLiveFlag("hideGroupRaidText", false) then
+            playerFrame.group:Hide()
+        else
+            playerFrame.group:Show()
+            playerFrame.group.fs:SetTextColor(1, active == "hideGroupRaidText" and .82 or 1,
+                active == "hideGroupRaidText" and .2 or 1)
+        end
+    end
+    host.LayoutLive, host.Refresh = Layout, Layout
+    host:SetScript("OnShow", Layout)
+    host:SetScript("OnSizeChanged", Layout)
+    Layout()
+    if SarychUI.OptionsPool then SarychUI.OptionsPool:TrackPreview(self, host) else tinsert(self._instances, host) end
+    return host
 end
 
 --------------------------------------------------------------------
@@ -1482,14 +1433,10 @@ SarychUI.ArenaGroupTitlesPreview = MakeBucket("ArenaGroupTitlesPreview")
 local TitlesPreview = SarychUI.ArenaGroupTitlesPreview
 TitlesPreview._activeKey = nil
 
-local GT_SCALE = 0.85
-local GT_FRAME_W = 232 * GT_SCALE
-local GT_FRAME_H = 100 * GT_SCALE
+local GT_SCALE = SarychUI.UnitFramePreview.SCALE
 local GT_PREVIEW_H = 110
 local GT_ACTIVE = { 1, 0.92, 0.35, 1 }
 local GT_INDICATOR = "Interface\\CharacterFrame\\UI-CharacterFrame-GroupIndicator"
-local GT_BORDER = "Interface\\TargetingFrame\\UI-TargetingFrame"
-local GT_PORTRAIT = "Interface\\CharacterFrame\\TemporaryPortrait-Male-Human"
 
 function TitlesPreview:SetActiveKey(key)
 	self._activeKey = key
@@ -1559,81 +1506,23 @@ local function MakeGroupIndicator(parent)
 	return wrap
 end
 
--- PlayerFrame.xml: 232x100, flipped UI-TargetingFrame, bars 119x12 at 106,-41 / 106,-52
+-- Reuse the same player artwork, portrait and appearance settings as aura previews.
 MakePreviewPlayer = function(parent)
-	local f = CreateFrame("Frame", nil, parent, nil, "arena.preview:29")
-	f:SetSize(GT_FRAME_W, GT_FRAME_H)
-
-	local bg = f:CreateTexture(nil, "BACKGROUND")
-	bg:SetSize(GS(119), GS(41))
-	bg:SetPoint("TOPLEFT", GS(106), -GS(22))
-	bg:SetTexture("Interface\\Buttons\\WHITE8X8")
-	bg:SetVertexColor(0, 0, 0, 0.5)
-
-	local portrait = f:CreateTexture(nil, "ARTWORK")
-	portrait:SetSize(GS(64), GS(64))
-	portrait:SetPoint("TOPLEFT", GS(42), -GS(12))
-	portrait:SetTexture(GT_PORTRAIT)
-
-	local nameFs = f:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-	nameFs:SetSize(GS(100), GS(12))
-	nameFs:SetPoint("CENTER", GS(50), GS(19))
-	nameFs:SetJustifyH("CENTER")
-	nameFs:SetTextColor(1.0, 0.82, 0)
-	local playerName = UnitName and UnitName("player")
-	nameFs:SetText((playerName and playerName ~= "") and playerName or Tr(SarychUI:T("ui.player_f54f58cf")))
-
-	local health = CreateFrame("StatusBar", nil, f, nil, "arena.preview:30")
-	health:SetSize(GS(119), GS(12))
-	health:SetPoint("TOPLEFT", GS(106), -GS(41))
-	health:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-	health:SetMinMaxValues(0, 1)
-	health:SetValue(0.78)
-	health:SetStatusBarColor(0, 1, 0)
-	health:SetFrameLevel(f:GetFrameLevel() + 1)
-
-	local mana = CreateFrame("StatusBar", nil, f, nil, "arena.preview:31")
-	mana:SetSize(GS(119), GS(12))
-	mana:SetPoint("TOPLEFT", GS(106), -GS(52))
-	mana:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-	mana:SetMinMaxValues(0, 1)
-	mana:SetValue(0.55)
-	mana:SetStatusBarColor(0, 0, 1)
-	mana:SetFrameLevel(f:GetFrameLevel() + 1)
-
-	local borderFrame = CreateFrame("Frame", nil, f, nil, "arena.preview:32")
-	borderFrame:SetAllPoints()
-	borderFrame:SetFrameLevel(f:GetFrameLevel() + 3)
-	local border = borderFrame:CreateTexture(nil, "ARTWORK")
-	border:SetAllPoints()
-	border:SetTexture(GT_BORDER)
-	border:SetTexCoord(1.0, 0.09375, 0, 0.78125)
-
-	local level = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	level:SetPoint("CENTER", f, "CENTER", GS(-63), GS(-16))
-	level:SetText("80")
-	level:SetTextColor(1.0, 0.82, 0)
-
-	f.group = MakeGroupIndicator(f)
-	return f
+    local frame = SarychUI.UnitFramePreview:Create(parent, "player")
+    frame.group = MakeGroupIndicator(frame)
+    return frame
 end
 
 function TitlesPreview:Create(parent)
 	self:ClearStickyHosts()
 
-	local host = CreateFrame("Frame", nil, parent, nil, "arena.preview:33")
-	host:SetHeight(GT_PREVIEW_H)
-	host.spacer = host
-	SarychUI.OptionsPreviews:Style(host)
-
-	local stage = CreateFrame("Frame", nil, host, nil, "arena.preview:34")
-	stage:SetPoint("TOPLEFT", 6, -6)
-	stage:SetPoint("BOTTOMRIGHT", -6, 6)
+	local host, stage = SarychUI.UnitFramePreview:CreateHost(parent, GT_PREVIEW_H)
 
 	local player = MakePreviewPlayer(stage)
 	player:SetPoint("CENTER", stage, "CENTER", 0, -2)
 
 	local function Layout()
+		SarychUI.UnitFramePreview:Refresh(player)
 		local hovered = TitlesPreview._activeKey == "hideGroupRaidText"
 		if TitlesLiveFlag() then
 			player.group:Hide()

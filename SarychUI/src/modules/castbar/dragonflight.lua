@@ -78,7 +78,8 @@ local function GetScale(unitType)
 	local db = module.DB and module:DB()
 	-- The Castbar settings slider belongs to the player's standalone bar.
 	-- Target/focus bars follow only their respective unit frame scales.
-	local scale = unitType == "player" and db and tonumber(db.scale) or 1
+	local layoutEnabled = not module.IsLayoutEnabled or module:IsLayoutEnabled()
+	local scale = unitType == "player" and layoutEnabled and db and tonumber(db.scale) or 1
 	if scale < 0.5 then
 		scale = 0.5
 	elseif scale > 2 then
@@ -448,7 +449,9 @@ local function CreateCastbar(unitType)
 	textBg:SetAllPoints()
 
 	local fontTemplate = unitType == "player" and "GameFontHighlight" or "GameFontHighlightSmall"
-	frames.castTextCentered = frames.textBackground:CreateFontString(nil, "OVERLAY", fontTemplate)
+	frames.textForeground = CreateFrame("Frame", nil, frames.textBackground)
+    frames.textForeground:SetFrameLevel(frames.castbar:GetFrameLevel()+4)
+    frames.castTextCentered = frames.textForeground:CreateFontString(nil, "OVERLAY", fontTemplate)
 	frames.castTextCentered:SetPoint("BOTTOM", frames.textBackground, "BOTTOM", 0, 2)
 	frames.castTextCentered:SetPoint("LEFT", frames.textBackground, "LEFT", 8, 0)
 	frames.castTextCentered:SetPoint("RIGHT", frames.textBackground, "RIGHT", -8, 0)

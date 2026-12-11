@@ -38,12 +38,13 @@ T.colors = {
 	textDim    = { 0.65, 0.65, 0.68, 1 },
 	footerCredit = { 0.42, 0.42, 0.45, 0.50 },
 	title      = { 0.95, 0.82, 0.20, 1 },
+	accentTitle = { 0.95, 0.82, 0.20, 1 },
 	accent     = { 0.95, 0.78, 0.15, 1 },
+	footerGlow = { 0, 0, 0, 0.60 },
 	buttonBg   = { 0.28, 0.28, 0.28, 0.92 },
 	buttonHover= { 0.42, 0.42, 0.42, 0.96 },
 	inputBg    = { 0.22, 0.22, 0.22, 0.94 },
 	disabled   = { 0.45, 0.45, 0.45, 1 },
-	checkOn    = { 0.95, 0.82, 0.20, 1 },
 	scrollTrack= { 0.24, 0.24, 0.24, 0.65 },
 	scrollThumb= { 0.42, 0.42, 0.42, 0.80 },
 	scrollThumbHover = { 0.52, 0.48, 0.32, 0.90 },
@@ -56,8 +57,8 @@ T.sizes = {
 	windowW = 900,
 	windowH = 600,
 	navW = 200,
-	headerH = 36,
-	footerH = 28,
+	headerH = SUI.WindowChrome.titleHeight,
+	footerH = SUI.WindowChrome.titleHeight,
 	tabH = 24,
 	pad = 8,
 	panelPad = 8,
@@ -67,9 +68,13 @@ T.sizes = {
     scrollbarW = 6, scrollbarGap = 3, scrollStep = 28,
 	contentPad = 0,
 	rowH = 22,
+	headerAccentW = 3, headerAccentH = 14, headerAccentGap = 6,
 	rowGap = 4,
 	controlH = 20,
+	moduleSwitchH = 20,
 	navItemH = 22,
+	navFontSize = 11,
+	navHeaderFontSize = 12,
 	controlW = 180,
 	controlMaxW = 320,
 	addonListW = 200,
@@ -108,6 +113,38 @@ function T:SetTextColor(fs, key)
 	local c = self.colors[key or "text"]
 	if fs and c and fs.SetTextColor then
 		fs:SetTextColor(c[1], c[2], c[3], c[4] or 1)
+	end
+end
+
+function T:SetSelectionStrip(button, active)
+	button._active = active and true or false
+	button:SetBackdrop(nil)
+	local strip = button._activeStrip
+	if not strip then
+		strip = button:CreateTexture(nil, "ARTWORK")
+		SUI.WindowChrome:ApplyGoldStrip(strip, 6)
+		button._activeStrip = strip
+	end
+	-- End at atlas row 376, before the stray gold line at row 377.
+	-- Inset the visible gold edges by 1px at both ends of the button.
+	local height = math.max(1, button:GetHeight() - 2)
+	strip:ClearAllPoints()
+	strip:SetPoint("TOPLEFT", button, "TOPLEFT", 0, height * 3 / 43 - 1)
+	strip:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, 1 - height * 4 / 43)
+	if active then
+		strip:Show()
+	else
+		strip:Hide()
+	end
+end
+
+function T:StyleTabButton(button, active, isSub)
+	self:SetSelectionStrip(button, active)
+	if active then
+		self:SetTextColor(button.label, "accentTitle")
+	else
+		self:ApplyFlat(button, isSub and self.colors.panelBg or self.colors.tabBg, self.colors.borderSoft)
+		self:SetTextColor(button.label, "textDim")
 	end
 end
 

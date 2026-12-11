@@ -47,42 +47,18 @@ end
 
 local function GetSetting(key, default)
 	local db = GetMMBDB()
+	local owner = SarychUI.modules and SarychUI.modules.mainmenubar
+	if owner and owner.ResolveAppearanceSetting then
+		local value = db and db[key]
+		if value == nil then value = default end
+		return owner:ResolveAppearanceSetting(key, value, db, true)
+	end
 	if db and db[key] ~= nil then return db[key] end
 	return default
 end
 
-local function GetPreviewFont(name)
-	local media = SarychUI.Media
-	if media and media.GetFont then
-		local ok, path = pcall(media.GetFont, name)
-		if ok and path then return path end
-	end
-	return "Fonts\\FRIZQT__.TTF"
-end
-
-local INDICATION_COLOR_DEFAULTS = {
-	colorCooldownColor = { 0.4, 0.4, 0.4, 0.6 },
-	colorManaColor = { 0.1, 0.1, 1.0, 1.0 },
-	colorRangeColor = { 0.8, 0.2, 0.2, 1.0 },
-	colorUnusableColor = { 0.2, 0.2, 0.2, 1.0 },
-}
-
 local function GetIndicationColor(key)
-	local db = GetMMBDB()
-	local color = db and db[key]
-	local defaults = INDICATION_COLOR_DEFAULTS[key]
-	local r = type(color) == "table" and color[1] or nil
-	local g = type(color) == "table" and color[2] or nil
-	local b = type(color) == "table" and color[3] or nil
-	local a = type(color) == "table" and color[4] or nil
-	if r == nil then r = defaults[1] end
-	if g == nil then g = defaults[2] end
-	if b == nil then b = defaults[3] end
-	if a == nil and key == "colorCooldownColor" and db then
-		a = db.colorCooldownAlpha
-	end
-	if a == nil then a = defaults[4] end
-	return r, g, b, a
+    return SarychUI.ActionBars.GetIndicationColor(GetMMBDB(), key)
 end
 
 --------------------------------------------------------------------
@@ -130,14 +106,15 @@ local function MakePreviewButton(parent, index)
 	local btn = CreateFrame("Frame", nil, parent, nil, "action_bars.preview:1")
 	btn:SetSize(44, 44)
 
-	local slot = btn:CreateTexture(nil, "BACKGROUND")
+	local slot = btn:CreateTexture(nil, "OVERLAY")
 	slot:SetTexture("Interface\\Buttons\\UI-Quickslot2")
 	slot:SetSize(64, 64)
 	slot:SetPoint("CENTER", btn, "CENTER", 0, 0)
 	btn._slot = slot
 
 	local icon = btn:CreateTexture(nil, "ARTWORK")
-	icon:SetTexture(SAMPLE_ICONS[index] or SAMPLE_ICONS[1])
+	btn._equipmentSet = index == 4
+	icon:SetTexture(btn._equipmentSet and "Interface\\ICONS\\INV_Shoulder_116Black.blp" or SAMPLE_ICONS[index] or SAMPLE_ICONS[1])
 	icon:SetSize(36, 36)
 	icon:SetPoint("CENTER", btn, "CENTER", 0, 0)
 	icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
@@ -156,7 +133,7 @@ local function MakePreviewButton(parent, index)
 	macro:SetPoint("BOTTOM", icon, "BOTTOM", 0, 1)
 	macro:SetJustifyH("CENTER")
 	macro:SetWidth(40)
-	macro:SetText(Tr(SAMPLE_MACROS[index] or ""))
+	macro:SetText(Tr(btn._equipmentSet and "ui.action_bars.equipment_set_sample" or SAMPLE_MACROS[index] or ""))
 	macro:SetTextColor(1, 1, 1)
 	btn._macro = macro
 
@@ -185,12 +162,15 @@ function Preview:Create(parent)
 			GetSetting("hotkeyTextMode", "hide") == "custom" or GetSetting("hideHotkeysEnabled", true))
 		local macroEnabled = GetSetting("macroTextEnabled",
 			GetSetting("macroTextMode", "hide") == "custom" or GetSetting("hideMacroNames", true))
-		local hotkeyMode = hotkeyEnabled and GetSetting("hotkeyTextMode", "hide") or "default"
-		local macroMode = macroEnabled and GetSetting("macroTextMode", "hide") or "default"
-		local hotkeyFont = GetPreviewFont(GetSetting("hotkeyFont", "Friz Quadrata TT"))
-		local macroFont = GetPreviewFont(GetSetting("macroFont", "Friz Quadrata TT"))
-		local macroColor = GetSetting("macroFontColor", { 1, 1, 1, 1 })
+		local hotkeyMode = hotkeyEnabled and GetSetting("hideHotkeysEnabled", true) and "hide" or "default"
+		local macroMode = macroEnabled and GetSetting("hideMacroNames", true) and "hide" or "default"
+		local hideSets = GetSetting("equipmentSetTextEnabled", false) and GetSetting("hideEquipmentSetNames", false)
 		for _, btn in ipairs(buttons) do
+			local bar = SarychUI.modules and SarychUI.modules.mainmenubar
+			if bar and bar.ApplyButtonTextFont then
+				bar:ApplyButtonTextFont(btn._hotkey, "hotkey")
+				bar:ApplyButtonTextFont(btn._macro, "macro")
+			end
 			local style = SarychUI_InterfaceStyle
 			if style and style.enabled then
 				local black = style:GetTextureMode() == "black"
@@ -207,26 +187,12 @@ function Preview:Create(parent)
 					GetSetting("buttonBorderAlphaEnabled", false), GetSetting("buttonBorderAlpha", 0.4)))
 				LayoutPreviewIcon(btn._icon, btn)
 			end
-			if hotkeyMode == "custom" then
-				btn._hotkey:SetFont(hotkeyFont or "Fonts\\FRIZQT__.TTF", GetSetting("hotkeyFontSize", 12),
-					GetSetting("hotkeyFontOutline", "NONE") == "NONE" and "" or GetSetting("hotkeyFontOutline", "NONE"))
-			else
-				btn._hotkey:SetFontObject(NumberFontNormalSmallGray)
-			end
 			if hotkeyMode == "hide" then
 				btn._hotkey:SetAlpha(0)
 			else
 				btn._hotkey:SetAlpha(1)
 			end
-			if macroMode == "custom" then
-				btn._macro:SetFont(macroFont or "Fonts\\FRIZQT__.TTF", GetSetting("macroFontSize", 12),
-					GetSetting("macroFontOutline", "OUTLINE") == "NONE" and "" or GetSetting("macroFontOutline", "OUTLINE"))
-				btn._macro:SetTextColor(macroColor[1], macroColor[2], macroColor[3], macroColor[4] or 1)
-			else
-				btn._macro:SetFontObject(GameFontHighlightSmallOutline)
-				btn._macro:SetTextColor(1, 1, 1, 1)
-			end
-			if macroMode == "hide" then
+			if (btn._equipmentSet and hideSets) or (not btn._equipmentSet and macroMode == "hide") then
 				btn._macro:Hide()
 			else
 				btn._macro:Show()
@@ -419,7 +385,8 @@ end
 -- Appearance / visual improvements preview
 -- Layout copied from Blizzard 3.3.5 FrameXML/MainMenuBar.xml
 -- (+ ActionBarFrame.xml page buttons, MainMenuBarBagButtons.xml keyring,
---   BonusActionBarFrame.xml shapeshift backgrounds). No action buttons.
+--   BonusActionBarFrame.xml shapeshift backgrounds). The General overview
+-- adds native buttons and a fixed preset layout to this same artwork.
 --------------------------------------------------------------------
 SarychUI.ActionBarAppearancePreview = SarychUI.ActionBarAppearancePreview or {}
 local AppearancePreview = SarychUI.ActionBarAppearancePreview
@@ -433,13 +400,13 @@ local CENTRAL_MULTILEVEL_MEDIA = [[Interface\AddOns\SarychUI\media\mainmenubar\c
 -- Extra room for EndCaps (128 tall, extend past bar) + shapeshift strip above.
 local CANVAS_W, CANVAS_H = 1216, 180
 
-local function TrackAppearanceInstance(host)
-	if SarychUI.OptionsPool then SarychUI.OptionsPool:TrackPreview(AppearancePreview, host) else tinsert(AppearancePreview._instances, host) end
+local function TrackAppearanceInstance(bucket, host)
+	if SarychUI.OptionsPool then SarychUI.OptionsPool:TrackPreview(bucket, host) else tinsert(bucket._instances, host) end
 end
 
-local function RefreshAppearanceBucket()
+local function RefreshAppearanceBucket(bucket)
 	local alive = {}
-	for _, inst in ipairs(AppearancePreview._instances) do
+	for _, inst in ipairs(bucket._instances) do
 		if inst and inst.GetParent and inst:GetParent() then
 			tinsert(alive, inst)
 			if inst.Refresh then inst:Refresh() end
@@ -448,16 +415,16 @@ local function RefreshAppearanceBucket()
 			if inst.SetParent then inst:SetParent(nil) end
 		end
 	end
-	AppearancePreview._instances = alive
+	bucket._instances = alive
 end
 
 function AppearancePreview:RefreshAll()
-	RefreshAppearanceBucket()
+	RefreshAppearanceBucket(self)
 end
 
 function AppearancePreview:ClearStickyHosts()
     if SarychUI.OptionsPool then return SarychUI.OptionsPool:ClearPreviews(self) end
-	for _, inst in ipairs(AppearancePreview._instances) do
+	for _, inst in ipairs(self._instances) do
 		if inst then
 			if inst.SetBackdrop then
 				inst:SetBackdrop(nil)
@@ -466,7 +433,7 @@ function AppearancePreview:ClearStickyHosts()
 			if inst.SetParent then inst:SetParent(nil) end
 		end
 	end
-	AppearancePreview._instances = {}
+	self._instances = {}
 end
 
 local function SetShown(region, shown)
@@ -485,16 +452,204 @@ local function MakeTex(parent, layer, file, w, h, point, rel, relPoint, x, y, l,
 	return tex
 end
 
-function AppearancePreview:Create(parent)
-	self:ClearStickyHosts()
+local function MakeStatusFill(parent, width, height, r, g, b, fillRatio)
+	local fill = parent:CreateTexture(nil, "ARTWORK")
+	fill:SetTexture("Interface\\TargetingFrame\\UI-StatusBar")
+	fill:SetVertexColor(r, g, b)
+	fill:SetSize(width * (fillRatio or 0.55), height)
+	fill:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, 0)
+	return fill
+end
 
-	local host, stage = SarychUI.OptionsPreviews:CreateHost(parent, ceil(CANVAS_H * APPEARANCE_SCALE) + 16)
+local function MakeCentralStatus(parent, y, fill, ratio)
+	local frame = CreateFrame("Frame", nil, parent, nil, "action_bars.preview:17")
+	frame:SetSize(466, 14)
+	frame:SetPoint("BOTTOM", parent, "BOTTOM", 1, y)
+	MakeTex(frame, "BACKGROUND", CENTRAL_MULTILEVEL_MEDIA .. "xp\\Background.tga", 466, 14,
+		"CENTER", frame, "CENTER", 0, 0, 0, 466 / 842, 0, 1)
+	MakeTex(frame, "ARTWORK", CENTRAL_MULTILEVEL_MEDIA .. fill, ratio and 466 * ratio or 258, 14,
+		"LEFT", frame, "LEFT", 0, 0)
+	MakeTex(frame, "OVERLAY", CENTRAL_MULTILEVEL_MEDIA .. "xp\\Overlay.tga", 466, 16,
+		"CENTER", frame, "CENTER", 0, 0, 0, 466 / 842, 0, 1)
+	return frame
+end
+
+-- Shared native XP/reputation samples for appearance and bar settings.
+local function MakeNativeStatusBars(parent, art, showLabels, readSetting)
+	local GetSetting = readSetting or GetSetting
+	--------------------------------------------------------------------
+	-- MainMenuExpBar - TOP of MainMenuBar, 1024x13
+	--------------------------------------------------------------------
+	local xpBar = CreateFrame("Frame", nil, parent, nil, "action_bars.preview:18")
+	xpBar:SetSize(1024, 13)
+	xpBar:SetPoint("TOP", art, "TOP", 0, 0)
+
+	local xpBackground = MakeTex(xpBar, "BACKGROUND", nil, 1024, 13, "TOPLEFT", xpBar, "TOPLEFT", 0, 0)
+	xpBackground:SetTexture(0, 0, 0, 0.5)
+	local rested = MakeTex(xpBar, "BORDER", nil, 1024 * 0.82, 13, "TOPLEFT", xpBar, "TOPLEFT", 0, 0)
+	rested:SetTexture(0, 0.39, 0.88, 0.15)
+	local xpFill = MakeStatusFill(xpBar, 1024, 13, 0, 0.39, 0.88, 0.62)
+
+	local xpOverlaySlices = {
+		{ x = -384, top = 0.79296875, bottom = 0.83203125 },
+		{ x = -128, top = 0.54296875, bottom = 0.58203125 },
+		{ x = 128, top = 0.29296875, bottom = 0.33203125 },
+		{ x = 384, top = 0.04296875, bottom = 0.08203125 },
+	}
+	local xpOverlayTextures = {}
+	for _, slice in ipairs(xpOverlaySlices) do
+		xpOverlayTextures[#xpOverlayTextures + 1] = MakeTex(
+			xpBar, "OVERLAY",
+			"Interface\\MainMenuBar\\UI-MainMenuBar-Dwarf",
+			256, 10,
+			"BOTTOM", xpBar, "BOTTOM", slice.x, 3,
+			0, 1, slice.top, slice.bottom
+		)
+	end
+
+	local xpLabel = xpBar:CreateFontString(nil, "OVERLAY", "TextStatusBarText")
+	xpLabel:SetPoint("CENTER", xpBar, "CENTER", 0, 1)
+	xpLabel:SetText(Tr(SarychUI:T("ui.options_c10c712468")))
+
+	--------------------------------------------------------------------
+	-- ReputationWatchBar - BOTTOM of MainMenuBar TOP -3, 1024x11
+	--------------------------------------------------------------------
+	local repBar = CreateFrame("Frame", nil, parent, nil, "action_bars.preview:19")
+	repBar:SetSize(1024, 11)
+	repBar:SetPoint("BOTTOM", art, "TOP", 0, -3)
+
+	local repStatus = CreateFrame("Frame", nil, repBar, nil, "action_bars.preview:20")
+	repStatus:SetSize(1024, 8)
+	repStatus:SetPoint("TOP", repBar, "TOP", 0, 0)
+	local repBackground = MakeTex(repStatus, "BACKGROUND", nil, 1024, 8, "TOPLEFT", repStatus, "TOPLEFT", 0, 0)
+	repBackground:SetTexture(0, 0, 0, 0.5)
+	local repFill = MakeStatusFill(repStatus, 1024, 8, 0.26, 1.0, 0.26, 0.48)
+
+	local repOverlay = {
+		{ top = 0, bottom = 0.171875 },
+		{ top = 0.171875, bottom = 0.34375 },
+		{ top = 0.34375, bottom = 0.515625 },
+		{ top = 0.515625, bottom = 0.6875 },
+	}
+	local prevRep
+	local repOverlayTextures = {}
+	for i, slice in ipairs(repOverlay) do
+		local tex = repStatus:CreateTexture(nil, "OVERLAY")
+		tex:SetTexture("Interface\\PaperDollInfoFrame\\UI-ReputationWatchBar")
+		tex:SetSize(256, 11)
+		tex:SetTexCoord(0, 1, slice.top, slice.bottom)
+		if i == 1 then
+			tex:SetPoint("TOPLEFT", repStatus, "TOPLEFT", 0, 2)
+		else
+			tex:SetPoint("LEFT", prevRep, "RIGHT", 0, 0)
+		end
+		repOverlayTextures[i] = tex
+		prevRep = tex
+	end
+
+	local repLabel = repBar:CreateFontString(nil, "OVERLAY", "TextStatusBarText")
+	repLabel:SetPoint("CENTER", repBar, "CENTER", 0, 3)
+	repLabel:SetText(Tr(SarychUI:T("ui.options_44ca73a50a")))
+
+
+	SetShown(xpLabel, showLabels)
+	SetShown(repLabel, showLabels)
+
+	-- MainMenuBar.xml: 32x32 ExhaustionTick; MainMenuBar.lua positions it
+	-- at current XP + rested XP. Sample values remain visible at max level.
+	local tick = CreateFrame("Frame", nil, xpBar, nil, "action_bars.preview:exhaustion")
+	tick:SetSize(32, 32)
+	tick:SetPoint("CENTER", xpBar, "LEFT", 1024 * 0.82, 0)
+	MakeTex(tick, "OVERLAY", "Interface\\MainMenuBar\\UI-ExhaustionTickNormal",
+		32, 32, "CENTER", tick, "CENTER", 0, 0)
+
+	local function Refresh()
+		local isBFA = GetSetting("barStyle", "classic") == "bfa"
+		-- BFA: StyleStatusBars uses an 804x9 XP bar and 804x8 reputation
+		-- status bar. Keep both samples visible, including at max player level.
+		local width, height = isBFA and 804 or 1024, isBFA and 9 or 11
+		xpBar:SetSize(width, height)
+		xpBar:ClearAllPoints()
+		if isBFA then xpBar:SetPoint("CENTER", art, "CENTER", 0, 22)
+		else xpBar:SetPoint("TOP", art, "TOP", 0, 0) end
+		xpBackground:SetSize(width, height)
+		xpFill:SetSize(width * 0.62, height)
+		rested:SetSize(width * 0.82, height)
+		tick:ClearAllPoints()
+		tick:SetPoint("CENTER", xpBar, "LEFT", width * 0.82, 0)
+		repBar:SetWidth(width)
+		repBar:ClearAllPoints()
+		repBar:SetPoint("BOTTOM", art, "TOP", isBFA and -1 or 0, -3)
+		repStatus:SetWidth(width)
+		repBackground:SetWidth(width)
+		repFill:SetWidth(width * 0.48)
+		for i, tex in ipairs(xpOverlayTextures) do
+			tex:SetTexture(isBFA and (BFA_MEDIA .. "experience_bar.blp")
+				or "Interface\\MainMenuBar\\UI-MainMenuBar-Dwarf")
+			tex:SetHeight(isBFA and 10 or 11)
+			tex:ClearAllPoints()
+			if isBFA then
+				-- Same atlas runs as MainMenuXPBarTexture0..3 in BFA.
+				tex:SetPoint("CENTER", xpBar, "CENTER", -275 + (i - 1) * 256, i == 1 and -1 or 0)
+			else
+				tex:SetPoint("BOTTOM", xpBar, "BOTTOM", xpOverlaySlices[i].x, 0)
+			end
+			SetShown(tex, not GetSetting("hideExperienceOverlayTextures", false))
+		end
+		for i, tex in ipairs(repOverlayTextures) do
+			tex:SetTexture(isBFA and (BFA_MEDIA .. "reputation_bar.blp")
+				or "Interface\\PaperDollInfoFrame\\UI-ReputationWatchBar")
+			tex:ClearAllPoints()
+			if isBFA then
+				tex:SetPoint("CENTER", repStatus, "CENTER", 494 - (i - 1) * 256, 1)
+			elseif i == 1 then
+				tex:SetPoint("TOPLEFT", repStatus, "TOPLEFT", 0, 2)
+			else
+				tex:SetPoint("LEFT", repOverlayTextures[i - 1], "RIGHT", 0, 0)
+			end
+			SetShown(tex, not GetSetting("hideReputationOverlayTextures", false))
+		end
+		SetShown(tick, not GetSetting("hideExhaustionTick", false))
+	end
+	return xpBar, repBar, Refresh
+end
+
+local BuildOverviewControls
+
+-- A preset sample uses only the selected style, never saved visibility,
+-- opacity, live CVars or the interface-style extension's button skin.
+local function GetOverviewSetting(key, fallback)
+	if key == "barStyle" then
+		local modules = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
+		return modules and modules.mainmenubar and modules.mainmenubar.barStyle or "classic"
+	end
+	if key == "microMenuStyle" then return "classic" end
+	if key:sub(1, 4) == "hide" then return false end
+	return fallback
+end
+
+function AppearancePreview:Create(parent, overview)
+	self:ClearStickyHosts()
+	local GetSetting = overview and GetOverviewSetting or GetSetting
+	local canvasWidth, canvasHeight = overview and 1600 or CANVAS_W, overview and 250 or CANVAS_H
+
+	local host, stage = SarychUI.OptionsPreviews:CreateHost(parent, ceil(canvasHeight * APPEARANCE_SCALE) + 16)
 
 	-- Unscaled canvas; whole composition is scaled to fit the options panel.
 	local canvas = CreateFrame("Frame", nil, stage, nil, "action_bars.preview:3")
-	canvas:SetSize(CANVAS_W, CANVAS_H)
+	canvas:SetSize(canvasWidth, canvasHeight)
 	canvas:SetScale(APPEARANCE_SCALE)
 	canvas:SetPoint("CENTER", stage, "CENTER", 0, 0)
+
+	-- The same preview also lives in the narrower two-pane settings detail.
+	local function FitCanvas()
+		local width = stage:GetWidth()
+		if width and width > 0 then
+			canvas:SetScale(math.min(APPEARANCE_SCALE, math.max(1, width - 16) / canvasWidth))
+		end
+	end
+	stage:SetScript("OnSizeChanged", FitCanvas)
+	FitCanvas()
 
 	-- MainMenuBarArtFrame equivalent (1024 x 53), centered in canvas.
 	local art = CreateFrame("Frame", nil, canvas, nil, "action_bars.preview:4")
@@ -564,7 +719,15 @@ function AppearancePreview:Create(parent)
 	--------------------------------------------------------------------
 	-- Page number - CENTER +30, -5
 	--------------------------------------------------------------------
-	local pageNum = art:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	local pageLayer = art
+	if overview then
+		-- BFA artwork lives in a child frame, above textures on the main art
+		-- frame. Keep page controls above that artwork and the button samples.
+		pageLayer = CreateFrame("Frame", nil, canvas, nil, "action_bars.preview:overviewPages")
+		pageLayer:SetAllPoints(canvas)
+		pageLayer:SetFrameLevel(canvas:GetFrameLevel() + 7)
+	end
+	local pageNum = pageLayer:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	pageNum:SetPoint("CENTER", art, "CENTER", 30, -5)
 	pageNum:SetText("1")
 
@@ -572,13 +735,13 @@ function AppearancePreview:Create(parent)
 	-- ActionBarUp/Down - TOPLEFT +522, -22 / -42
 	--------------------------------------------------------------------
 	local pageUp = MakeTex(
-		art, "OVERLAY",
+		pageLayer, "OVERLAY",
 		"Interface\\MainMenuBar\\UI-MainMenu-ScrollUpButton-Up",
 		32, 32,
 		"CENTER", art, "TOPLEFT", 522, -22
 	)
 	local pageDown = MakeTex(
-		art, "OVERLAY",
+		pageLayer, "OVERLAY",
 		"Interface\\MainMenuBar\\UI-MainMenu-ScrollDownButton-Up",
 		32, 32,
 		"CENTER", art, "TOPLEFT", 522, -42
@@ -633,52 +796,81 @@ function AppearancePreview:Create(parent)
 
 	--------------------------------------------------------------------
 	-- Secondary panel backgrounds (shapeshift / pet / possess)
-	-- ShapeshiftBarLeft/Middle/Right from BonusActionBarFrame.xml
+	-- Artwork and button rims affected by ApplySecondaryPanelsBackgrounds.
+	-- Geometry comes from BonusActionBarFrame.xml / ActionButtonTemplate.xml;
+	-- UIParent_ManageFramePositions decides which trays are visible.
 	--------------------------------------------------------------------
 	local secondary = CreateFrame("Frame", nil, canvas, nil, "action_bars.preview:7")
 	secondary:SetSize(127, 38) -- 47 + 37 + 43
-	secondary:SetPoint("BOTTOMLEFT", art, "TOPLEFT", 30, 4)
+	secondary:SetPoint("BOTTOMLEFT", art, "TOPLEFT", 30, 20)
 
 	local stanceLeft = MakeTex(
-		secondary, "ARTWORK",
+		secondary, "BACKGROUND",
 		"Interface\\ShapeshiftBar\\ShapeshiftBar",
 		47, 38,
 		"BOTTOMLEFT", secondary, "BOTTOMLEFT", 0, 0,
 		0, 0.734375, 0, 0.296875
 	)
 	local stanceMid = MakeTex(
-		secondary, "ARTWORK",
+		secondary, "BACKGROUND",
 		"Interface\\ShapeshiftBar\\ShapeshiftBarMiddle",
 		37, 38,
 		"LEFT", stanceLeft, "RIGHT", 0, 0,
 		0, 1, 0, 1
 	)
-	MakeTex(
-		secondary, "ARTWORK",
+	local stanceRight = MakeTex(
+		secondary, "BORDER",
 		"Interface\\ShapeshiftBar\\ShapeshiftBar",
 		43, 38,
 		"LEFT", stanceMid, "RIGHT", 0, 0,
 		0.328125, 1, 0.3125, 0.6015625
 	)
+	local stanceRims = {}
+	for i = 1, 10 do
+		stanceRims[i] = MakeTex(secondary, "OVERLAY", "Interface\\Buttons\\UI-Quickslot2",
+			64, 64, "CENTER", secondary, "BOTTOMLEFT", 25 + (i - 1) * 37 + (i > 1 and 1 or 0), 17)
+	end
 
 	-- Pet sliding bar textures (same secondary-backgrounds toggle).
 	local petBar = CreateFrame("Frame", nil, canvas, nil, "action_bars.preview:8")
 	petBar:SetSize(440, 44)
 	petBar:SetPoint("LEFT", secondary, "RIGHT", 12, 0)
 	local pet0 = MakeTex(
-		petBar, "ARTWORK",
+		petBar, "OVERLAY",
 		"Interface\\PetActionBar\\UI-PetBar",
 		256, 44,
 		"TOPLEFT", petBar, "TOPLEFT", 0, 0,
 		0, 1, 0.015625, 0.359375
 	)
 	MakeTex(
-		petBar, "ARTWORK",
+		petBar, "OVERLAY",
 		"Interface\\PetActionBar\\UI-PetBar",
 		184, 44,
 		"LEFT", pet0, "RIGHT", 0, 0,
 		0, 0.71875, 0.375, 0.71875
 	)
+
+	-- PossessBackground1/2 use the two end pieces without a middle slice.
+	-- Keep each affected panel as a separate sample in the texture preview.
+	local possess = CreateFrame("Frame", nil, canvas, nil, "action_bars.preview:possess")
+	possess:SetSize(90, 38)
+	possess:SetPoint("LEFT", petBar, "RIGHT", 20, 0)
+	local possessLeft = MakeTex(possess, "BACKGROUND", "Interface\\ShapeshiftBar\\ShapeshiftBar",
+		47, 38, "BOTTOMLEFT", possess, "BOTTOMLEFT", 0, 0, 0, 0.734375, 0, 0.296875)
+	MakeTex(possess, "BORDER", "Interface\\ShapeshiftBar\\ShapeshiftBar",
+		43, 38, "LEFT", possessLeft, "RIGHT", 0, 0, 0.328125, 1, 0.3125, 0.6015625)
+	local possessRims = {}
+	for i = 1, 2 do
+		possessRims[i] = MakeTex(possess, "OVERLAY", "Interface\\Buttons\\UI-Quickslot2",
+			66, 66, "CENTER", possess, "BOTTOMLEFT", 25 + (i - 1) * 38, 17)
+	end
+
+	local xpBar, repBar, RefreshNativeBars = MakeNativeStatusBars(canvas, art, false, GetSetting)
+	local LayoutOverview
+	if overview then
+		LayoutOverview = BuildOverviewControls(canvas, art, bfaArt, bfaTray, secondary, petBar, possess,
+			keyring, pageNum, pageUp, pageDown)
+	end
 
 	local emptyNotice = stage:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	emptyNotice:SetPoint("CENTER", stage, "CENTER", 0, 0)
@@ -688,6 +880,18 @@ function AppearancePreview:Create(parent)
 
 	local function Layout()
 		local isBFA = GetSetting("barStyle", "classic") == "bfa"
+		local isCentral = overview and (GetSetting("barStyle", "classic") == "dragon" or GetSetting("barStyle", "classic") == "free")
+		local modernArrows = GetSetting("barStyle", "classic") == "dragon" or GetSetting("barStyle", "classic") == "free"
+		for _, entry in ipairs({{pageUp, "up", "Up"}, {pageDown, "down", "Down"}}) do
+			local texture = entry[1]
+			if modernArrows and SarychUI.ActionBars and SarychUI.ActionBars.PaintPageArrow then
+				SarychUI.ActionBars:PaintPageArrow(texture, entry[2])
+			else
+				texture:SetTexture("Interface\\MainMenuBar\\UI-MainMenu-Scroll" .. entry[3] .. "Button-Up")
+				texture:SetTexCoord(0, 1, 0, 1)
+				texture:SetSize(32, 32)
+			end
+		end
 		local hideGryphons = GetSetting("hideGryphons", false)
 		local hideBarBg = GetSetting("hideActionBarBackgrounds", false)
 		local hideTray = GetSetting("hideBagMicroMenuBackground", true)
@@ -710,21 +914,22 @@ function AppearancePreview:Create(parent)
 			leftCap:SetPoint("BOTTOM", art, "BOTTOM", -544, 0)
 			rightCap:SetPoint("BOTTOM", art, "BOTTOM", 544, 0)
 		end
-		SetShown(leftCap, not hideGryphons)
-		SetShown(rightCap, not hideGryphons)
+		SetShown(leftCap, not isCentral and not hideGryphons)
+		SetShown(rightCap, not isCentral and not hideGryphons)
 
 		for _, tex in ipairs(barTex) do
-			SetShown(tex, not isBFA and not hideBarBg)
+			SetShown(tex, not isCentral and not isBFA and not hideBarBg)
 		end
 		for _, tex in ipairs(bfaMain) do
 			SetShown(tex, isBFA and not hideBarBg)
 		end
-		SetShown(bfaTray, isBFA and not hideTray)
+		SetShown(bfaTray, isBFA and GetSetting("microMenuStyle", "dragonflight") == "classic" and not hideTray)
 
 		maxBar:ClearAllPoints()
 		if isBFA then
 			maxBar:SetSize(256, 9)
-			maxBar:SetPoint("CENTER", bfaArt, "CENTER", 109, 11)
+			-- Max-level trim replaces XP in game; show its sample below the bar.
+			maxBar:SetPoint("CENTER", bfaArt, "BOTTOM", 109, -11)
 			for index = 1, 3 do
 				local tex = maxTextures[index]
 				tex:ClearAllPoints()
@@ -749,7 +954,8 @@ function AppearancePreview:Create(parent)
 			cap:SetPoint("LEFT", maxTextures[3], "RIGHT", 0, 0)
 		else
 			maxBar:SetSize(BAR_W, 7)
-			maxBar:SetPoint("TOP", art, "TOP", 0, -11)
+			-- Max-level trim normally replaces XP; keep its sample separate.
+			maxBar:SetPoint("TOP", art, "BOTTOM", 0, -8)
 			for index, tex in ipairs(maxTextures) do
 				local slice = maxSlices[index]
 				tex:ClearAllPoints()
@@ -764,26 +970,64 @@ function AppearancePreview:Create(parent)
 			end
 		end
 
-		SetShown(secondary, not hideSecondary)
-		SetShown(petBar, not hideSecondary)
-		SetShown(maxBar, not hideMax)
+		local forms = GetNumShapeshiftForms and GetNumShapeshiftForms() or 0
+		forms = forms > 0 and math.min(forms, 10) or 3
+		local bottomLeftShown = MultiBarBottomLeft and MultiBarBottomLeft:IsShown()
+		local petAbove = PetActionBarFrame_IsAboveShapeshift and PetActionBarFrame_IsAboveShapeshift(true)
+		local styledButtons = SarychUI_InterfaceStyle and SarychUI_InterfaceStyle.enabled
+		if overview then forms, bottomLeftShown, petAbove, styledButtons = 3, false, false, false end
+		secondary:SetWidth(forms == 1 and 55 or 90 + math.max(0, forms - 2) * 37)
+		stanceMid:SetWidth(math.max(1, forms - 2) * 37)
+		stanceMid:SetTexCoord(0, math.max(1, forms - 2), 0, 1)
+		stanceRight:ClearAllPoints()
+		if forms == 1 then
+			stanceRight:SetPoint("LEFT", stanceLeft, "LEFT", 12, 0)
+		else
+			stanceRight:SetPoint("LEFT", forms == 2 and stanceLeft or stanceMid, "RIGHT", 0, 0)
+		end
+		SetShown(stanceLeft, not bottomLeftShown)
+		SetShown(stanceMid, not bottomLeftShown and forms > 2)
+		SetShown(stanceRight, not bottomLeftShown)
+		for i, rim in ipairs(stanceRims) do
+			rim:SetSize(bottomLeftShown and 50 or 64, bottomLeftShown and 50 or 64)
+			rim:ClearAllPoints()
+			rim:SetPoint("CENTER", secondary, "BOTTOMLEFT",
+				forms == 1 and 27 or 25 + (i - 1) * 37 + (i > 1 and 1 or 0), 17)
+			SetShown(rim, i <= forms and not styledButtons)
+		end
+		for _, rim in ipairs(possessRims) do SetShown(rim, not styledButtons) end
+		SetShown(secondary, not isCentral and not hideSecondary)
+		SetShown(petBar, not isCentral and not hideSecondary and not bottomLeftShown and not petAbove)
+		SetShown(possess, not isCentral and not hideSecondary)
+		RefreshNativeBars()
+		SetShown(xpBar, not isCentral)
+		SetShown(repBar, not isCentral)
+		-- The max-level trim replaces XP; the overview shows the XP state.
+		SetShown(maxBar, not overview and not hideMax)
 		SetShown(keyring, not hideKeyring)
 		SetShown(pageUp, not hidePageBtns)
 		SetShown(pageDown, not hidePageBtns)
 		SetShown(pageNum, not hidePageNums)
 
-		local trayHidden = (not isBFA) or hideTray
-		local allHidden = hideGryphons and hideBarBg and trayHidden and hideSecondary
-			and hideMax and hideKeyring and hidePageBtns and hidePageNums
-		SetShown(emptyNotice, allHidden)
-		SetShown(canvas, not allHidden)
+		-- Status fills remain as references even when all decorative art is hidden.
+		SetShown(emptyNotice, false)
+		SetShown(canvas, true)
+		if LayoutOverview then LayoutOverview(GetSetting("barStyle", "classic")) end
 	end
 
 	host.Refresh = Layout
 	host:SetScript("OnShow", Layout)
-	TrackAppearanceInstance(host)
+	TrackAppearanceInstance(self, host)
 	Layout()
 	return host
+end
+
+SarychUI.ActionBarOverviewPreview = SarychUI.ActionBarOverviewPreview or { _instances = {} }
+local OverviewPreview = SarychUI.ActionBarOverviewPreview
+OverviewPreview.RefreshAll = AppearancePreview.RefreshAll
+OverviewPreview.ClearStickyHosts = AppearancePreview.ClearStickyHosts
+function OverviewPreview:Create(parent)
+	return AppearancePreview.Create(self, parent, true)
 end
 
 --------------------------------------------------------------------
@@ -798,7 +1042,7 @@ local MICRO_DF_TEX = [[Interface\AddOns\SarychUI\media\micromenu\uimicromenu2x]]
 local MICRO_BUTTONS = {
 	{ file = "Interface\\Buttons\\UI-MicroButtonCharacter-Up", portrait = true, dfKey = "character" },
 	{ file = "Interface\\Buttons\\UI-MicroButton-Spellbook-Up", dfKey = "spellbook" },
-	{ file = "Interface\\Buttons\\UI-MicroButton-Talent-Up", dfKey = "talent" },
+	{ file = "Interface\\Buttons\\UI-MicroButton-Talents-Up", dfKey = "talent" },
 	{ file = "Interface\\Buttons\\UI-MicroButton-Achievement-Up", dfKey = "achievement" },
 	{ file = "Interface\\Buttons\\UI-MicroButton-Quest-Up", dfKey = "questlog" },
 	{ file = "Interface\\Buttons\\UI-MicroButton-Socials-Up", dfKey = "socials" },
@@ -807,6 +1051,217 @@ local MICRO_BUTTONS = {
 	{ file = "Interface\\Buttons\\UI-MicroButton-MainMenu-Up", dfKey = "mainmenu" },
 	{ file = "Interface\\Buttons\\UI-MicroButton-Help-Up", dfKey = "help" },
 }
+
+-- The overview shares the appearance artwork above and the native micro-menu
+-- atlas below. Only the preset's button/tray arrangement is added here.
+BuildOverviewControls = function(canvas, art, bfaArt, tray, stance, pet, possess, keyring, page, up, down)
+	local controls = CreateFrame("Frame", nil, canvas, nil, "action_bars.preview:overviewControls")
+	controls:SetAllPoints(canvas)
+	controls:SetFrameLevel(canvas:GetFrameLevel() + 6)
+	local function Slot(parent, size, rimSize)
+		local button = CreateFrame("Frame", nil, parent, nil, "action_bars.preview:overviewSlot")
+		button:SetSize(size, size)
+		local rim = MakeTex(button, "OVERLAY", "Interface\\Buttons\\UI-Quickslot2",
+			rimSize, rimSize, "CENTER", button, "CENTER", 0, -1)
+		rim:SetAlpha(1)
+		return button
+	end
+	local function Place(frame, point, relative, relativePoint, x, y)
+		frame:ClearAllPoints()
+		frame:SetPoint(point, relative, relativePoint, x, y)
+	end
+	local buttons = {}
+	for i = 1, 36 do buttons[i] = Slot(controls, 36, 66) end
+	local petButtons = {}
+	for i = 1, 10 do petButtons[i] = Slot(controls, 30, 54) end
+	local centralStance = {}
+	for i = 1, 3 do centralStance[i] = Slot(controls, 30, 50) end
+	local micro = CreateFrame("Frame", nil, controls, nil, "action_bars.preview:overviewMicro")
+	micro:SetSize(253, 58)
+	for i, info in ipairs(MICRO_BUTTONS) do
+		local button = CreateFrame("Frame", nil, micro, nil, "action_bars.preview:overviewMicroButton")
+		button:SetSize(28, 58)
+		button:SetPoint("BOTTOMLEFT", micro, "BOTTOMLEFT", (i - 1) * 25, 0)
+		MakeTex(button, "ARTWORK", info.dfKey == "pvp" and MICRO_BUTTONS[1].file or info.file,
+			28, 58, "CENTER", button, "CENTER", 0, 0)
+		if info.portrait then
+			MakeTex(button, "OVERLAY", "Interface\\CharacterFrame\\TemporaryPortrait-Male-Human",
+				18, 25, "TOP", button, "TOP", 0, -28, 0.2, 0.8, 0.0666, 0.9)
+		elseif info.dfKey == "pvp" then
+			local faction = UnitFactionGroup and UnitFactionGroup("player") or "Alliance"
+			MakeTex(button, "OVERLAY", "Interface\\TargetingFrame\\UI-PVP-" .. (faction or "Alliance"),
+				36, 36, "TOP", button, "TOP", 6, -30)
+		elseif info.dfKey == "mainmenu" then
+			local performance = MakeTex(button, "OVERLAY", "Interface\\MainMenuBar\\UI-MainMenuBar-PerformanceBar",
+				14, 7, "TOPLEFT", button, "TOPLEFT", 10, -34)
+			performance:SetVertexColor(0, 1, 0)
+		end
+	end
+	local backpack = Slot(controls, 37, 64)
+	MakeTex(backpack, "ARTWORK", "Interface\\Buttons\\Button-Backpack-Up", 37, 37,
+		"CENTER", backpack, "CENTER", 0, 0)
+	local bags = {}
+	for i = 1, 4 do
+		bags[i] = Slot(controls, 30, 50)
+		MakeTex(bags[i], "ARTWORK", "Interface\\PaperDoll\\UI-PaperDoll-Slot-Bag", 30, 30,
+			"CENTER", bags[i], "CENTER", 0, 0)
+	end
+	-- Central multilevel uses its own compact status bars, not Blizzard's art.
+	local centralBars = CreateFrame("Frame", nil, controls, nil, "action_bars.preview:overviewStatus")
+	centralBars:SetSize(466, 30)
+	local centralXp = MakeCentralStatus(centralBars, 0, "xp\\Main.tga", 0.62)
+	local centralRep = MakeCentralStatus(centralBars, 16, "reputation\\RepGreen.tga", 0.48)
+	-- Decorative only: preview selections never register with the live DragMode.
+	local grid = CreateFrame("Frame", nil, canvas, nil, "action_bars.preview:overviewGrid")
+	grid:SetAllPoints(canvas)
+	grid:SetFrameLevel(canvas:GetFrameLevel())
+	grid:EnableMouse(false)
+	for axis = 1, 2 do
+		local extent = axis == 1 and canvas:GetWidth() or canvas:GetHeight()
+		for offset = -math.floor(extent / 64) * 32, extent / 2, 32 do
+			local line = grid:CreateTexture(nil, "BACKGROUND")
+			line:SetTexture("Interface\\Buttons\\WHITE8X8")
+			local centre = offset == 0
+			line:SetVertexColor(1, centre and 0.4 or 1, centre and 0.4 or 1, centre and 0.35 or 0.08)
+			line:SetSize(axis == 1 and 1 or canvas:GetWidth(), axis == 1 and canvas:GetHeight() or 1)
+			line:SetPoint("CENTER", grid, "CENTER", axis == 1 and offset or 0, axis == 2 and offset or 0)
+		end
+	end
+	local selections = CreateFrame("Frame", nil, canvas, nil, "action_bars.preview:overviewSelections")
+	selections:SetAllPoints(canvas)
+	selections:SetFrameLevel(controls:GetFrameLevel() + 4)
+	selections:EnableMouse(false)
+	selections.movers = {}
+	canvas.freePreviewGrid, canvas.freePreviewSelections = grid, selections
+	local function Selection(label, first, last, padding)
+		local frame = CreateFrame("Frame", nil, selections, nil, "action_bars.preview:overviewSelection")
+		frame:EnableMouse(false)
+		local p = padding or 2
+		frame:SetPoint("TOPLEFT", first, "TOPLEFT", -p, p)
+		frame:SetPoint("BOTTOMRIGHT", last or first, "BOTTOMRIGHT", p, -p)
+		local fill = frame:CreateTexture(nil, "BACKGROUND")
+		fill:SetAllPoints(frame)
+		fill:SetTexture(0.2, 1, 0.35, 0.07)
+		for _, side in ipairs({"TOP", "BOTTOM", "LEFT", "RIGHT"}) do
+			local line = frame:CreateTexture(nil, "OVERLAY")
+			line:SetTexture(0.2, 1, 0.35, 0.95)
+			if side == "TOP" or side == "BOTTOM" then
+				line:SetHeight(1.5)
+				line:SetPoint(side .. "LEFT", frame, side .. "LEFT", 0, 0)
+				line:SetPoint(side .. "RIGHT", frame, side .. "RIGHT", 0, 0)
+			else
+				line:SetWidth(1.5)
+				line:SetPoint("TOP" .. side, frame, "TOP" .. side, 0, 0)
+				line:SetPoint("BOTTOM" .. side, frame, "BOTTOM" .. side, 0, 0)
+			end
+		end
+		for i = 1, 2 do
+			local stroke = frame:CreateTexture(nil, "OVERLAY")
+			stroke:SetTexture(0.2, 1, 0.35, 0.95)
+			stroke:SetSize(i == 1 and 8 or 0.8, i == 1 and 0.8 or 8)
+			stroke:SetPoint("CENTER", frame, "CENTER", 0, 0)
+		end
+		local text = frame:CreateFontString(nil, "OVERLAY")
+		text:SetFont("Interface\\AddOns\\SarychUI\\media\\fonts\\Homespun.ttf", 12, "")
+		text:SetText(Tr(label))
+		text:SetTextColor(0.2, 1, 0.35, 0.95)
+		text:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -2)
+		frame.label = text
+		tinsert(selections.movers, frame)
+		return frame
+	end
+	for row, number in ipairs({1, 6, 5}) do
+		Selection(SarychUI:T("ui.created_bars.panel", number), buttons[(row - 1) * 12 + 1], buttons[row * 12])
+	end
+	Selection("ui.cc.location.petBar", petButtons[1], petButtons[10])
+	Selection("ui.options_2c489e3d4f", centralStance[1], centralStance[3])
+	Selection("ui.micro_menu_0fc8f435", micro)
+	local bagSelection = Selection("ui.bags_a5b99f75", keyring, backpack)
+	bagSelection:ClearAllPoints()
+	bagSelection:SetPoint("TOPLEFT", keyring, "LEFT", -2, 37 / 2 + 2)
+	bagSelection:SetPoint("BOTTOMRIGHT", backpack, "BOTTOMRIGHT", 2, -2)
+	Selection("ui.experience_bar_166a7881", centralXp, nil, 0)
+	Selection("ui.reputation_bar_af35bfcb", centralRep, nil, 0)
+	local pageSelection = Selection("ui.action_bars.page_switching", up, down)
+	pageSelection.label:ClearAllPoints()
+	pageSelection.label:SetPoint("RIGHT", pageSelection, "LEFT", -5, 0)
+	return function(style)
+		local classic, bfa, central = style == "classic", style == "bfa", style == "dragon" or style == "free"
+		SetShown(grid, style == "free")
+		SetShown(selections, style == "free")
+		Place(art, "BOTTOM", canvas, "BOTTOM", classic and 0 or -180, 18)
+		local base = bfa and bfaArt or art
+		-- Classic and BFA overviews show both tracking bars. Reserve the full
+		-- 11-pixel reputation strip above the usual upper action-row position.
+		local upperRowY = (classic and 57 or 58) + 11
+		for i, button in ipairs(buttons) do
+			local x, y
+			if central then
+				x, y = -249 + ((i - 1) % 12) * 42, 40 + math.floor((i - 1) / 12) * 42
+				Place(button, "BOTTOMLEFT", art, "BOTTOM", x, y)
+			else
+				if i <= 12 then x, y = 8 + (i - 1) * 42, 4
+				elseif i <= 24 then x, y = 8 + (i - 13) * 42, upperRowY
+				elseif bfa then x, y = 550.8 + ((i - 25) % 6) * 42, i <= 30 and upperRowY or 4
+				else x, y = 518 + (i - 25) * 42, upperRowY end
+				Place(button, "BOTTOMLEFT", base, "BOTTOMLEFT", x, y)
+			end
+		end
+		-- Show forms, pet and possession as separate samples: these conditional
+		-- FrameXML trays cannot all be activated simultaneously on a live player.
+		Place(stance, "BOTTOMLEFT", base, "BOTTOMLEFT", 30, 124)
+		Place(pet, "LEFT", stance, "RIGHT", 12, 0)
+		Place(possess, "LEFT", pet, "RIGHT", 20, 0)
+		for i, button in ipairs(petButtons) do
+			if central then Place(button, "BOTTOMLEFT", art, "BOTTOM", -105 + (i - 1) * 36, 166)
+			else Place(button, "BOTTOMLEFT", pet, "BOTTOMLEFT", 36 + (i - 1) * 38, 2) end
+		end
+		for i, button in ipairs(centralStance) do
+			SetShown(button, central)
+			Place(button, "BOTTOMLEFT", art, "BOTTOM", -249 + (i - 1) * 36, 166)
+		end
+		SetShown(centralBars, central)
+		Place(centralBars, "BOTTOM", art, "BOTTOM", 0, 7)
+		if classic then
+			Place(micro, "BOTTOMLEFT", art, "BOTTOMLEFT", 552, 2)
+			Place(backpack, "BOTTOMRIGHT", art, "BOTTOMRIGHT", -6, 2)
+			for i, bag in ipairs(bags) do
+				bag:SetScale(1)
+				Place(bag, "RIGHT", i == 1 and backpack or bags[i - 1], "LEFT", i == 1 and -5 or -4, 0)
+			end
+			Place(keyring, "BOTTOMLEFT", art, "BOTTOMLEFT", 820, 2)
+			Place(page, "CENTER", art, "CENTER", 30, -5)
+			Place(up, "CENTER", art, "TOPLEFT", 522, -22)
+			Place(down, "CENTER", art, "TOPLEFT", 522, -42)
+		else
+			local preset = SarychUI.ActionBars.AuxiliaryLayouts.bottomRight
+			Place(backpack, "BOTTOMRIGHT", canvas, "BOTTOMRIGHT", -preset.rightInset, preset.bottom + 18)
+			for i, bag in ipairs(bags) do
+				bag:SetScale(preset.bagScale)
+				if i == 1 then
+					local anchor = preset.firstBag
+					Place(bag, anchor.point, backpack, anchor.relativePoint, anchor.x, anchor.y)
+				else Place(bag, "CENTER", bags[1], "CENTER", preset.bagOffsets[i - 1], 0) end
+			end
+			Place(micro, "BOTTOMLEFT", canvas, "BOTTOMRIGHT",
+				-preset.rightInset - 37 / 2 + preset.microX, 18 + preset.bottom + 37 / 2 + preset.microY)
+			Place(tray, "CENTER", backpack, "CENTER", -125, -22)
+			Place(keyring, "RIGHT", bags[4], "LEFT", -6, 0)
+			Place(page, "CENTER", bfaArt, "TOPRIGHT", -266, -31)
+			Place(up, "CENTER", bfaArt, "BOTTOMLEFT", 521.9, 31.2)
+			Place(down, "CENTER", bfaArt, "BOTTOMLEFT", 521.9, 12)
+		end
+		if central then
+			-- Main holder is 502x42 at (0,38), with page controls on its left.
+			-- Art is centered inside the native 32x32 button hit areas.
+			Place(up, "CENTER", art, "BOTTOM", -265, 72)
+			Place(down, "CENTER", art, "BOTTOM", -265, 50)
+			Place(page, "CENTER", down, "CENTER", -1, 12)
+		end
+		SetShown(up, true)
+		SetShown(down, true)
+	end
+end
 
 -- DF atlas "up" coords (same as panelVisual)
 local MICRO_DF_UP = {
@@ -1113,17 +1568,73 @@ function BarsPreview:ClearStickyHosts()
 	BarsPreview._instances = {}
 end
 
-local function MakeStatusFill(parent, width, height, r, g, b, fillRatio)
-	local fill = parent:CreateTexture(nil, "ARTWORK")
-	fill:SetTexture("Interface\\TargetingFrame\\UI-StatusBar")
-	fill:SetVertexColor(r, g, b)
-	fill:SetSize(width * (fillRatio or 0.55), height)
-	fill:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, 0)
-	return fill
+
+local function CreateFreeTexturePreview(parent, adapter)
+    local host, stage = SarychUI.OptionsPreviews:CreateHost(parent, 140)
+    local canvas = CreateFrame("Frame", nil, stage, nil, "action_bars.preview:freeTextures")
+    canvas:SetPoint("CENTER", stage, "CENTER", 0, 0)
+    local bars = {}
+    local sample = {value=62, maximum=100, rested=20}
+    for i, key in ipairs({"experience", "reputation"}) do
+        local bar = CreateFrame("Frame", nil, canvas, nil, "action_bars.preview:freeStatus")
+        bar:SetPoint("TOP", canvas, "TOP", 0, i == 1 and -30 or -95)
+        bar.Background = bar:CreateTexture(nil, "BACKGROUND")
+        bar.Background:SetAllPoints(bar)
+        if key == "experience" then
+            bar.Rested = CreateFrame("StatusBar", nil, bar, nil, "action_bars.preview:freeRested")
+            bar.Rested:SetAllPoints(bar)
+            bar.Rested:SetFrameLevel(bar:GetFrameLevel() + 1)
+            bar.Rested:SetMinMaxValues(0, 100)
+            bar.Rested:SetValue(82)
+        end
+        bar.Bar = CreateFrame("StatusBar", nil, bar, nil, "action_bars.preview:freeFill")
+        bar.Bar:SetAllPoints(bar)
+        bar.Bar:SetFrameLevel(bar:GetFrameLevel() + 2)
+        bar.Bar:SetMinMaxValues(0, 100)
+        bar.Bar:SetValue(key == "experience" and 62 or 48)
+        bar.Border = bar.Bar:CreateTexture(nil, "OVERLAY")
+        bar.Border:SetTexture(CENTRAL_MULTILEVEL_MEDIA .. "xp\\Overlay")
+        bar.Border:SetTexCoord(0, 466 / 842, 0, 1)
+        bar.Border:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 1)
+        bar.Border:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, -1)
+        bar.OverlaySlices = {}
+        for j = 1, 4 do bar.OverlaySlices[j] = bar.Bar:CreateTexture(nil, "OVERLAY") end
+        if key == "experience" then
+            -- Draw above the child status bars and their overlay textures.
+            local markerLayer = CreateFrame("Frame", nil, bar.Bar, nil, "action_bars.preview:freeRestedMarker")
+            markerLayer:SetAllPoints(bar)
+            markerLayer:SetFrameLevel(bar.Bar:GetFrameLevel() + 1)
+            bar.Mark = markerLayer:CreateTexture(nil, "OVERLAY")
+        end
+        local label = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        label:SetPoint("BOTTOM", bar, "TOP", 0, 8)
+        label:SetText(Tr(key == "experience" and "ui.experience_bar_166a7881" or "ui.reputation_bar_af35bfcb"))
+        bars[key] = bar
+    end
+    local function Layout()
+        local widest = 466
+        for key, bar in pairs(bars) do
+            bar.Bar:SetStatusBarTexture(CENTRAL_MULTILEVEL_MEDIA .. (key == "experience" and "xp\\Main" or "reputation\\RepGreen.tga"))
+            adapter:ApplyStatusBarAppearance(bar, key, sample)
+            widest = math.max(widest, bar:GetWidth())
+        end
+        canvas:SetSize(widest, 130)
+        canvas:SetScale(math.min(1, math.max(240, (parent:GetWidth() or 420) - 32) / widest))
+    end
+    host.Refresh = Layout
+    host:SetScript("OnShow", Layout)
+    host:HookScript("OnSizeChanged", Layout)
+    TrackBarsInstance(host)
+    Layout()
+    return host
 end
 
 function BarsPreview:Create(parent)
 	self:ClearStickyHosts()
+	local owner = SarychUI.modules and SarychUI.modules.mainmenubar
+	if GetSetting("barStyle", "classic") == "free" and owner and owner.FreeStyle then
+		return CreateFreeTexturePreview(parent, owner.FreeStyle)
+	end
 
 	local host, stage = SarychUI.OptionsPreviews:CreateHost(parent, ceil(BARS_CANVAS_H * BARS_SCALE) + 16)
 
@@ -1163,88 +1674,10 @@ function BarsPreview:Create(parent)
 		"BOTTOM", bfaBarsArt, "BOTTOM", 237, 0)
 	MakeTex(bfaBarsArt, "ARTWORK", BFA_MEDIA .. "main_bar_endcap.blp", 256, 256,
 		"BOTTOMRIGHT", bfaBarsArt, "BOTTOMRIGHT", 2, 0)
-	local function MakeDragonStatus(y, fill)
-		local frame = CreateFrame("Frame", nil, canvas, nil, "action_bars.preview:17")
-		frame:SetSize(466, 14)
-		frame:SetPoint("BOTTOM", canvas, "BOTTOM", 1, y)
-		MakeTex(frame, "BACKGROUND", CENTRAL_MULTILEVEL_MEDIA .. "xp\\Background.tga", 466, 14,
-			"CENTER", frame, "CENTER", 0, 0, 0, 466/842, 0, 1)
-		MakeTex(frame, "ARTWORK", CENTRAL_MULTILEVEL_MEDIA .. fill, 258, 14,
-			"LEFT", frame, "LEFT", 0, 0)
-		MakeTex(frame, "OVERLAY", CENTRAL_MULTILEVEL_MEDIA .. "xp\\Overlay.tga", 466, 16,
-			"CENTER", frame, "CENTER", 0, 0, 0, 466/842, 0, 1)
-		return frame
-	end
-	local dragonXp = MakeDragonStatus(7, "xp\\Main.tga")
-	local dragonRep = MakeDragonStatus(23, "reputation\\RepGreen.tga")
+	local dragonXp = MakeCentralStatus(canvas, 7, "xp\\Main.tga")
+	local dragonRep = MakeCentralStatus(canvas, 23, "reputation\\RepGreen.tga")
 
-	--------------------------------------------------------------------
-	-- MainMenuExpBar - TOP of MainMenuBar, 1024x13
-	--------------------------------------------------------------------
-	local xpBar = CreateFrame("Frame", nil, canvas, nil, "action_bars.preview:18")
-	xpBar:SetSize(1024, 13)
-	xpBar:SetPoint("TOP", art, "TOP", 0, 0)
-
-	MakeStatusFill(xpBar, 1024, 13, 0.58, 0.0, 0.55, 0.62)
-
-	local xpOverlaySlices = {
-		{ x = -384, top = 0.79296875, bottom = 0.83203125 },
-		{ x = -128, top = 0.54296875, bottom = 0.58203125 },
-		{ x = 128, top = 0.29296875, bottom = 0.33203125 },
-		{ x = 384, top = 0.04296875, bottom = 0.08203125 },
-	}
-	local xpOverlayTextures = {}
-	for _, slice in ipairs(xpOverlaySlices) do
-		xpOverlayTextures[#xpOverlayTextures + 1] = MakeTex(
-			xpBar, "OVERLAY",
-			"Interface\\MainMenuBar\\UI-MainMenuBar-Dwarf",
-			256, 10,
-			"BOTTOM", xpBar, "BOTTOM", slice.x, 3,
-			0, 1, slice.top, slice.bottom
-		)
-	end
-
-	local xpLabel = xpBar:CreateFontString(nil, "OVERLAY", "TextStatusBarText")
-	xpLabel:SetPoint("CENTER", xpBar, "CENTER", 0, 1)
-	xpLabel:SetText(Tr(SarychUI:T("ui.options_c10c712468")))
-
-	--------------------------------------------------------------------
-	-- ReputationWatchBar - BOTTOM of MainMenuBar TOP -3, 1024x11
-	--------------------------------------------------------------------
-	local repBar = CreateFrame("Frame", nil, canvas, nil, "action_bars.preview:19")
-	repBar:SetSize(1024, 11)
-	repBar:SetPoint("BOTTOM", art, "TOP", 0, -3)
-
-	local repStatus = CreateFrame("Frame", nil, repBar, nil, "action_bars.preview:20")
-	repStatus:SetSize(1024, 8)
-	repStatus:SetPoint("TOP", repBar, "TOP", 0, 0)
-	MakeStatusFill(repStatus, 1024, 8, 0.26, 1.0, 0.26, 0.48)
-
-	local repOverlay = {
-		{ top = 0, bottom = 0.171875 },
-		{ top = 0.171875, bottom = 0.34375 },
-		{ top = 0.34375, bottom = 0.515625 },
-		{ top = 0.515625, bottom = 0.6875 },
-	}
-	local prevRep
-	local repOverlayTextures = {}
-	for i, slice in ipairs(repOverlay) do
-		local tex = repBar:CreateTexture(nil, "OVERLAY")
-		tex:SetTexture("Interface\\PaperDollInfoFrame\\UI-ReputationWatchBar")
-		tex:SetSize(256, 11)
-		tex:SetTexCoord(0, 1, slice.top, slice.bottom)
-		if i == 1 then
-			tex:SetPoint("TOPLEFT", repBar, "TOPLEFT", 0, 2)
-		else
-			tex:SetPoint("LEFT", prevRep, "RIGHT", 0, 0)
-		end
-		repOverlayTextures[i] = tex
-		prevRep = tex
-	end
-
-	local repLabel = repBar:CreateFontString(nil, "OVERLAY", "TextStatusBarText")
-	repLabel:SetPoint("CENTER", repBar, "CENTER", 0, 3)
-	repLabel:SetText(Tr(SarychUI:T("ui.options_44ca73a50a")))
+	local xpBar, repBar, RefreshNativeBars = MakeNativeStatusBars(canvas, art, true)
 
 	local emptyNotice = stage:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	emptyNotice:SetPoint("CENTER", stage, "CENTER", 0, 0)
@@ -1257,27 +1690,12 @@ function BarsPreview:Create(parent)
 		local isDragon = GetSetting("barStyle", "classic") == "dragon"
 		local hideRep = GetSetting("hideReputationBar", false)
 		local hideXp = GetSetting("hideExperienceBar", false)
-		local hideXpOverlay = GetSetting("hideExperienceOverlayTextures", false)
-		local hideRepOverlay = GetSetting("hideReputationOverlayTextures", false)
 
 		for _, tex in ipairs(classicArt) do
 			SetShown(tex, not isBFA and not isDragon)
 		end
 		SetShown(bfaBarsArt, isBFA and not isDragon)
-		local xpTexture = isBFA
-			and (BFA_MEDIA .. "experience_bar.blp")
-			or "Interface\\MainMenuBar\\UI-MainMenuBar-Dwarf"
-		for _, tex in ipairs(xpOverlayTextures) do
-			tex:SetTexture(xpTexture)
-			SetShown(tex, not hideXpOverlay)
-		end
-		local repTexture = isBFA
-			and (BFA_MEDIA .. "reputation_bar.blp")
-			or "Interface\\PaperDollInfoFrame\\UI-ReputationWatchBar"
-		for _, tex in ipairs(repOverlayTextures) do
-			tex:SetTexture(repTexture)
-			SetShown(tex, not hideRepOverlay)
-		end
+		RefreshNativeBars()
 
 		SetShown(repBar, not isDragon and not hideRep)
 		SetShown(xpBar, not isDragon and not hideXp)

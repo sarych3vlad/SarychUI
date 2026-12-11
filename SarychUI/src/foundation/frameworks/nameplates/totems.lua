@@ -70,7 +70,8 @@ end
 
 function Totems:GetMode()
     local db = SarychUI:GetModuleProfile("health_indicators")
-    return db and db.totemDisplay or (SarychUI:GetNameplateMode() == "classic" and "plates" or "icons")
+    if db and db.totemSettingsEnabled == false then return "plates" end
+    return db and db.totemDisplay or (SarychUI:GetNameplateMode() ~= "elvui" and "plates" or "icons")
 end
 
 local function HasPlateFallback(db, key)
@@ -80,7 +81,7 @@ end
 
 function Totems:ShouldHideAuras(plate, unit, guid)
     local db = SarychUI:GetModuleProfile("health_indicators")
-    if not db or db.enabled == false then return false end
+    if not db or db.enabled == false or db.totemSettingsEnabled == false then return false end
     if db.totemDisplay then
         if db.totemDisplay ~= "icons" then return false end
     else
@@ -110,10 +111,9 @@ function Totems:ShouldHideAuras(plate, unit, guid)
     return key ~= nil and key ~= "o1" and not HasPlateFallback(db, key)
 end
 
-function Totems:GetAction(name, guid, isPlayer)
+function Totems:GetActionForKey(key)
     local db = SarychUI:GetModuleProfile("health_indicators")
-    if not db or db.enabled == false then return end
-    local key = self:Resolve(name, guid, isPlayer)
+    if not db or db.enabled == false or db.totemSettingsEnabled == false then return end
     -- Lightwell remains available to legacy ElvUI filters, but is not a shaman totem.
     if not key or key == "o1" then return end
     if db.totemEnabled and db.totemEnabled[key] == false then
@@ -123,4 +123,53 @@ function Totems:GetAction(name, guid, isPlayer)
     if not db.totemDisplay and SarychUI:GetNameplateMode() == "elvui" then return nil, nil, key end
     local action = self:GetMode()
     return action, self.Info[key][3], key
+end
+
+
+function Totems:GetAction(name, guid, isPlayer)
+    return self:GetActionForKey(self:Resolve(name, guid, isPlayer))
+end
+
+local Filter = SarychUI.NameplateNativeSuppression
+if Filter then
+    Filter:Register("totems", function(ids)
+        for id, key in pairs(Totems.ByNPC) do
+            if Totems:GetActionForKey(key) == "hide" then ids[id] = true end
+        end
+    end)
+end
+function Totems:SyncNativeSuppression(clear)
+    if not Filter then return false end
+    Filter:SetSuspended("totems", clear)
+    return Filter:Sync()
+end
+
+function Totems:GetRenderAction(name, guid, isPlayer)
+    local action, texture, key = self:GetAction(name, guid, isPlayer)
+    if action == "hide" and not isPlayer and Filter and Filter:IsCovered(SarychUI.NameplateIdentity:GetCreatureID(guid), Filter:NormalizeGUID(guid)) then
+        -- Release any earlier Lua alpha/visibility override. The native manager
+        -- owns hiding/removing this plate, including its mouse hitbox.
+        return "plates", nil, key
+    end
+    return action, texture, key
+end
+
+function Totems:NeedsLuaReconciliation()
+    local presentation = SarychUI.NameplateNativePresentation
+    if presentation and not presentation:NeedsFallback("totems") then return false end
+    if not Filter or not Filter.active then return true end
+    for _, entry in ipairs(self.Entries) do
+        if self:GetActionForKey(entry.key) == "icons" then return true end
+    end
+    return false
+end
+
+local Presentation = SarychUI.NameplateNativePresentation
+if Presentation then
+    Presentation:Register("totems", function(add)
+        for id, key in pairs(Totems.ByNPC) do
+            local action, texture = Totems:GetActionForKey(key)
+            add("n"..id, key, action, texture, false)
+        end
+    end)
 end

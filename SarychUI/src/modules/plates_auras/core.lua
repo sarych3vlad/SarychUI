@@ -3,7 +3,7 @@ local AuraTracking = SarychUI.AuraTracking
 local UnitBuff, UnitDebuff = AuraTracking.UnitBuff, AuraTracking.UnitDebuff
 local function GetActiveProfileMode()
 	local mode = SarychUI and SarychUI.GetNameplateMode and SarychUI:GetNameplateMode() or "classic"
-	return mode == "elvui" and "elvui" or "classic"
+	return (mode == "elvui" or mode == "legion") and mode or "classic"
 end
 
 local function GetActiveDisplayProfile()
@@ -27,7 +27,7 @@ local function GetActiveDisplayProfile()
 	local defaults = SarychUI and SarychUI.defaults and SarychUI.defaults.profile
 		and SarychUI.defaults.profile.modules and SarychUI.defaults.profile.modules.plates_auras
 	if defaults and defaults.profiles then
-		return defaults.profiles[mode], "defaults"
+		return defaults.profiles[mode] or defaults.profiles.classic, "defaults"
 	end
 	return nil
 end
@@ -85,6 +85,17 @@ end
 
 _G.sarPlatesAuras_GetDisplayScale = GetAuraDisplayScale
 
+local function LegionAuraModule()
+    if SarychUI.GetNameplateMode and SarychUI:GetNameplateMode()=="legion" then
+        return SarychUI:GetModule("health_indicators",true)
+    end
+end
+
+local function AuraContainerScale(baseScale)
+    local hi=LegionAuraModule()
+    return (baseScale or 1)*(hi and hi.GetLegionAuraScale and hi:GetLegionAuraScale() or 1)
+end
+
 local function GetAuraContainerParent(namePlate)
     if namePlate and namePlate._suiPetIconAnchor then
         return namePlate._suiPetIconAnchor
@@ -109,7 +120,10 @@ end
 
 local function AnchorCenterAuras(namePlate, y)
     local container = namePlate.centerContainer
+    local hi=LegionAuraModule()
+    if hi and hi.AnchorLegionAuras and hi:AnchorLegionAuras(namePlate,container,"center",0,y) then return end
     local layout = SarychUI.PlatesAurasElvUI
+    if layout and layout.AnchorCenterToCombo and layout.AnchorCenterToCombo(container, namePlate) then return end
     if layout and layout.AnchorCenterToIcon and layout.AnchorCenterToIcon(container, namePlate, 0, y) then return end
     container:ClearAllPoints()
     container:SetPoint("CENTER", GetAuraContainerParent(namePlate), "TOP", 0, y + GetPetAuraLift(namePlate))
@@ -117,6 +131,8 @@ end
 
 local function AnchorRightAuras(namePlate, x, y)
     local container = namePlate.mobilityContainer
+    local hi=LegionAuraModule()
+    if hi and hi.AnchorLegionAuras and hi:AnchorLegionAuras(namePlate,container,"right",x,y) then return end
     local layout = SarychUI.PlatesAurasElvUI
     if layout and layout.AnchorRightToIcon and layout.AnchorRightToIcon(container, namePlate) then return end
     container:ClearAllPoints()
@@ -161,8 +177,24 @@ local function ApplyAuraContainerScale(namePlate, container, slotName, baseScale
 		end
 	end
 	if container then
-		container:SetScale(baseScale or 1)
+		container:SetScale(AuraContainerScale(baseScale))
 	end
+end
+
+local legionAuraSlots={"centerContainer","mobilityContainer","playerFrame"}
+_G.sarPlatesAuras_RefreshLegionScale=function(plate)
+    if not LegionAuraModule() then return end
+    local scale=AuraContainerScale(GetAuraDisplayScale())
+    local changed=false
+    for _,key in ipairs(legionAuraSlots) do
+        local frame=plate[key]
+        if frame and math.abs(frame:GetScale()-scale)>.00001 then frame:SetScale(scale);changed=true end
+    end
+    if changed then
+        local center,right=plate.centerContainer,plate.mobilityContainer
+        if center and center._suiLegionAuraY then AnchorCenterAuras(plate,center._suiLegionAuraY) end
+        if right then AnchorRightAuras(plate,right._suiLegionAuraX or RightX,right._suiLegionAuraY or RightY) end
+    end
 end
 
 local function HasVisiblePlayerIcons(namePlate)
@@ -183,30 +215,16 @@ function _G.sarPlatesAuras_HasVisiblePlayerIcons(namePlate)
 	return HasVisiblePlayerIcons(namePlate)
 end
 
--- Helper function to check if CVar exists and set it if AwesomeWotlk is enabled
+-- Compatibility helper for explicit callers. The client owns this setting;
+-- loading or applying the aura module must not replace the user's distance.
 function _G.sarPlatesAuras_SetNameplateDistance(value)
-	local db = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules.plates_auras
-	if SarychUI.Compatibility:IsAwesomeWotlkEnabled() then
-		-- Check if CVar exists before setting
-		local success, result = pcall(function()
-			return GetCVar("nameplateDistance")
-		end)
-		if success and result then
-			-- CVar exists, safe to set
-			SetCVar("nameplateDistance", value or 42)
-			return true
-		end
+	if value ~= nil and SarychUI.Compatibility:IsAwesomeWotlkEnabled() then
+		return SarychUI.NativeAPI:WriteCVar("nameplateDistance", value)
 	end
 	return false
 end
 
--- Set nameplate distance only if AwesomeWotlk is enabled
--- Use pcall to safely call it even if DB is not initialized yet
-pcall(function()
-	if _G.sarPlatesAuras_SetNameplateDistance then
-		_G.sarPlatesAuras_SetNameplateDistance(42)
-	end
-end)
+-- Distance remains unchanged on startup, reload and profile application.
 
 local removedPlates = {}
 local tinsert = table.insert
@@ -220,19 +238,39 @@ local LibNameplates = LibStub("LibNameplates-1.0", true)
 -- LibAuraInfo: combat-log aura feed for non-Awesome (same SPELL_DATA / UpdateAuras path)
 local LibAuraInfo = LibStub("LibAuraInfo-1.0", true)
 
--- Cell/WA-style rank matching: one configured ID covers every rank that
--- shares the same localized name. Exact SPELL_DATA[id] still wins.
+-- Consolidated spell ranks use one configured entry. Other spells retain
+-- exact-ID precedence, followed by the localized-name/explicit-rank fallback.
 local SPELL_DATA_BY_NAME = {}
+local REGISTERED_SPELLS, REGISTERED_NAMES = {}, {}
 local function RebuildSpellNameIndex()
     SPELL_DATA_BY_NAME = AuraTracking:BuildSpellIndex(SPELL_DATA or {})
+    -- Include disabled entries and removed built-ins: automatic discovery must
+    -- never bypass explicit settings through another rank or a name alias.
+    REGISTERED_SPELLS = {}
+    for id in pairs(SPELL_DATA or {}) do REGISTERED_SPELLS[id]=true end
+    local catalog=SarychUI.Data and SarychUI.Data.AuraTracking
+    for id,record in pairs(catalog and catalog.records or {}) do
+        if record.nameplates then REGISTERED_SPELLS[id]=true end
+    end
+    local profile=SarychUI.db and SarychUI.db.profile
+    local db=profile and profile.modules and profile.modules.plates_auras
+    for id in pairs(db and db.spells or {}) do REGISTERED_SPELLS[id]=true end
+    REGISTERED_NAMES=AuraTracking:BuildSpellIndex(REGISTERED_SPELLS)
 end
 local function GetSpellData(spellId)
     if not spellId then return end
+    local aliases = _G.sarPlatesAuras_SpellAliases
+    spellId = aliases and aliases[spellId] or spellId
     return AuraTracking:ResolveSpell(SPELL_DATA or {}, spellId, SPELL_DATA_BY_NAME)
 end
 
 _G.sarPlatesAuras_RebuildSpellNameIndex = RebuildSpellNameIndex
 _G.sarPlatesAuras_GetSpellData = GetSpellData
+_G.sarPlatesAuras_IsRegisteredSpell = function(id)
+    local aliases=_G.sarPlatesAuras_SpellAliases
+    id=aliases and aliases[id] or id
+    return AuraTracking:ResolveSpell(REGISTERED_SPELLS,id,REGISTERED_NAMES)~=nil
+end
 RebuildSpellNameIndex()
 
 local function UseAwesomeWotlk()
@@ -271,8 +309,8 @@ local function GetNamePlateForUnit(unitId)
 	if not unitId then return nil end
 
 	if UseAwesomeWotlk() then
-		if C_NamePlate and C_NamePlate.GetNamePlateForUnit then
-			return C_NamePlate.GetNamePlateForUnit(unitId)
+		if SarychUI.NameplateProvider:IsAvailable() then
+			return SarychUI.NameplateProvider:GetNamePlateForUnit(unitId)
 		end
 		return nil
 	end
@@ -298,6 +336,11 @@ end
 local ResetAuraFrame
 
 local function HidePlateAuras(plate)
+	if plate then
+		plate._suiAuraPaintRequest = nil
+		local scheduler = SarychUI and SarychUI.UpdateScheduler
+		if scheduler and scheduler.CancelQueued then scheduler:CancelQueued(plate) end
+	end
 	if not plate then return end
 	plate = NormalizeRootPlate(plate) or plate
 	if plate.controlFrame then
@@ -326,59 +369,14 @@ local function HidePlateAuras(plate)
 end
 _G.sarPlatesAuras_HidePlateAuras = HidePlateAuras
 
--- Reused buffer so the WorldFrame walk calls GetChildren() once per scan.
-local worldChildren = {}
-
-local function FillWorldChildren(...)
-	local n = select("#", ...)
-	for i = 1, n do
-		worldChildren[i] = select(i, ...)
-	end
-	for i = n + 1, #worldChildren do
-		worldChildren[i] = nil
-	end
-	return n
-end
-
--- Helper function to get all nameplates
+-- Settings/layout consumers share the same active roots as live aura/GCD work.
 local function GetAllNamePlates()
-	if UseAwesomeWotlk() then
-		if C_NamePlate and C_NamePlate.GetNamePlates then
-			return C_NamePlate.GetNamePlates()
-		end
-		return {}
-	end
-
-	local nameplates = {}
-	local seen = {}
-
-	local function addPlate(plate)
-		plate = NormalizeRootPlate(plate)
-		if plate and plate.IsShown and plate:IsShown() and not seen[plate] then
-			seen[plate] = true
-			tinsert(nameplates, plate)
-		end
-	end
-
-	if LibNameplates and LibNameplates.GetAllNameplates then
-		local frames = { LibNameplates:GetAllNameplates() }
-		for i = 1, #frames do
-			addPlate(frames[i])
-		end
-	end
-
-	-- Also pick up ENP roots LibNameplates may only expose as UnitFrame fakePlates
-	if WorldFrame and WorldFrame.GetNumChildren then
-		local num = FillWorldChildren(WorldFrame:GetChildren())
-		for i = 1, num do
-			local child = worldChildren[i]
-			if child and child.UnitFrame and child:IsShown() then
-				addPlate(child)
-			end
-		end
-	end
-
-	return nameplates
+    local nameplates = {}
+    local visibility = SarychUI and SarychUI.NameplateVisibility
+    if visibility and visibility.IterateVisible then
+        for root in visibility:IterateVisible() do nameplates[#nameplates + 1] = root end
+    end
+    return nameplates
 end
 
 -- Expose GetAllNamePlates globally for module.lua
@@ -390,7 +388,31 @@ local namePlates = {}
 local guidToUnitIdMap = {}
 -- Cache auras by GUID (like PlateBuffs does)
 local guidAuras = {}
+local spareAuraSnapshots = {}
+local snapshotFreeEntries = setmetatable({}, { __mode = "k" })
+local snapshotsInUse = setmetatable({}, { __mode = "k" })
+
+local function RecycleSnapshot(snapshot)
+    local free = snapshotFreeEntries[snapshot]
+    if not free then free = {}; snapshotFreeEntries[snapshot] = free end
+    for spellID, entry in pairs(snapshot) do
+        snapshot[spellID] = nil
+        free[#free + 1] = entry
+    end
+    return free
+end
+local stanceIDs = { [71]=true, [2457]=true, [2458]=true }
+local guidStances = {}
 local guidCacheSeenAt = {}
+local function FindVisibleAuraPlate(guid, name, unit)
+	local visibility = SarychUI and SarychUI.NameplateVisibility
+	if visibility and visibility.FindVisible then return visibility:FindVisible(guid, name, unit) end
+	local plate = unit and GetNamePlateForUnit(unit)
+	if not plate and LibNameplates and LibNameplates.GetNameplateByGUID then
+		plate = NormalizeRootPlate(LibNameplates:GetNameplateByGUID(guid))
+	end
+	if plate and plate.IsShown and plate:IsShown() and not (visibility and visibility:IsHidden(plate)) then return plate, unit end
+end
 _G.sarPlatesAuras_MarkRemovedGUID = function(guid)
 	if guid then removedPlates[guid] = GetTime() end
 end
@@ -398,6 +420,10 @@ _G.sarPlatesAuras_ClearCache = function()
 	wipe(namePlates)
 	wipe(guidToUnitIdMap)
 	wipe(guidAuras)
+	wipe(spareAuraSnapshots)
+	wipe(snapshotFreeEntries)
+	wipe(snapshotsInUse)
+	wipe(guidStances)
 	wipe(guidCacheSeenAt)
 	wipe(removedPlates)
 end
@@ -410,9 +436,19 @@ local FindAllAuras
 local UpdatePlateByGUID
 local CollectUnitInfo
 
--- Non-Awesome plate->GUID->paint lives in pb_bridge.lua (PlateBuffs core).
+-- Repaint a known GUID through the active backend; fallback identity lives in pb_bridge.lua.
 UpdatePlateByGUID = function(guid)
-	if not guid or UseAwesomeWotlk() then
+	if not guid then return false end
+	if UseAwesomeWotlk() then
+		local unit = guidToUnitIdMap[guid]
+		if unit and UnitGUID(unit) == guid then
+			local plate = GetNamePlateForUnit(unit)
+			if plate and plate:IsShown() then
+				local update = _G.sarPlatesAuras_QueueUpdate or _G.UpdateAuras
+				update(plate, unit, guid)
+				return true
+			end
+		end
 		return false
 	end
 	if _G.sarPlatesAuras_PB_ForceNameplateUpdate then
@@ -437,27 +473,64 @@ _G.sarPlatesAuras_HasGuidAuras = function(guid)
 	return guid and guidAuras[guid] ~= nil
 end
 
-local function MakeAuraEntry(spellId, iconTexture, stackCount, duration, expirationTime, caster)
-	local spellInfo = GetSpellData(spellId)
+local function IsPlayerCaster(casterUnit)
+    if not casterUnit then return false end
+    return casterUnit == "player" or (UnitIsUnit and UnitIsUnit(casterUnit, "player"))
+end
+
+local unregisteredPlayerDebuff={type="other",priority=100,enabled=true}
+local function GetAuraSpellData(spellId,caster,isDebuff)
+    local configured=GetSpellData(spellId)
+    if configured then return configured end
+    if isDebuff~=true or not IsPlayerCaster(caster) then return end
+    local profile=SarychUI.db and SarychUI.db.profile
+    local db=profile and profile.modules and profile.modules.plates_auras
+    if not db or db.showUnregisteredDebuffs~=true then return end
+    if _G.sarPlatesAuras_IsRegisteredSpell and _G.sarPlatesAuras_IsRegisteredSpell(spellId) then return end
+    return unregisteredPlayerDebuff
+end
+
+local function MakeAuraEntry(spellId, iconTexture, stackCount, duration, expirationTime, caster, debuffType, isDebuff, entry)
+	local spellInfo = GetAuraSpellData(spellId,caster,isDebuff)
 	if not spellInfo or spellInfo.enabled == false then
 		return nil
 	end
-	return {
-		iconTexture = iconTexture,
-		duration = duration or 0,
-		expirationTime = expirationTime or 0,
-		stackCount = stackCount or 0,
-		caster = caster,
-		type = spellInfo.type,
-		priority = spellInfo.priority or 100,
-	}
+	entry = entry or {}
+	entry.iconTexture, entry.duration, entry.expirationTime = iconTexture, duration or 0, expirationTime or 0
+	entry.stackCount = stackCount or 0
+	-- Writing nil to absent keys can rehash a full Lua 5.1 table every scan.
+	if entry.caster ~= caster then entry.caster = caster end
+	if entry.debuffType ~= debuffType then entry.debuffType = debuffType end
+	if entry.isDebuff ~= isDebuff then entry.isDebuff = isDebuff end
+	entry.type, entry.priority = spellInfo.type, spellInfo.priority or 100
+	return entry
 end
 
-local function AddSpellToGuidCache(dstGUID, spellID, srcGUID, stackCount, duration, expirationTime)
-	if not dstGUID or not spellID then
+-- Stances are combat-log-only on Wrath. Keep the observed state separate
+-- from configured auras, so disabling an icon does not forget the stance.
+local function MergeStanceAura(auras, guid, free)
+	local state = guid and guidStances[guid]
+	if not state then return end
+	local entry = auras[state.spellID]
+	for id in pairs(stanceIDs) do auras[id] = nil end
+	local _, _, icon = GetSpellInfo(state.spellID)
+	if icon then
+		local count = free and #free or 0
+		local spare = not entry and free and free[count]
+		local result = MakeAuraEntry(state.spellID, icon, 0, 0, 0,
+			guid == UnitGUID("player") and "player" or nil, nil, nil, entry or spare)
+		if result and spare then free[count] = nil end
+		auras[state.spellID] = result
+	end
+	state.seenAt = GetTime()
+end
+
+local function AddSpellToGuidCache(dstGUID, spellID, srcGUID, stackCount, duration, expirationTime, debuffType, isDebuff)
+	if not dstGUID or not spellID or stanceIDs[spellID] then
 		return false
 	end
-	local spellInfo = GetSpellData(spellID)
+	local caster = (srcGUID and UnitGUID("player") == srcGUID) and "player" or nil
+	local spellInfo = GetAuraSpellData(spellID,caster,isDebuff)
 	if not spellInfo or spellInfo.enabled == false then
 		return false
 	end
@@ -465,8 +538,7 @@ local function AddSpellToGuidCache(dstGUID, spellID, srcGUID, stackCount, durati
 	if not iconTexture then
 		return false
 	end
-	local caster = (srcGUID and UnitGUID("player") == srcGUID) and "player" or nil
-	local entry = MakeAuraEntry(spellID, iconTexture, stackCount, duration, expirationTime, caster)
+	local entry = MakeAuraEntry(spellID, iconTexture, stackCount, duration, expirationTime, caster, debuffType, isDebuff)
 	if not entry then
 		return false
 	end
@@ -491,15 +563,36 @@ local function RemoveSpellFromGuidCache(dstGUID, spellID)
 	guidAuras[dstGUID][spellID] = nil
 	if not next(guidAuras[dstGUID]) then
 		guidAuras[dstGUID] = nil
+		spareAuraSnapshots[dstGUID] = nil
 		guidCacheSeenAt[dstGUID] = nil
 	end
 	return true
 end
 
+-- Populate newly enabled discovery from already observed visible units too.
+-- No writes to SPELL_DATA or saved spell lists, and no new world-frame scan.
+_G.sarPlatesAuras_RefreshUnregisteredDebuffs = function()
+    if UseAwesomeWotlk() or not LibAuraInfo then return end
+    local now=GetTime()
+    for guid,auras in pairs(LibAuraInfo.GUIDAuras or {}) do
+        if guid~=UnitGUID("player") and FindVisibleAuraPlate(guid) then
+            for _,aura in ipairs(auras) do
+                if aura.srcGUID==UnitGUID("player") and aura.isDebuff==true
+                    and not (aura.expirationTime and aura.expirationTime>0 and aura.expirationTime<=now) then
+                    AddSpellToGuidCache(guid,aura.spellID,aura.srcGUID,aura.count,aura.duration,
+                        aura.expirationTime,aura.debuffType,true)
+                end
+            end
+        end
+    end
+end
+
 local function ClearGuidCache(dstGUID)
 	if dstGUID then
 		guidAuras[dstGUID] = nil
+		spareAuraSnapshots[dstGUID] = nil
 		guidCacheSeenAt[dstGUID] = nil
+		guidStances[dstGUID] = nil
 	end
 end
 
@@ -510,39 +603,48 @@ function libAuraOwner:LibAuraInfo_AURA_APPLIED(event, dstGUID, spellID, srcGUID,
 	if not LibAuraInfo or not dstGUID or dstGUID == UnitGUID("player") then
 		return
 	end
-	local found, stackCount, debuffType, duration, expires = LibAuraInfo:GUIDAuraID(dstGUID, spellID, srcGUID)
+	local name = LibAuraInfo.GetGUIDInfo and LibAuraInfo:GetGUIDInfo(dstGUID)
+	if not FindVisibleAuraPlate(dstGUID, name) then return end
+	local found, stackCount, debuffType, duration, expires, isDebuff, actualSource = LibAuraInfo:GUIDAuraID(dstGUID, spellID, srcGUID)
 	if not found then
-		found, stackCount, debuffType, duration, expires = LibAuraInfo:GUIDAuraID(dstGUID, spellID)
+		found, stackCount, debuffType, duration, expires, isDebuff, actualSource = LibAuraInfo:GUIDAuraID(dstGUID, spellID)
 	end
 	if not found then
 		return
 	end
-	if AddSpellToGuidCache(dstGUID, spellID, srcGUID, stackCount, duration, expires) then
+	if AddSpellToGuidCache(dstGUID, spellID, actualSource or srcGUID, stackCount, duration, expires, debuffType, isDebuff) then
 		UpdatePlateByGUID(dstGUID)
 	end
 end
 
 function libAuraOwner:LibAuraInfo_AURA_REMOVED(event, dstGUID, spellID, srcGUID, spellSchool, auraType)
+	if stanceIDs[spellID] then return end
 	if UseAwesomeWotlk() then
 		return
 	end
 	if not dstGUID or dstGUID == UnitGUID("player") then
 		return
 	end
+	if not FindVisibleAuraPlate(dstGUID) then ClearGuidCache(dstGUID); return end
+	local cached=guidAuras[dstGUID] and guidAuras[dstGUID][spellID]
+	if cached and cached.caster=="player" and srcGUID and srcGUID~=UnitGUID("player") then return end
 	if RemoveSpellFromGuidCache(dstGUID, spellID) then
 		UpdatePlateByGUID(dstGUID)
 	end
 end
 
 function libAuraOwner:LibAuraInfo_AURA_REFRESH(event, dstGUID, spellID, srcGUID, spellSchool, auraType, expirationTime)
+	if stanceIDs[spellID] then return end
 	if UseAwesomeWotlk() then
 		return
 	end
 	if not dstGUID or dstGUID == UnitGUID("player") then
 		return
 	end
+	if not FindVisibleAuraPlate(dstGUID) then ClearGuidCache(dstGUID); return end
 	local cache = guidAuras[dstGUID]
 	if cache and cache[spellID] then
+		if cache[spellID].caster=="player" and srcGUID and srcGUID~=UnitGUID("player") then return end
 		cache[spellID].expirationTime = expirationTime or cache[spellID].expirationTime
 		cache[spellID].duration = cache[spellID].duration or 0
 		guidCacheSeenAt[dstGUID] = GetTime()
@@ -553,14 +655,17 @@ function libAuraOwner:LibAuraInfo_AURA_REFRESH(event, dstGUID, spellID, srcGUID,
 end
 
 function libAuraOwner:LibAuraInfo_AURA_APPLIED_DOSE(event, dstGUID, spellID, srcGUID, spellSchool, auraType, stackCount, expirationTime)
+	if stanceIDs[spellID] then return end
 	if UseAwesomeWotlk() then
 		return
 	end
 	if not dstGUID or dstGUID == UnitGUID("player") then
 		return
 	end
+	if not FindVisibleAuraPlate(dstGUID) then ClearGuidCache(dstGUID); return end
 	local cache = guidAuras[dstGUID]
 	if cache and cache[spellID] then
+		if cache[spellID].caster=="player" and srcGUID and srcGUID~=UnitGUID("player") then return end
 		cache[spellID].stackCount = stackCount or cache[spellID].stackCount
 		if expirationTime then
 			cache[spellID].expirationTime = expirationTime
@@ -590,6 +695,11 @@ function _G.sarPlatesAuras_RegisterLibAuraInfo()
 		return
 	end
 	LibAuraInfo.UnregisterAllCallbacks(libAuraOwner)
+	if LibAuraInfo.SetTrackingPredicate then
+		LibAuraInfo:SetTrackingPredicate(libAuraOwner, function(guid, name, unit)
+			return FindVisibleAuraPlate(guid, name, unit) ~= nil
+		end)
+	end
 	LibAuraInfo.RegisterCallback(libAuraOwner, "LibAuraInfo_AURA_APPLIED")
 	LibAuraInfo.RegisterCallback(libAuraOwner, "LibAuraInfo_AURA_REMOVED")
 	LibAuraInfo.RegisterCallback(libAuraOwner, "LibAuraInfo_AURA_REFRESH")
@@ -607,76 +717,55 @@ function _G.sarPlatesAuras_UnregisterLibAuraInfo()
 		return
 	end
 	LibAuraInfo.UnregisterAllCallbacks(libAuraOwner)
+	if LibAuraInfo.SetTrackingPredicate then LibAuraInfo:SetTrackingPredicate(libAuraOwner, nil) end
 	libAuraInfoRegistered = false
 end
 
+-- Each GUID alternates two snapshots. The old snapshot stays intact until the
+-- unchanged-state comparison finishes; entry tables are reused within a buffer.
 -- Forward declare FindAllAuras before registering callbacks
 FindAllAuras = function(unitId)
-
-    local foundAuras = {}
-    
-    -- Get GUID for caching
     local unitGUID = UnitGUID(unitId)
-    
-    local function IsPlayerCaster(casterUnit)
-        if not casterUnit then return false end
-        if UnitIsUnit and UnitIsUnit(casterUnit, "player") then return true end
-        return casterUnit == "player"
-    end
-    
-    -- Один проход по всем баффам
-    for i = 1, 40 do
-        local _, _, iconTexture, stackCount, _, duration, expirationTime, caster, _, _, spellId = UnitBuff(unitId, i)
-        if not spellId then
-            break
-        end
-        local spellInfo = GetSpellData(spellId)
-        if spellInfo and spellInfo.enabled ~= false then
-            local existing = foundAuras[spellId]
-            if not existing or (not IsPlayerCaster(existing.caster) and IsPlayerCaster(caster)) then
-                foundAuras[spellId] = {
-                    iconTexture = iconTexture,
-                    duration = duration,
-                    expirationTime = expirationTime,
-                    stackCount = stackCount,
-                    caster = caster,
-                    type = spellInfo.type,
-                    priority = spellInfo.priority or 100
-                }
+    local foundAuras = unitGUID and spareAuraSnapshots[unitGUID] or nil
+    if not foundAuras or snapshotsInUse[foundAuras] then foundAuras = {} end
+    local free = RecycleSnapshot(foundAuras)
+    local now = GetTime()
+    for filter = 1, 2 do
+        local read = filter == 1 and UnitBuff or UnitDebuff
+        for i = 1, 40 do
+            local _, _, iconTexture, stackCount, debuffType, duration, expirationTime, caster, _, _, spellId = read(unitId, i)
+            if not spellId then break end
+            if IsPlayerCaster(caster) then caster="player" end
+            local spellInfo = GetAuraSpellData(spellId,caster,filter==2)
+            -- Native/cache removal can lag behind the deadline. Never show an
+            -- already-expired icon just to hide it again in the countdown pass.
+            if spellInfo and spellInfo.enabled ~= false
+                and not (duration and duration > 0 and expirationTime and expirationTime > 0 and expirationTime <= now) then
+                local existing = foundAuras[spellId]
+                if not existing or (not IsPlayerCaster(existing.caster) and IsPlayerCaster(caster)) then
+                    local count = #free
+                    local entry = existing or free[count] or {}
+                    if not existing and free[count] then free[count] = nil end
+                    if entry.iconTexture ~= iconTexture then entry.iconTexture = iconTexture end
+                    if entry.duration ~= duration then entry.duration = duration end
+                    if entry.expirationTime ~= expirationTime then entry.expirationTime = expirationTime end
+                    if entry.stackCount ~= stackCount then entry.stackCount = stackCount end
+                    if entry.caster ~= caster then entry.caster = caster end
+                    local kind = filter == 2 and (debuffType or "none") or debuffType
+                    if entry.debuffType ~= kind then entry.debuffType = kind end
+                    entry.isDebuff = filter == 2
+                    entry.type, entry.priority = spellInfo.type, spellInfo.priority or 100
+                    foundAuras[spellId] = entry
+                end
             end
         end
     end
-    
-    -- Один проход по всем дебаффам
-    for i = 1, 40 do
-        local _, _, iconTexture, stackCount, _, duration, expirationTime, caster, _, _, spellId = UnitDebuff(unitId, i)
-        if not spellId then
-            break
-        end
-        local spellInfo = GetSpellData(spellId)
-        if spellInfo and spellInfo.enabled ~= false then
-            local existing = foundAuras[spellId]
-            if not existing or (not IsPlayerCaster(existing.caster) and IsPlayerCaster(caster)) then
-                foundAuras[spellId] = {
-                    iconTexture = iconTexture,
-                    duration = duration,
-                    expirationTime = expirationTime,
-                    stackCount = stackCount,
-                    caster = caster,
-                    type = spellInfo.type,
-                    priority = spellInfo.priority or 100
-                }
-            end
-        end
-    end
-    
-    -- Cache auras by GUID if available
+    MergeStanceAura(foundAuras, unitGUID, free)
     if unitGUID then
-		guidAuras[unitGUID] = foundAuras
-		guidCacheSeenAt[unitGUID] = GetTime()
+        spareAuraSnapshots[unitGUID] = guidAuras[unitGUID]
+        guidAuras[unitGUID] = foundAuras
+        guidCacheSeenAt[unitGUID] = now
     end
-
-
     return foundAuras
 end
 _G.sarPlatesAuras_FindAllAuras = FindAllAuras
@@ -690,12 +779,19 @@ frame:SetScript("OnEvent", function(self, event, unit)
         local namePlate = GetNamePlateForUnit(unit)
         if namePlate then
             namePlates[unit] = namePlate
+            local visibility = SarychUI and SarychUI.NameplateVisibility
+            if visibility and visibility.Observe then visibility:Observe(namePlate, unit, UnitGUID(unit)) end
         end
     elseif event == "NAME_PLATE_UNIT_REMOVED" then
 
         local plate = namePlates[unit]
         local guid = UnitGUID(unit) or (plate and (plate._sarAuraGUID or plate._sarLastAuraGUID))
         if guid then removedPlates[guid] = GetTime() end
+        if plate then
+            local visibility = SarychUI and SarychUI.NameplateVisibility
+            if visibility and visibility.Forget then visibility:Forget(plate) end
+            HidePlateAuras(plate)
+        end
         namePlates[unit] = nil
     end
 end)
@@ -728,22 +824,7 @@ local OTHER_AURA_TYPES = { "immunities", "buffs_defensive", "buffs_offensive", "
 -- Прямоугольные иконки сохраняют пропорции через обрезку, квадратные показывают
 -- изображение целиком. Вызывается и при создании, и при смене формы на ходу.
 local function ApplyIconGeometry(icon, size, width, height)
-    if not icon then return end
-    if width and height then
-        icon:SetSize(width, height)
-        -- Увеличиваем изображение на 17% (показываем меньшую центральную часть)
-        local imageScale = 1.17
-        local cropAmount = (imageScale - 1) / (2 * imageScale)  -- (1.17-1)/(2*1.17) = 0.073
-
-        -- Простая обрезка: от 30x30 к 30x20 = отрезаем по 5px сверху и снизу
-        local cropTop = (size - height) / (2 * size)  -- 5/60 = 0.083
-        local cropBottom = 1 - cropTop  -- 0.917
-
-        icon:SetTexCoord(cropAmount, 1 - cropAmount, cropTop + cropAmount, cropBottom - cropAmount)
-    else
-        icon:SetSize(size, size)
-        icon:SetTexCoord(0, 1, 0, 1) -- Полная иконка для квадратных
-    end
+    SarychUI.Frameworks.ApplyAuraIconGeometry(icon, size, width, height)
 end
 
 local function CreateAuraIcon(frame, size, width, height, noBorder)
@@ -780,30 +861,9 @@ local function CreateAuraIcon(frame, size, width, height, noBorder)
         if noBorder or not frame.border then return end
         
         local iconWidth, iconHeight = icon:GetSize()
-        local borderWidth, borderHeight
-
-        if size == ICON_SIZE_CONTROL then
-            borderWidth = iconWidth * 1.67
-            borderHeight = borderWidth
-        elseif size == ICON_SIZE_CAST then
-            borderWidth = iconWidth * 1.67
-            borderHeight = borderWidth
-        elseif size == ICON_SIZE_MOBILITY then
-            borderWidth = iconWidth * 1.67
-            borderHeight = borderWidth
-        elseif size == ICON_SIZE_OTHER then
-            borderWidth = iconWidth * 1.67
-            borderHeight = borderWidth
-        elseif size == ICON_SIZE_PLAYER then
-            -- Для прямоугольных иконок делаем border прямоугольным с теми же пропорциями
-            borderWidth = iconWidth * 1.67
-            borderHeight = iconHeight * 1.67
-        else
-            borderWidth = iconWidth * 1.5
-            borderHeight = borderWidth
-        end
-
-        frame.border:SetSize(borderWidth, borderHeight)
+        -- Shape follows the actual artwork, not equality with another group's
+        -- configured size (player and control sizes can legitimately match).
+        frame.border:SetSize(iconWidth * 1.67, iconHeight * 1.67)
     end
 
     local GlowLib = SarychUI and SarychUI.PlatesAurasGlow
@@ -824,6 +884,8 @@ local function CreateAuraIcon(frame, size, width, height, noBorder)
 end
 
 local function FormatTimeLeft(timeLeft)
+    local compact = SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(timeLeft)
+    if compact then return " "..compact.." " end
     if timeLeft < 1 then
         return format(" %.1f ", timeLeft)
     elseif timeLeft < 60 then
@@ -890,6 +952,10 @@ end
 -- Nameplate aura countdowns share update scheduler. This replaces one
 -- OnUpdate script per visible aura icon with a single 10 Hz callback.
 local activeCooldownFrames = setmetatable({}, { __mode = "k" })
+
+local function ExpireAuraFrame(frame)
+    ResetAuraFrame(frame, false)
+end
 
 local function AuraCooldownTick(frame, now)
     local auraTexture = GetAuraTexture(frame)
@@ -966,6 +1032,16 @@ local function UpdateCooldownText(frame, expirationTime, duration, stackCount)
         return
     end
 
+    local now = GetTime()
+    if expirationTime <= now then
+        ResetAuraFrame(frame, false)
+        return
+    end
+    local cooldown = SarychUI and SarychUI.TextureCooldown
+    if cooldown and cooldown.WatchExpiration then
+        cooldown.WatchExpiration(frame, expirationTime, ExpireAuraFrame)
+    end
+
     if hasOnUpdate
         and frame.__sarAuraExpirationTime == expirationTime
         and frame.__sarAuraDuration == duration
@@ -977,7 +1053,6 @@ local function UpdateCooldownText(frame, expirationTime, duration, stackCount)
     frame.__sarAuraDuration = duration
     frame.__sarAuraLastStackCount = normalizedStack
 
-    local now = GetTime()
     local initialTimeLeft = expirationTime - now
     if initialTimeLeft > 0 then
         SetCooldownText(frame, FormatTimeLeft(initialTimeLeft))
@@ -1025,7 +1100,7 @@ end
 
 local function GetAuraPriority(spellId, desiredTypes)
     local spellInfo = GetSpellData(spellId)
-    if spellInfo then
+    if spellInfo and spellInfo.enabled~=false then
         for _, auraType in ipairs(desiredTypes) do
             if spellInfo.type == auraType then
                 return PRIORITY_ORDER[auraType], spellInfo.priority or 100, auraType
@@ -1033,6 +1108,11 @@ local function GetAuraPriority(spellId, desiredTypes)
         end
     end
     return nil, nil, nil
+end
+
+local function IsAuraExpired(aura, now)
+    return aura.duration and aura.duration > 0 and aura.expirationTime
+        and aura.expirationTime > 0 and aura.expirationTime <= now
 end
 
 local function FindBestAuraFromCache(foundAuras, auraTypes)
@@ -1043,16 +1123,11 @@ local function FindBestAuraFromCache(foundAuras, auraTypes)
 
     for spellId, auraData in pairs(foundAuras) do
         local groupPriority, spellPriority, auraType = GetAuraPriority(spellId, auraTypes)
-        if groupPriority then
+        if groupPriority and not IsAuraExpired(auraData, GetTime()) then
             if (groupPriority > highestGroupPriority) or (groupPriority == highestGroupPriority and spellPriority < bestSpellPriority) then
                 highestGroupPriority = groupPriority
                 bestSpellPriority = spellPriority
-                bestAura = { 
-                    iconTexture = auraData.iconTexture, 
-                    duration = auraData.duration, 
-                    expirationTime = auraData.expirationTime, 
-                    stackCount = auraData.stackCount 
-                }
+                bestAura = auraData
                 bestSpellId = spellId
             end
         end
@@ -1061,35 +1136,47 @@ local function FindBestAuraFromCache(foundAuras, auraTypes)
     return bestAura, bestSpellId
 end
 
+local freeOtherAuraLists = {}
+local function OtherAuraPriority(a, b) return a.priority < b.priority end
+local function ReleaseOtherAuras(otherAuras)
+    for i = #otherAuras, 1, -1 do otherAuras[i] = nil end
+    freeOtherAuraLists[#freeOtherAuraLists + 1] = otherAuras
+end
+
 local function FindOtherAurasFromCache(foundAuras)
-    local otherAuras = {}
+    -- Borrow a complete working list until its paint ends. Reentrant paints
+    -- borrow another list, so their sorting cannot overwrite the outer rows.
+    local otherAuras = table.remove(freeOtherAuraLists) or {entries={}}
+    local entries, count, now = otherAuras.entries, 0, GetTime()
 
     for spellId, auraData in pairs(foundAuras) do
-        if auraData.type == "other" then
+        local spellInfo = GetAuraSpellData(spellId,auraData.caster,auraData.isDebuff)
+        if spellInfo and spellInfo.enabled~=false and spellInfo.type=="other" and not IsAuraExpired(auraData, now) then
             -- Проверяем, наложена ли аура игроком
-            local isPlayerCaster = auraData.caster == "player"
+            local isPlayerCaster = IsPlayerCaster(auraData.caster)
             -- Проверяем, разрешено ли отображение от других игроков для этого заклинания
-            local spellInfo = GetSpellData(spellId)
             local allowFromOthers = spellInfo and spellInfo.allowFromOthers == true
             local iconTexture = ResolveAuraTexture(spellId, auraData.iconTexture)
             
             -- Показываем ауру, если она наложена игроком ИЛИ разрешено от других
             if iconTexture and (isPlayerCaster or allowFromOthers) then
-                local entry = {}
+                count = count + 1
+                local entry = entries[count]
+                if not entry then entry = {}; entries[count] = entry end
                 entry.iconTexture = iconTexture
-                entry.duration = auraData.duration
-                entry.expirationTime = auraData.expirationTime
+                if entry.duration ~= auraData.duration then entry.duration = auraData.duration end
+                if entry.expirationTime ~= auraData.expirationTime then entry.expirationTime = auraData.expirationTime end
                 entry.spellId = spellId
-                entry.priority = auraData.priority
-                entry.stackCount = auraData.stackCount
-                tinsert(otherAuras, entry)
+                entry.priority = spellInfo.priority or 100
+                if entry.stackCount ~= auraData.stackCount then entry.stackCount = auraData.stackCount end
+                if entry.debuffType ~= auraData.debuffType then entry.debuffType = auraData.debuffType end
+                if entry.isDebuff ~= auraData.isDebuff then entry.isDebuff = auraData.isDebuff end
+                otherAuras[count] = entry
             end
         end
     end
 
-    tsort(otherAuras, function(a, b)
-        return a.priority < b.priority
-    end)
+    tsort(otherAuras, OtherAuraPriority)
 
     return otherAuras
 end
@@ -1132,6 +1219,8 @@ ResetAuraFrame = function(frame, hideHost)
 		frame.border:SetAlpha(0)
 		frame.border:Hide()
 	end
+	if frame.nativeDebuffBorder then frame.nativeDebuffBorder:Hide() end
+	frame._sarIsDebuff, frame._sarDebuffType = nil, nil
 	ClearAuraText(frame)
 	activeCooldownFrames[frame] = nil
 	SyncCooldownUpdates()
@@ -1145,11 +1234,14 @@ ResetAuraFrame = function(frame, hideHost)
 	end
 end
 
-local function ApplyStoredAuraGlow(frame)
+local function ApplyStoredAuraGlow(frame, nativeColors)
 	if not frame then
 		return
 	end
 	local auraTexture = GetAuraTexture(frame)
+	SarychUI.Frameworks.ApplyDebuffTypeBorder(frame, auraTexture,
+		nativeColors
+		and auraTexture and auraTexture:IsShown() and auraTexture:GetTexture(), frame._sarIsDebuff, frame._sarDebuffType)
 	if not auraTexture or not auraTexture:IsShown() or not auraTexture:GetTexture() then
 		HideAuraGlow(frame)
 		return
@@ -1178,16 +1270,18 @@ local function ApplyAllPlateGlows(namePlate)
 	if not namePlate then
 		return
 	end
-	ApplyStoredAuraGlow(namePlate.controlFrame)
-	ApplyStoredAuraGlow(namePlate.castFrame)
-	ApplyStoredAuraGlow(namePlate.mobilityFrame)
-	ApplyStoredAuraGlow(namePlate.otherFrame)
+	local profile = GetActiveDisplayProfile()
+	local nativeColors = profile and profile.display and profile.display.nativeDebuffColors
+	ApplyStoredAuraGlow(namePlate.controlFrame, nativeColors)
+	ApplyStoredAuraGlow(namePlate.castFrame, nativeColors)
+	ApplyStoredAuraGlow(namePlate.mobilityFrame, nativeColors)
+	ApplyStoredAuraGlow(namePlate.otherFrame, nativeColors)
 	local icons = namePlate.playerFrame and namePlate.playerFrame.auraIcons
 	if not icons then
 		return
 	end
 	for i = 1, #icons do
-		ApplyStoredAuraGlow(icons[i])
+		ApplyStoredAuraGlow(icons[i], nativeColors)
 	end
 end
 
@@ -1201,6 +1295,7 @@ local function UpdateAuraFrameFromCache(namePlate, frame, size, foundAuras, aura
         frame:Show()
         SetAuraIconTexture(frame.auraIcon, iconTexture)
         frame.auraIcon:Show()
+        frame._sarIsDebuff, frame._sarDebuffType = bestAura.isDebuff, bestAura.debuffType
         frame._sarGlowSpellId = IsSpellGlowEnabled(bestSpellId) and bestSpellId or nil
         
         if frame.cooldownText then
@@ -1386,7 +1481,7 @@ end
 _G.sarPlatesAuras_IsPlayerAltRight = IsPlayerAltRight
 _G.sarPlatesAuras_AnchorPlayerFrame = AnchorPlayerFrame
 
-local function UpdateCenterFramesPosition(namePlate)
+local function UpdateCenterFramesPosition(namePlate, baseScale)
     -- Check if centerContainer exists
     if not namePlate or not namePlate.centerContainer then return end
     
@@ -1400,7 +1495,8 @@ local function UpdateCenterFramesPosition(namePlate)
     -- If the player strip sits under center, lift CC/cast; else use the empty-strip
     -- anchor. Alt-right never occupies that hole, so it always uses the lowered seat.
     local hasVisibleIcons = CenterLiftsForPlayerIcons(namePlate)
-    local yOffset = hasVisibleIcons and CentrY or (CentrY - CLASSIC_NO_PLAYER_LIFT)
+    local extraLift = hasVisibleIcons and SarychUI.Frameworks.AuraPlayerRowLift(ICON_SIZE_PLAYER, _G.PLAYER_STANDARD_ICONS) or 0
+    local yOffset = hasVisibleIcons and (CentrY + extraLift) or (CentrY - CLASSIC_NO_PLAYER_LIFT)
     
     -- Позиционируем контейнер
     if UsesElvUILayout() then
@@ -1408,6 +1504,7 @@ local function UpdateCenterFramesPosition(namePlate)
         if layout and layout.UpdateElvUIAuraAnchor then
             layout.UpdateElvUIAuraAnchor(namePlate, {
                 hasVisiblePlayerIcons = hasVisibleIcons,
+                baseScale = baseScale,
             })
         end
     else
@@ -1489,21 +1586,19 @@ local function UpdateMobilityFramesPosition(namePlate)
     end
 end
 
-local function UpdateOtherAurasFromCache(namePlate, foundAuras)
+local function UpdateOtherAurasFromCache(namePlate, foundAuras, deferLayout)
+    if not namePlate.playerFrame or not namePlate.playerFrame.auraIcons then return end
     local otherAuras = FindOtherAurasFromCache(foundAuras)
     -- The cache can contain more configured "other" auras than the fixed icon
     -- pool. Never walk past that pool: an interrupted paint used to leave the
     -- previously active border behind with its texture already hidden.
     local activeAuraCount = math.min(#otherAuras, MAX_PLAYER_AURAS)
 
-    if not namePlate.playerFrame or not namePlate.playerFrame.auraIcons then
-        return
-    end
-    
-    -- Сначала позиционируем playerFrame
-    AnchorPlayerFrame(namePlate)
+    -- Direct callers lay out immediately. The full aura paint commits once,
+    -- after center/right/player icons have all reached their final visibility.
+    if not deferLayout then AnchorPlayerFrame(namePlate) end
     ApplyPlayerIconShapes(namePlate)
-    if UsesElvUILayout() then
+    if not deferLayout and UsesElvUILayout() then
         local layout = SarychUI.PlatesAurasElvUI
         if layout and layout.UpdatePlateResponsiveScale then
             layout.UpdatePlateResponsiveScale(namePlate, {
@@ -1522,7 +1617,8 @@ local function UpdateOtherAurasFromCache(namePlate, foundAuras)
     end
 
     if activeAuraCount == 0 then
-        UpdateCenterFramesPosition(namePlate)
+        ReleaseOtherAuras(otherAuras)
+        if not deferLayout then UpdateCenterFramesPosition(namePlate) end
         return
     end
 
@@ -1556,6 +1652,7 @@ local function UpdateOtherAurasFromCache(namePlate, foundAuras)
             auraFrame:Show()  -- Показываем весь фрейм
             SetAuraIconTexture(auraFrame.icon, iconTexture)
             auraFrame.icon:Show()
+            auraFrame._sarIsDebuff, auraFrame._sarDebuffType = aura.isDebuff, aura.debuffType
             auraFrame._sarGlowSpellId = IsSpellGlowEnabled(aura.spellId) and aura.spellId or nil
 
             if aura.duration and aura.duration > 0 and aura.expirationTime then
@@ -1571,21 +1668,14 @@ local function UpdateOtherAurasFromCache(namePlate, foundAuras)
         end
     end
 
+    ReleaseOtherAuras(otherAuras)
     -- Обновляем позиции центральных фреймов
-    UpdateCenterFramesPosition(namePlate)
-    -- Temporary aura tables are collected normally.
+    if not deferLayout then UpdateCenterFramesPosition(namePlate) end
 end
 
-local lastUnitAuraUpdate = {}
 
-local function ShouldUpdateAura(unitId)
-    local lastUpdateTime = lastUnitAuraUpdate[unitId] or 0
-    if (now - lastUpdateTime) < 0.5 then return false end
-    lastUnitAuraUpdate[unitId] = now
-    return true
-end
 
-function _G.UpdateAuras(namePlate, unitId, forcedGuid)
+function _G.UpdateAuras(namePlate, unitId, forcedGuid, auraSnapshot)
 
     if IsTestModeEnabled() then
         return
@@ -1701,6 +1791,7 @@ function _G.UpdateAuras(namePlate, unitId, forcedGuid)
 	local profile = GetActiveDisplayProfile()
 	local alpha = (profile and profile.display and profile.display.alpha) or 1
 	local scale = GetAuraDisplayScale()
+    local usesElvUILayout = UsesElvUILayout()
     
     -- Создаем общий контейнерный фрейм для центральных фреймов
     local containerParent = GetAuraContainerParent(namePlate)
@@ -1711,13 +1802,15 @@ function _G.UpdateAuras(namePlate, unitId, forcedGuid)
         namePlate.centerContainer:SetParent(containerParent)
     end
     namePlate.centerContainer._suiPlateAura = true
-    namePlate.centerContainer:SetSize(ICON_SIZE_CONTROL + ICON_SIZE_CAST + 4, ICON_SIZE_CONTROL)
-    if not UsesElvUILayout() then
+    if not usesElvUILayout then
+        namePlate.centerContainer:SetSize(ICON_SIZE_CONTROL + ICON_SIZE_CAST + 4, math.max(ICON_SIZE_CONTROL, ICON_SIZE_CAST))
         AnchorCenterAuras(namePlate, CentrY)
     end
     namePlate.centerContainer:SetAlpha(alpha)
     namePlate.centerContainer:Show()
-    ApplyAuraContainerScale(namePlate, namePlate.centerContainer, "center", scale)
+    if not usesElvUILayout then
+        ApplyAuraContainerScale(namePlate, namePlate.centerContainer, "center", scale)
+    end
 
     if not namePlate.controlFrame then
         namePlate.controlFrame = CreateFrame("Frame", nil, namePlate.centerContainer)
@@ -1728,11 +1821,13 @@ function _G.UpdateAuras(namePlate, unitId, forcedGuid)
     if not namePlate.controlFrame.auraIcon then
         namePlate.controlFrame.auraIcon = CreateAuraIcon(namePlate.controlFrame, ICON_SIZE_CONTROL)
     end
-    -- Re-apply canonical profile sizes on every paint. Fallback plates can be
-    -- recycled after settings/layout changes, so creation-time sizes are stale.
-    namePlate.controlFrame:SetSize(ICON_SIZE_CONTROL, ICON_SIZE_CONTROL)
-    namePlate.controlFrame.auraIcon:SetSize(ICON_SIZE_CONTROL, ICON_SIZE_CONTROL)
-    if namePlate.controlFrame.UpdateBorderSize then namePlate.controlFrame.UpdateBorderSize() end
+    -- Re-apply canonical sizes after settings/recycling. ElvUI owns these same
+    -- frames in the single final responsive pass below.
+    if not usesElvUILayout then
+        namePlate.controlFrame:SetSize(ICON_SIZE_CONTROL, ICON_SIZE_CONTROL)
+        namePlate.controlFrame.auraIcon:SetSize(ICON_SIZE_CONTROL, ICON_SIZE_CONTROL)
+        if namePlate.controlFrame.UpdateBorderSize then namePlate.controlFrame.UpdateBorderSize() end
+    end
     
     -- Убеждаемся, что cooldownText и stackText созданы
     if not namePlate.controlFrame.cooldownText then
@@ -1756,9 +1851,11 @@ function _G.UpdateAuras(namePlate, unitId, forcedGuid)
         namePlate.castFrame:SetPoint("RIGHT", namePlate.centerContainer, "RIGHT", 0, 0)
         namePlate.castFrame.auraIcon = CreateAuraIcon(namePlate.castFrame, ICON_SIZE_CAST)
     end
-    namePlate.castFrame:SetSize(ICON_SIZE_CAST, ICON_SIZE_CAST)
-    namePlate.castFrame.auraIcon:SetSize(ICON_SIZE_CAST, ICON_SIZE_CAST)
-    if namePlate.castFrame.UpdateBorderSize then namePlate.castFrame.UpdateBorderSize() end
+    if not usesElvUILayout then
+        namePlate.castFrame:SetSize(ICON_SIZE_CAST, ICON_SIZE_CAST)
+        namePlate.castFrame.auraIcon:SetSize(ICON_SIZE_CAST, ICON_SIZE_CAST)
+        if namePlate.castFrame.UpdateBorderSize then namePlate.castFrame.UpdateBorderSize() end
+    end
     
     -- Убеждаемся, что cooldownText и stackText созданы
     if not namePlate.castFrame.cooldownText then
@@ -1785,13 +1882,15 @@ function _G.UpdateAuras(namePlate, unitId, forcedGuid)
     end
     namePlate.mobilityContainer._suiPlateAura = true
     namePlate.mobilityContainer:SetSize(ICON_SIZE_MOBILITY + ICON_SIZE_OTHER + 4, ICON_SIZE_MOBILITY)
-    if not UsesElvUILayout() then
+    if not usesElvUILayout then
         namePlate.mobilityContainer:ClearAllPoints()
         AnchorRightAuras(namePlate, RightX, RightY)
     end
     namePlate.mobilityContainer:SetAlpha(alpha)
     namePlate.mobilityContainer:Show()
-    ApplyAuraContainerScale(namePlate, namePlate.mobilityContainer, "right", scale)
+    if not usesElvUILayout then
+        ApplyAuraContainerScale(namePlate, namePlate.mobilityContainer, "right", scale)
+    end
 
     if not namePlate.mobilityFrame then
         namePlate.mobilityFrame = CreateFrame("Frame", nil, namePlate.mobilityContainer)
@@ -1854,22 +1953,15 @@ function _G.UpdateAuras(namePlate, unitId, forcedGuid)
         namePlate.playerFrame:SetParent(containerParent)
     end
     namePlate.playerFrame._suiPlateAura = true
-    if not UsesElvUILayout() or IsPlayerAltRight() then
+    if not usesElvUILayout then
         AnchorPlayerFrame(namePlate)
-    else
-        namePlate.playerFrame:SetSize(ICON_SIZE_PLAYER * MAX_PLAYER_AURAS, ICON_SIZE_PLAYER * 0.67)
-        namePlate.playerFrame:ClearAllPoints()
+    elseif not IsPlayerAltRight() then
+        local _, playerHeight = GetPlayerIconSize()
+        namePlate.playerFrame:SetSize(ICON_SIZE_PLAYER * MAX_PLAYER_AURAS, playerHeight)
     end
     ApplyPlayerIconShapes(namePlate)
     namePlate.playerFrame:SetAlpha(alpha)
-    if UsesElvUILayout() then
-        local layout = SarychUI.PlatesAurasElvUI
-        if layout and layout.UpdatePlateResponsiveScale then
-            layout.UpdatePlateResponsiveScale(namePlate, { baseScale = scale, source = "ensure-frames" })
-        else
-            ApplyAuraContainerScale(namePlate, namePlate.playerFrame, "player", scale)
-        end
-    else
+    if not usesElvUILayout then
         ApplyAuraContainerScale(namePlate, namePlate.playerFrame, "player", scale)
     end
 
@@ -1884,22 +1976,28 @@ function _G.UpdateAuras(namePlate, unitId, forcedGuid)
     
     -- Prefer live UnitAura only when unit token matches THIS plate GUID
     local foundAuras
-    if unitId and UnitExists(unitId) and UnitGUID(unitId) == plateGUID then
+    if auraSnapshot then
+        foundAuras = auraSnapshot
+    elseif unitId and UnitExists(unitId) and UnitGUID(unitId) == plateGUID then
         foundAuras = FindAllAuras(unitId)
     else
         foundAuras = guidAuras[plateGUID] or {}
+        MergeStanceAura(foundAuras, plateGUID)
     end
     
+    snapshotsInUse[foundAuras] = (snapshotsInUse[foundAuras] or 0) + 1
     -- Используем найденные ауры для всех фреймов
     UpdateAuraFrameFromCache(namePlate, namePlate.controlFrame, ICON_SIZE_CONTROL, foundAuras, CENTER_AURA_TYPES)
     UpdateAuraFrameFromCache(namePlate, namePlate.castFrame, ICON_SIZE_CAST, foundAuras, CAST_AURA_TYPES)
     UpdateAuraFrameFromCache(namePlate, namePlate.mobilityFrame, ICON_SIZE_MOBILITY, foundAuras, MOBILITY_AURA_TYPES)
     UpdateAuraFrameFromCache(namePlate, namePlate.otherFrame, ICON_SIZE_OTHER, foundAuras, OTHER_AURA_TYPES)
 
-    UpdateOtherAurasFromCache(namePlate, foundAuras)
+    -- Commit layout after every slot has its final visibility. The standalone
+    -- player helper keeps its immediate layout behavior for other callers.
+    UpdateOtherAurasFromCache(namePlate, foundAuras, true)
     
     -- Обновляем позиции центральных фреймов после всех обновлений
-    UpdateCenterFramesPosition(namePlate)
+    UpdateCenterFramesPosition(namePlate, scale)
     UpdateMobilityFramesPosition(namePlate)  
 	ApplyAllPlateGlows(namePlate)
     if SuiTimer and SuiTimer.After and not namePlate._sarAuraSettlePending then
@@ -1919,6 +2017,9 @@ function _G.UpdateAuras(namePlate, unitId, forcedGuid)
             end
         end)
     end
+
+    local uses = (snapshotsInUse[foundAuras] or 1) - 1
+    snapshotsInUse[foundAuras] = uses > 0 and uses or nil
 
 end
 
@@ -1952,11 +2053,6 @@ local function OnNamePlateAdded_Auras(unitId)
 		 removedPlates[unitGUID] = nil
 	end
 
-	guidToUnitIdMap[unitGUID] = unitId
-	
-	-- Collect and cache auras by GUID
-	FindAllAuras(unitId)
-	
 	-- Get nameplate by GUID (most reliable method)
 	local namePlate = nil
 	if UseAwesomeWotlk() then
@@ -1974,7 +2070,11 @@ local function OnNamePlateAdded_Auras(unitId)
 	
 	-- Update auras using cached data by GUID
 	if namePlate then
-		_G.UpdateAuras(namePlate, unitId)
+		local visibility = SarychUI and SarychUI.NameplateVisibility
+		if visibility and visibility.Observe then visibility:Observe(namePlate, unitId, unitGUID) end
+		guidToUnitIdMap[unitGUID] = unitId
+		local update = _G.sarPlatesAuras_QueueUpdate or _G.UpdateAuras
+		update(namePlate, unitId, unitGUID)
 	end
 end
 
@@ -2012,6 +2112,42 @@ local function IsPlatesAurasModuleEnabled()
     return true
 end
 
+local function OnStanceCombatLog(...)
+    if not IsPlatesAurasModuleEnabled() then return end
+    local event, source, sourceName, _, dest, spellID = SarychUI.CombatLog.Parse(...)
+    local death = event == "UNIT_DIED" or event == "UNIT_DESTROYED" or event == "UNIT_DISSIPATES"
+    if not death and not stanceIDs[spellID] then return end
+    if event == "SPELL_CAST_SUCCESS" then dest = source end
+    if not dest or dest == UnitGUID("player") then return end
+    local visible = FindVisibleAuraPlate(dest, dest == source and sourceName or nil)
+    local state = guidStances[dest]
+    if death then
+        if not state then return end
+        guidStances[dest] = nil
+    elseif event == "SPELL_AURA_REMOVED" then
+        -- A delayed removal of the previous stance must not erase the new one.
+        if not state or state.spellID ~= spellID then return end
+        guidStances[dest] = nil
+    elseif event == "SPELL_AURA_APPLIED" or event == "SPELL_AURA_REFRESH"
+        or event == "SPELL_CAST_SUCCESS" then
+        state = state or {}
+        state.spellID, state.seenAt = spellID, GetTime()
+        guidStances[dest] = state
+    else
+        return
+    end
+    -- Wrath stances are not returned by UnitAura. Preserve only the latest
+    -- observed stance (like DR metadata) so a newly visible warrior is correct;
+    -- an offscreen observation must not build aura entries or wake a renderer.
+    if not visible then return end
+    local auras = guidAuras[dest] or {}
+    for id in pairs(stanceIDs) do auras[id] = nil end
+    MergeStanceAura(auras, dest)
+    guidAuras[dest] = auras
+    guidCacheSeenAt[dest] = GetTime()
+    UpdatePlateByGUID(dest)
+end
+
 local AURA_STATE_COMPARE_FIELDS = {
     "stackCount",
     "expirationTime",
@@ -2020,6 +2156,8 @@ local AURA_STATE_COMPARE_FIELDS = {
     "type",
     "priority",
     "iconTexture",
+    "debuffType",
+    "isDebuff",
 }
 
 local function AreAuraEntriesEqual(oldEntry, newEntry)
@@ -2058,6 +2196,51 @@ local function AreAuraStatesEqual(oldAuras, newAuras)
     return true
 end
 
+-- Event bursts carry only a dirty visible plate into the shared next-frame
+-- queue. Read the latest live snapshot once, then hand it to the renderer.
+local function FlushAuraPaint(plate)
+    local request = plate and plate._suiAuraPaintRequest
+    if not request or not request.pending then return end
+    local force = request.force
+    request.pending, request.force = false, nil
+    if not IsPlatesAurasModuleEnabled() then return end
+    local visibility = SarychUI and SarychUI.NameplateVisibility
+    if not plate.IsShown or not plate:IsShown() or (visibility and visibility:IsHidden(plate)) then return end
+    local unit, guid = request.unit, request.guid
+    if not guid then return end
+    if unit and (not UnitExists(unit) or UnitGUID(unit) ~= guid) then return end
+    if visibility and visibility.FindVisible and visibility:FindVisible(guid, nil, unit) ~= plate then return end
+    local snapshot
+    if unit then
+        local previous = guidAuras[guid]
+        snapshot = FindAllAuras(unit)
+        if not force and plate._sarAuraGUID == guid and previous and AreAuraStatesEqual(previous, snapshot) then return end
+    end
+    _G.UpdateAuras(plate, unit, guid, snapshot)
+end
+
+function _G.sarPlatesAuras_QueueUpdate(plate, unit, guid, force)
+    plate = NormalizeRootPlate(plate) or plate
+    local visibility = SarychUI and SarychUI.NameplateVisibility
+    if not plate or not plate.IsShown or not plate:IsShown() or (visibility and visibility:IsHidden(plate)) then return false end
+    guid = guid or (unit and UnitGUID(unit))
+    if not guid then return false end
+    if visibility and visibility.FindVisible and visibility:FindVisible(guid, nil, unit) ~= plate then return false end
+    local request = plate._suiAuraPaintRequest or {}
+    -- Cache callbacks may already have changed guidAuras before this scan.
+    -- Keep their repaint request when ordinary UNIT_AURA joins the same burst.
+    request.force = force or (request.pending and request.guid == guid and request.force) or nil
+    request.unit, request.guid, request.pending = unit, guid, true
+    plate._suiAuraPaintRequest = request
+    local scheduler = SarychUI and SarychUI.UpdateScheduler
+    if scheduler and scheduler.Queue then
+        scheduler:Queue(plate, FlushAuraPaint, plate, "src/modules/plates_auras/core.lua")
+    else
+        FlushAuraPaint(plate)
+    end
+    return true
+end
+
 local function OnUnitAura(unitId)
     if not unitId then return end
     if not IsPlatesAurasModuleEnabled() then return end
@@ -2069,16 +2252,10 @@ local function OnUnitAura(unitId)
     local unitGUID = UnitGUID(unitId)
     if not unitGUID then return end
     
-    -- Update guidToUnitIdMap
-    guidToUnitIdMap[unitGUID] = unitId
-
-    local previousAuras = guidAuras[unitGUID]
-    local newAuras = FindAllAuras(unitId)
-    
     -- Get nameplate by GUID (most reliable method)
     local namePlate = nil
     if UseAwesomeWotlk() then
-        namePlate = GetNamePlateForUnit(unitId)
+        namePlate = GetNamePlateForUnit(unitId) or FindVisibleAuraPlate(unitGUID, nil, unitId)
     else
         -- For LibNameplates, use GUID to get nameplate
         if LibNameplates then
@@ -2092,9 +2269,7 @@ local function OnUnitAura(unitId)
     
     -- Update auras using cached data by GUID
     if namePlate then
-        if not previousAuras or not AreAuraStatesEqual(previousAuras, newAuras) then
-            _G.UpdateAuras(namePlate, unitId)
-        end
+        if _G.sarPlatesAuras_QueueUpdate(namePlate, unitId, unitGUID) then guidToUnitIdMap[unitGUID] = unitId end
     end
 
 end
@@ -2154,6 +2329,11 @@ local function IsGuidPlateVisible(guid)
 end
 
 local function SweepGuidAuras(currentTime)
+	for guid, state in pairs(guidStances) do
+		if currentTime - state.seenAt >= AURA_CACHE_IDLE_TTL and not IsGuidPlateVisible(guid) then
+			guidStances[guid] = nil
+		end
+	end
 	for guid, unitId in pairs(guidToUnitIdMap) do
 		if UnitGUID(unitId) ~= guid then
 			guidToUnitIdMap[guid] = nil
@@ -2174,6 +2354,7 @@ local function SweepGuidAuras(currentTime)
 		if not next(auras) or (currentTime - (guidCacheSeenAt[guid] or 0) >= AURA_CACHE_IDLE_TTL
 			and not IsGuidPlateVisible(guid)) then
 			guidAuras[guid] = nil
+			spareAuraSnapshots[guid] = nil
 			guidCacheSeenAt[guid] = nil
 		end
 	end
@@ -2238,6 +2419,7 @@ function _G.sarPlatesAuras_RegisterEvents()
         local handler = f:GetScript("OnEvent")
         if handler then handler(f, "UNIT_AURA", unit) end
     end)
+    AuraTracking:SubscribeCombat("nameplateStances", OnStanceCombatLog)
     f:RegisterEvent("PLAYER_TARGET_CHANGED")
 	f:RegisterEvent("PLAYER_ENTERING_WORLD")
     f:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
@@ -2248,6 +2430,7 @@ end
 function _G.sarPlatesAuras_UnregisterEvents()
     SetCleanupRunning(false)
     AuraTracking:Unsubscribe("nameplateAuras")
+    AuraTracking:UnsubscribeCombat("nameplateStances")
     frame:UnregisterAllEvents()
     f:UnregisterAllEvents()
     f.__sarychEventsRegistered = false
@@ -2367,13 +2550,13 @@ function _G.sarPlatesAuras_SetScale(scale)
 
     for _, namePlate in ipairs(namePlates) do
         if namePlate.centerContainer then
-            namePlate.centerContainer:SetScale(scale)
+            namePlate.centerContainer:SetScale(AuraContainerScale(scale))
         end
         if namePlate.mobilityContainer then
-            namePlate.mobilityContainer:SetScale(scale)
+            namePlate.mobilityContainer:SetScale(AuraContainerScale(scale))
         end
         if namePlate.playerFrame then
-            namePlate.playerFrame:SetScale(scale)
+            namePlate.playerFrame:SetScale(AuraContainerScale(scale))
         end
     end
 end
@@ -2381,7 +2564,7 @@ end
 local function ApplySizesToPlate(namePlate)
     if not namePlate then return end
     if namePlate.centerContainer then
-        namePlate.centerContainer:SetSize(ICON_SIZE_CONTROL + ICON_SIZE_CAST + 4, ICON_SIZE_CONTROL)
+        namePlate.centerContainer:SetSize(ICON_SIZE_CONTROL + ICON_SIZE_CAST + 4, math.max(ICON_SIZE_CONTROL, ICON_SIZE_CAST))
         if not UsesElvUILayout() then
             AnchorCenterAuras(namePlate, CentrY)
         end

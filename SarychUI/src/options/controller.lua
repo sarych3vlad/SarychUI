@@ -28,6 +28,7 @@ OC._subTabState = OC._subTabState or {} -- [sectionId .. "/" .. tabKey] = subTab
 OC._addonListSelected = nil -- selected addon key inside Аддоны -> Список
 OC._addonListTabState = OC._addonListTabState or {} -- [addonKey] = nested tab key
 OC._addonListScroll = 0 -- left list vertical scroll offset
+OC._extensionAddonView = OC._extensionAddonView or "extensions"
 OC._twoPaneSelected = OC._twoPaneSelected or {} -- [pathKey] = selected child key
 OC._twoPaneScroll = OC._twoPaneScroll or {} -- [pathKey] = scroll offset
 OC._currentId = nil
@@ -148,15 +149,18 @@ function OC:BuildSectionsFromAce()
 			local childGroups = top.opt.childGroups
 			local children = SortedGroupArgs(top.opt.args)
 
-			-- Аддоны: один пункт nav (как Система) - сразу two-pane список, без «Управление».
-			if top.key == "addons" or top.key == "extensions" then
-				local ported = top.opt.args and (top.opt.args.ported or top.opt.args.registered)
+			-- Both lists share one navigation item; their Ace paths stay separate.
+			if top.key == "addons" then
+				-- Available through the switcher inside the Extensions list.
+			elseif top.key == "extensions" then
+				local listKey = top.opt.args and (top.opt.args.ported and "ported" or top.opt.args.registered and "registered")
+				local list = listKey and top.opt.args[listKey]
 				self:RegisterSection(topId, {
 					id = topId,
 					label = ResolveName(top.opt),
 					depth = 0,
-					opt = ported or top.opt,
-					path = ported and { top.key, "ported" } or { top.key },
+					opt = list or top.opt,
+					path = list and { top.key, listKey } or { top.key },
 					isAddonList = true,
 				})
 			-- Left nav: children of tree/src/modules/general become nav items.
@@ -230,6 +234,7 @@ end
 function OC:InvalidateStructure()
 	self._structureDirty = true
 	self._navBuilt = false
+	if SUI.OptionsSearch then SUI.OptionsSearch:Invalidate() end
 end
 
 -----------------------------------------------------------------------
@@ -261,7 +266,9 @@ function OC:_RenderContent()
 	end
 	SUI._activeOptionsCore = self
 
-	OW:ClearContent()
+	local opt = sec.opt
+	local sharedPreview = opt and opt.suiSharedPreview and #self:GetTabGroups(opt) > 0 and opt.suiSharedPreview or nil
+	OW:ClearContent(sharedPreview)
 	local child = OW.contentChild
 	if child then
 		local sw = OW.contentScroll and OW.contentScroll:GetWidth()
@@ -271,13 +278,37 @@ function OC:_RenderContent()
 		child:SetWidth(math.max(200, sw))
 	end
 
-	local opt = sec.opt
 	local path = sec.path or {}
 
-	-- Special: Аддоны - two-pane (left names / right settings).
+	OW:SetFooterGlow(id == "sui:general/overview")
+
+	-- Extensions and embedded addons use the same two-pane page.
 	if sec.isAddonList or id == "sui:addons" or id == "sui:src/vendor/addons/ported" then
-		OW:HideTabs()
+		local switcher
+		if id == "sui:extensions" then
+			local addonRoot = type(root) == "table" and root.args and root.args.addons
+			local ported = addonRoot and addonRoot.args and addonRoot.args.ported
+			local view = self._extensionAddonView == "addons" and ported and "addons" or "extensions"
+			if view == "addons" then
+				opt, path = ported, { "addons", "ported" }
+			end
+			switcher = {
+				active = view,
+				tabs = {
+					{ key = "extensions", label = SUI.L["Extensions_Title"] },
+					{ key = "addons", label = ResolveName(addonRoot) },
+				},
+				onSelect = function(viewKey) OC:SelectExtensionAddonView(viewKey) end,
+			}
+		end
+		if switcher then
+			OW:SetTabs(switcher.tabs, switcher.active, switcher.onSelect)
+		else
+			OW:HideTabs()
+		end
+		OW:SetSubTabs(nil)
 		self._currentTabKey = nil
+		self._currentSubTabKey = nil
 		R:RenderTwoPaneAddonList(OW.contentChild, opt, path)
 
 		return
@@ -320,7 +351,7 @@ function OC:_RenderContent()
         AppendExtras(tabBarExtra)
         AppendExtras(activeTabExtra)
 
-		OW:SetTabs(tabs, activeKey, function(tabKey)
+		OW:SetTabs(opt.suiHideSingleTab and #tabs == 1 and {} or tabs, activeKey, function(tabKey)
 			if OC._currentTabKey == tabKey then
 				return
 			end
@@ -329,10 +360,21 @@ function OC:_RenderContent()
 			OC._currentSubTabKey = nil -- resolve from saved subtab state for new tab
 			OC:RenderCurrentContent()
 		end, effectiveTabBarExtra)
+		OW:SetTabBarPreview(found.opt and found.opt.suiTabBarPreview)
+		OW:SetTabBarStatus(found.opt and found.opt.suiTabBarStatus, activeKey)
+		OW:SetSharedPreview(sharedPreview, opt.suiLayoutPreviewNotice)
 
 		local tabPath = {}
 		for i = 1, #path do tabPath[i] = path[i] end
 		tinsert(tabPath, found.key)
+		if found.opt.suiInlineTabs then
+			OW:SetSubTabs(nil)
+			R:RenderSection(OW.contentChild, found.opt, tabPath)
+			return
+		end
+		if sharedPreview and SUI[sharedPreview] and SUI[sharedPreview].SetSelectedGroup then
+			SUI[sharedPreview]:SetSelectedGroup(nil)
+		end
 
 		-- Two-pane list tabs (e.g. Миникарта -> Кнопки аддонов).
 		if found.opt and found.opt.suiTwoPane then
@@ -519,11 +561,15 @@ function OC:_RenderContent()
 			end
 			OW._tabBarNoticeText = title
 			if title and OW.SetTabBarNotice then
-				OW:SetTabBarNotice(title)
+				OW:SetTabBarNotice(title, opt.suiTitleAccent)
 			elseif OW.ClearTabBarNotice then
 				OW:ClearTabBarNotice()
 			end
-			R:RenderSection(OW.contentChild, opt, path)
+			if opt.suiTwoPane then
+				R:RenderTwoPaneAddonList(OW.contentChild, opt, path)
+			else
+				R:RenderSection(OW.contentChild, opt, path)
+			end
 		else
 			local notice
 			if opt and opt.args and opt.args.disabledNotice then
@@ -549,15 +595,22 @@ function OC:_RenderContent()
 		OW:HideTabs()
 		self._currentTabKey = nil
 		self._currentSubTabKey = nil
-		R:RenderSection(OW.contentChild, opt, path)
+		if opt and opt.suiTwoPane then
+			R:RenderTwoPaneAddonList(OW.contentChild, opt, path)
+		else
+			R:RenderSection(OW.contentChild, opt, path)
+		end
 	end
 
 end
 
 function OC:RenderCurrentContent()
+	if SUI.OptionsSearch then SUI.OptionsSearch:CancelReveal() end
 	if self._rendering then
 		return
 	end
+	if SUI.OptionsWindow then SUI.OptionsWindow:ClearTabBarPreview() end
+	if SUI.OptionsWindow then SUI.OptionsWindow:ClearTabBarStatus() end
 	if self._scrollRestoreDriver then
 		self._scrollRestoreDriver:SetScript("OnUpdate", nil)
 		self._scrollRestoreDriver:Hide()
@@ -568,7 +621,15 @@ function OC:RenderCurrentContent()
 	if SUI.OptionsWindow and SUI.OptionsWindow._pageCornerImage then
 		SUI.OptionsWindow._pageCornerImage:Hide()
 	end
+	if SUI.OptionsWindow and SUI.OptionsWindow._pageBottomImage then
+		SUI.OptionsWindow._pageBottomImage:Hide()
+	end
 	self._rendering = true
+	local renderingWindow = SUI.OptionsWindow
+	if renderingWindow then
+		renderingWindow._contentRendering = true
+		if renderingWindow.UpdateContentScrollbar then renderingWindow.UpdateContentScrollbar() end
+	end
 	-- Destroying the page must drop the typing guard; otherwise later refreshes
 	-- stay deferred forever and leftover FlushPending can rebuild the new page.
 	SUI._optionsTextEditing = nil
@@ -581,6 +642,10 @@ function OC:RenderCurrentContent()
 	self._hiddenSnapshot = self._hiddenWatch
 	self._hiddenWatch = nil
 	self._rendering = false
+	if renderingWindow then
+		renderingWindow._contentRendering = nil
+		if renderingWindow.UpdateContentScrollbar then renderingWindow.UpdateContentScrollbar() end
+	end
 	if not ok then
 		geterrorhandler()(err)
 	end
@@ -616,6 +681,43 @@ function OC:EndHiddenCapture(token)
 	self._hiddenWatch = nil
 end
 
+-- Inline tab switches replace only their branch. Drop its old dependency
+-- checks too, otherwise a hidden control on the previous tab can rebuild
+-- the entire page on the next setting change.
+function OC:RenderInlineBranch(path, render)
+	if SUI.OptionsSearch then SUI.OptionsSearch:Dismiss() end
+	if SUI.OptionsSearch then SUI.OptionsSearch:CancelReveal() end
+	if self._rendering then return end
+	self._rendering = true
+	self._hiddenWatch = {}
+	local ok, err = pcall(render)
+	local captured = self._hiddenWatch
+	self._hiddenWatch = nil
+	local watch = {}
+	local unscoped = {}
+	local function Append(entry)
+		local index = not entry.info and unscoped[entry.opt]
+		if index then watch[index] = entry; return end
+		watch[#watch + 1] = entry
+		if not entry.info then unscoped[entry.opt] = #watch end
+	end
+	local function AppendOutsideBranch(entries)
+		for _, entry in ipairs(entries or {}) do
+			local inside = entry.info ~= nil
+			for i, key in ipairs(path) do
+				if not entry.info or entry.info[i] ~= key then inside = false; break end
+			end
+			if not inside then Append(entry) end
+		end
+	end
+	AppendOutsideBranch(self._hiddenSnapshot)
+	AppendOutsideBranch(self._hiddenDetailSnapshot)
+	for _, entry in ipairs(captured) do Append(entry) end
+	self._hiddenSnapshot, self._hiddenDetailSnapshot = watch, nil
+	self._rendering = false
+	if not ok then geterrorhandler()(err) end
+end
+
 local function WatchChanged(watch)
 	if not watch then return false end
 	local R = SUI.OptionsRenderer
@@ -635,7 +737,7 @@ end
 
 -- True while the user is mid-gesture: rebuilding now would eat the interaction.
 local function InteractionBusy()
-	if SUI._optionsTextEditing or SUI._optionsSliderDragging then
+	if SUI.IsOptionsInteractBusy and SUI.IsOptionsInteractBusy() then
 		return true
 	end
 	local W = SUI.OptionsWidgets
@@ -698,6 +800,15 @@ function OC:ScheduleSmartRefresh(force)
 end
 
 function OC:SelectSection(id)
+	if SUI.OptionsSearch then SUI.OptionsSearch:Dismiss() end
+	if id == "sui:addons" or id == "sui:src/vendor/addons/ported" then
+		self._extensionAddonView = "addons"
+		id = "sui:extensions"
+		self._renderedId = nil
+	elseif id == "sui:extensions" and self._extensionAddonView ~= "extensions" then
+		self._extensionAddonView = "extensions"
+		self._renderedId = nil
+	end
 	local sec = self._sections[id]
 	if not sec then return end
 	-- Parent overview: jump to first child if any.
@@ -735,8 +846,19 @@ function OC:SelectSection(id)
 	self._renderedId = id
 end
 
+function OC:SelectExtensionAddonView(view)
+	if SUI.OptionsSearch then SUI.OptionsSearch:Dismiss() end
+	if view ~= "extensions" and view ~= "addons" then return end
+	if self._extensionAddonView == view then return end
+	self._extensionAddonView = view
+	if self._currentId == "sui:extensions" then
+		self:RenderCurrentContent()
+	end
+end
+
 -- Switch content tab inside the current section (e.g. Сумки -> Стандартные сумки).
 function OC:SelectTab(tabKey)
+	if SUI.OptionsSearch then SUI.OptionsSearch:Dismiss() end
 	if not tabKey or not self._currentId then
 		return
 	end
@@ -752,7 +874,7 @@ end
 -- Never full-rebuild on every set (was the main lag source) - SmartRefresh picks
 -- the cheapest pass that still keeps dependent controls truthful.
 function OC:OnSettingChanged()
-
+	if SUI.OptionsSearch then SUI.OptionsSearch:Invalidate() end
 	self:ScheduleSmartRefresh()
 end
 
@@ -837,6 +959,43 @@ function OC:EnsureDataReady()
 	end
 end
 
+function OC:GetInitialSection()
+	local first = self._currentId
+	if first == "sui:addons" then
+		self._extensionAddonView = "addons"
+		first = "sui:extensions"
+	end
+	if not first or not self._sections[first] then
+		for _, sid in ipairs(self._sectionOrder) do
+			local section = self._sections[sid]
+			if section and not section.isParent then first = sid; break end
+		end
+		first = first or self._sectionOrder[1]
+	end
+	return first
+end
+
+function OC:Warmup()
+	-- A manual first open already did this work. Never change its selection.
+	if self._renderedId then return true end
+	local active = SUI._activeOptionsCore
+	if active and active ~= self and active:IsOpen() then return false end
+	self:EnsureDataReady()
+	SUI.OptionsWindow:CreateRoot() -- remains hidden, including its children
+	self:EnsureStructure()
+	local first = self:GetInitialSection()
+	local previousCore, previousWindow, previousRoot = SUI._activeOptionsCore,
+		SUI._activeOptionsWindow, SUI._activeAceOptionsRoot
+	SUI._activeOptionsWindow = SUI.OptionsWindow
+	local ok, err = pcall(function()
+		if first then self:SelectSection(first) end
+	end)
+	SUI._activeOptionsCore, SUI._activeOptionsWindow, SUI._activeAceOptionsRoot =
+		previousCore, previousWindow, previousRoot
+	if not ok then error(err) end
+	return true
+end
+
 function OC:Open()
 	if SUI.AuraTrackingOptionsCore then SUI.AuraTrackingOptionsCore:Close() end
 
@@ -848,6 +1007,9 @@ function OC:Open()
 	end
 
 	self:EnsureDataReady()
+	if SUI.OptionsWindow and SUI.OptionsWindow.header then
+		T:SetTextColor(SUI.OptionsWindow.header.title, "title")
+	end
 
 	if SUI.CloseMapsterConfig then SUI:CloseMapsterConfig() end
 	if SUI.CloseCarboniteConfig then SUI:CloseCarboniteConfig() end
@@ -866,18 +1028,7 @@ function OC:Open()
 	OW:CreateRoot()
 	self:EnsureStructure()
 
-	local first = self._currentId
-	if not first or not self._sections[first] then
-		-- Prefer first non-parent leaf.
-		for _, sid in ipairs(self._sectionOrder) do
-			local s = self._sections[sid]
-			if s and not s.isParent then
-				first = sid
-				break
-			end
-		end
-		first = first or self._sectionOrder[1]
-	end
+	local first = self:GetInitialSection()
 
 	-- Reopening may follow another custom settings window; retained widget
 	-- callbacks must resolve their paths against this window's options again.

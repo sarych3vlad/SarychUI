@@ -66,12 +66,13 @@ function SarychUI_GetRaidRollOptions()
     end
     if RR_GetEPGPGuildData then RR_GetEPGPGuildData() end
     local main={type="group", name=Label("Main"), order=10, args={
+        windowScale={type="group", name=Label("Set_Scale"), order=0, inline=true, args={}},
         general=Group(Label("General_Settings"),1,1,9),
         display=Group(Label("Raid_Roll_Display_Settings"),2,10,12),
         epgp=Group(Label("Raid_Roll_EPGP_Settings"),3,13,15),
         misc=Group(Label("Raid_Roll_Misc_Settings"),4,16,18),
     }}
-    main.args.display.args.scale={type="range", name=Label("Set_Scale").." (%)", order=4, min=1,max=200,step=1,
+    main.args.windowScale.args.scale={type="range", name=Label("Set_Scale").." (%)", order=1, min=1,max=200,step=1,
         get=function() return RaidRoll_DB.Scale or 100 end,
         set=function(_,value)
             RaidRoll_DB.Scale=value

@@ -45,10 +45,10 @@ function UFL:GetPredictedResourceGain(unit, powerType)
     return math.max(0, math.min(gain, UnitPowerMax(unit, powerType) - UnitPower(unit, powerType)))
 end
 
-local function UpdateFrame(self, frame, unit, gain, maximum, current)
+function UFL:DrawResourceGain(frame, gain, maximum, current)
     local bar = frame._suiResourcePredictionBar or frame.manabar or frame.powerBar
     local fill = frame._suiResourceGain
-    if unit == "player" and bar and not frame.uflDisabled and frame:IsVisible()
+    if bar and not frame.uflDisabled and frame:IsVisible()
         and bar:IsVisible() and gain > 0 and maximum > 0 then
         if not fill then
             fill = bar:CreateTexture(nil, "ARTWORK", nil, 1)
@@ -64,7 +64,8 @@ end
 function UFL:RefreshResourcePrediction(useAuraCache)
     if not useAuraCache then auraDirty = true end
     local settings = self:Settings()
-    local enabled = self:IsEnabled() and (not settings or settings.resourceGainPrediction ~= false)
+    local enabled = self:AreUnitFrameEffectsEnabled()
+        and (not settings or settings.resourceGainPrediction ~= false)
     if predictionEnabled ~= enabled then
         predictionEnabled = enabled
         elapsed = 0
@@ -81,14 +82,15 @@ function UFL:RefreshResourcePrediction(useAuraCache)
     local maximum = UnitPowerMax("player", powerType)
     local current = UnitPower("player", powerType)
     local gain = enabled and self:GetPredictedResourceGain("player", powerType) or 0
-    for frame, unit in pairs(self.frames) do UpdateFrame(self, frame, unit, gain, maximum, current) end
+    for frame, unit in pairs(self.frames) do self:DrawResourceGain(frame, unit == "player" and gain or 0, maximum, current) end
     -- Stock PlayerFrame uses FrameXML hooks, not the external-frame registry.
-    if PlayerFrame and not self.frames[PlayerFrame] then UpdateFrame(self, PlayerFrame, "player", gain, maximum, current) end
+    if PlayerFrame and not self.frames[PlayerFrame] then self:DrawResourceGain(PlayerFrame, gain, maximum, current) end
 end
 
 function UFL:SyncResourcePredictionState()
     local settings = self:Settings()
-    local enabled = self:IsEnabled() and (not settings or settings.resourceGainPrediction ~= false)
+    local enabled = self:AreUnitFrameEffectsEnabled()
+        and (not settings or settings.resourceGainPrediction ~= false)
     if predictionEnabled ~= enabled then self:RefreshResourcePrediction() end
 end
 
@@ -108,3 +110,47 @@ for _, event in ipairs({"PLAYER_ENTERING_WORLD", "UNIT_AURA"}) do
     driver:RegisterEvent(event)
 end
 -- Initial activation also occurs through the shared UFL driver after profile load.
+
+-- Appearance samples use the same resource textures and clipping as live bars.
+-- They do not enter the live unit registry or query a sample unit's auras.
+function UFL:RefreshPowerPreview(frame, enabled, textures, prediction, scale)
+    local bar = frame.mana
+    if not bar then return end
+    frame._suiResourcePredictionBar = bar
+    if frame._unit == "player" then
+        bar:SetValue(enabled and 1 or 0.55)
+        bar:SetStatusBarColor(enabled and 1 or 0, 0, enabled and 0 or 1)
+        local fx = bar.FullPowerFrame
+        if enabled and textures and not fx then
+            local create = SarychUI.OptionsPool and SarychUI.OptionsPool.CreateFrame or CreateFrame
+            fx = create("Frame", nil, bar, "FullPowerFrameTemplate", "unit_frames.appearance.full_power")
+            bar.FullPowerFrame = fx
+            fx._suiPreview = true
+            fx:Initialize(false) -- Preview never subscribes to real combat events.
+            fx:HookScript("OnHide", function(self) self:RemoveAnims() end)
+            fx:HookScript("OnShow", function(self)
+                if self._suiPreviewActive then self:StartAnimIfFull(1, 1) end
+            end)
+        end
+        if fx then
+            fx._suiPreviewActive = enabled and textures
+            fx:ClearAllPoints()
+            fx:SetPoint("TOPRIGHT", bar, "TOPRIGHT", 0, 0)
+            fx:SetSize(119, 12)
+            fx:SetScale(scale or 1)
+            fx:SetFrameLevel(bar:GetFrameLevel() + 2)
+            fx.SpikeFrame:SetFrameLevel(fx:GetFrameLevel() + 1)
+            fx.PulseFrame:SetFrameLevel(fx:GetFrameLevel() + 1)
+            fx:SetMaxValue(1)
+            if fx._suiPreviewActive then
+                fx:Show()
+                if fx:IsVisible() then fx:StartAnimIfFull(1, 1) end
+            else
+                fx:RemoveAnims()
+                fx:Hide()
+            end
+        end
+    else
+        self:DrawResourceGain(frame, enabled and prediction and 0.3 or 0, 1, bar:GetValue())
+    end
+end

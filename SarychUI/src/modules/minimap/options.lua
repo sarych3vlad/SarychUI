@@ -72,6 +72,10 @@ end
 local function WriteMinimapOffset(axis, value)
 	local mdb = module.addon.db.profile.modules[moduleName]
 	if not mdb then return end
+	if module.GetPositionRange then
+		local low, high = module:GetPositionRange(axis)
+		value = math.max(low, math.min(high, value))
+	end
 	if axis == "x" then
 		mdb.offsetX = value
 		mdb.minimapX = value
@@ -108,31 +112,37 @@ function module:_BuildAddonButtonIconOptionsImpl(ids)
 	for i, buttonID in ipairs(ids) do
 		local key = SanitizeOptionKey(buttonID)
 		local displayName = self:GetButtonDisplayName(buttonID)
+		local managed = {
+			type = "toggle",
+			name = "ui.manage_via_sarychui_ae8c3a6e",
+			desc = "ui.sarychui_sets_the_angle_you_can_also_drag_the_bu_91caec5f",
+			order = 0,
+			get = function()
+				return GetIconSettings(db, buttonID).managed == true
+			end,
+			set = function(_, value)
+				local isManaged = value and true or false
+				GetIconSettings(db, buttonID).managed = isManaged
+				OnIconSettingChanged(buttonID, "managed", isManaged)
+				RefreshConfig()
+				if SarychUI.OptionsCore and SarychUI.OptionsCore.ScheduleSmartRefresh then
+					SarychUI.OptionsCore:ScheduleSmartRefresh(true)
+				end
+			end,
+		}
 		args[key] = {
 			type = "group",
 			name = displayName,
 			order = 20 + i,
+			suiBodyDisabled = function() return not managed.get() end,
 			args = {
-				managed = {
-					type = "toggle",
-					name = "ui.manage_via_sarychui_ae8c3a6e",
-					desc = "ui.sarychui_sets_the_angle_you_can_also_drag_the_bu_91caec5f",
-					order = 1,
-					width = "full",
-					get = function()
-						return GetIconSettings(db, buttonID).managed == true
-					end,
-					set = function(_, value)
-						local managed = value and true or false
-						GetIconSettings(db, buttonID).managed = managed
-						OnIconSettingChanged(buttonID, "managed", managed)
-					end,
-				},
+				enabled = managed,
 				shown = {
 					type = "toggle",
 					name = "ui.show_button_3d63b405",
 					order = 2,
 					width = "full",
+					disabled = function() return not managed.get() end,
 					get = function()
 						return GetIconSettings(db, buttonID).shown ~= false
 					end,
@@ -174,6 +184,12 @@ end
 
 function module:GetOptions()
 	local db = self.addon.db.profile.modules[moduleName]
+	local function PositionRange(axis)
+		if self.GetPositionRange then return self:GetPositionRange(axis) end
+		return 0, 0
+	end
+	local minX, maxX = PositionRange("x")
+	local minY, maxY = PositionRange("y")
 	local liveIDs = self:GetLiveAddonButtonIDs()
 	-- Only existing minimap widgets contribute controls, even with an old profile.
 	if #liveIDs > 0 then
@@ -189,6 +205,7 @@ function module:GetOptions()
 		addonButtonsBox = {
 			type = "group",
 			name = "ui.manage_addon_buttons_8ac66e94",
+			suiTitleAccent = true,
 			order = 1,
 			inline = true,
 			args = {
@@ -272,6 +289,7 @@ function module:GetOptions()
 		iconHeader = {
 			type = "header",
 			name = "ui.button_settings_3f16a9fc",
+			suiTitleAccent = true,
 			order = 10,
 			hidden = function() return not module._addonButtonOptionsExpanded end,
 		},
@@ -298,7 +316,7 @@ function module:GetOptions()
 		buttonsArgs[key] = opt
 	end
 
-	return {
+	local options = {
 		type = "group",
 		name = "ui.minimap_0caefe45",
 		desc = L and (L["Minimap_Description"] or SarychUI:T("ui.options_985d072bbb")) or SarychUI:T("ui.options_985d072bbb"),
@@ -382,7 +400,8 @@ function module:GetOptions()
 								type = "range",
 								name = "ui.x_offset_0b923c73",
 								order = 2,
-								min = -500, max = 500, step = 1,
+								min = minX, max = maxX, step = 1,
+								suiRange = function() return PositionRange("x") end,
 								get = function() return self.addon.db.profile.modules[moduleName].offsetX or 0 end,
 								set = function(_, value)
 									WriteMinimapOffset("x", value)
@@ -393,7 +412,8 @@ function module:GetOptions()
 								type = "range",
 								name = "ui.y_offset_f7f3fdd7",
 								order = 3,
-								min = -500, max = 500, step = 1,
+								min = minY, max = maxY, step = 1,
+								suiRange = function() return PositionRange("y") end,
 								get = function() return self.addon.db.profile.modules[moduleName].offsetY or 0 end,
 								set = function(_, value)
 									WriteMinimapOffset("y", value)
@@ -616,6 +636,7 @@ function module:GetOptions()
 				name = "ui.addon_buttons_a8b1a2a2",
 				order = 4,
 				suiTwoPane = true,
+				suiShowEnabledState = true,
 				disabled = function() return not self.addon.db.profile.modules[moduleName].enabled end,
 				args = buttonsArgs,
 			},
@@ -669,17 +690,23 @@ function module:GetOptions()
 									RefreshConfig()
 								end,
 							},
-							wheelZoomSound = {
-								type = "toggle",
-								name = "ui.sound_when_zooming_in_and_out_66b50559",
-								desc = "ui.plays_the_standard_minimap_zoom_button_sound_whe_5bbb8616",
-								order = 5, width = "full",
-								disabled = function() return self.addon.db.profile.modules[moduleName].wheelEnabled ~= 1 end,
-								get = function() return self.addon.db.profile.modules[moduleName].wheelZoomSound ~= 0 end,
-								set = function(_, value)
-									self.addon.db.profile.modules[moduleName].wheelZoomSound = value and 1 or 0
-									if self.ApplySettings then self:ApplySettings() end
-								end,
+							wheelZoomSoundBox = {
+								type = "group", name = "", inline = true, order = 5,
+								hidden = function() return self.addon.db.profile.modules[moduleName].wheelEnabled ~= 1 end,
+								args = {
+									wheelZoomSound = {
+										type = "toggle",
+										name = "|cffffd700" .. SarychUI:T("ui.sound_when_zooming_in_and_out_66b50559") .. "|r",
+										suiSoundIcon = true,
+										desc = "ui.plays_the_standard_minimap_zoom_button_sound_whe_5bbb8616",
+										order = 1, width = "full",
+										get = function() return self.addon.db.profile.modules[moduleName].wheelZoomSound ~= 0 end,
+										set = function(_, value)
+											self.addon.db.profile.modules[moduleName].wheelZoomSound = value and 1 or 0
+											if self.ApplySettings then self:ApplySettings() end
+										end,
+									},
+								},
 							},
 						},
 					},
@@ -687,4 +714,53 @@ function module:GetOptions()
 			},
 		},
 	}
+
+	local settings = options.args.position
+	local appearance = options.args.elements.args.appearanceBox
+	settings.name = "ui.settings_985b5e0f"
+	settings.childGroups = "tree"
+	settings.suiTwoPane, settings.suiTitleAccent, settings.suiShowEnabledState = true, true, true
+	settings.suiListSort = "order"
+	settings.args.positionIllustration = nil
+	settings.args.preview = options.args.elements.args.preview
+	settings.args.preview.order = 0
+	settings.args.appearanceBox = appearance
+	options.args.elements = nil
+	options.args.position = nil
+	options.args.settings = settings
+	appearance.args.enabled = {
+		type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+		get = function() return self.addon.db.profile.modules[moduleName].elementVisibilityEnabled ~= false end,
+		set = function(_, value)
+			self.addon.db.profile.modules[moduleName].elementVisibilityEnabled = value and true or false
+			if self.ApplySettings then self:ApplySettings() end
+		end,
+	}
+	for order, entry in ipairs({
+		{"appearanceBox", "enabled"}, {"positionBox", "positioningEnabled"},
+		{"scaleBox", "scalingEnabled"}, {"zoneTextBox", "moveZoneText"},
+	}) do
+		local key, toggleKey = entry[1], entry[2]
+		local body = settings.args[key]
+		local title, enabled = body.name, body.args[toggleKey]
+		body.args[toggleKey] = nil
+		body.name, body.order = "", 1
+		for _, control in pairs(body.args) do control.hidden = nil end
+		enabled.order = 0
+		local set = enabled.set
+		enabled.set = function(info, value)
+			set(info, value)
+			local preview = SarychUI.MinimapPreview
+			if preview and preview.ClearLiveValue then preview:ClearLiveValue() end
+			NotifyMinimapPreview()
+			RefreshConfig()
+			if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+		end
+		settings.args[key] = {
+			type = "group", name = title, order = order,
+			suiBodyDisabled = function() return not enabled.get() end,
+			args = { enabled = enabled, settings = body },
+		}
+	end
+	return options
 end

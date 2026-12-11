@@ -253,12 +253,16 @@ local function CreateAuxiliaryVisibility(group, field, actionID)
 
 	function aux:ApplySettings()
 		local db, settings = GetSettings(field)
+		local owner = SarychUI.modules and SarychUI.modules.mainmenubar
+		local shownKey = group == "bags" and "bagsShown" or "microMenuShown"
+		local shown = db and db[shownKey]
+		if owner and owner.ResolveAppearanceSetting then shown = owner:ResolveAppearanceSetting(shownKey, shown, db) end
 		local bindings = _G.SarychUI_ToggleBindings
 		local key = bindings and bindings:NormalizeKey(settings and settings.key)
 		local extension = SarychUI.extensions and SarychUI.extensions.visibility_control
 		self.enabled = (not extension or extension:IsEnabled())
 			and db and IsOn(db.enabled) and settings and IsOn(settings.enabled) and key ~= nil
-			and db[group == "bags" and "bagsShown" or "microMenuShown"] ~= false
+			and shown ~= false
 		if not self.enabled then self.wantedHidden = false end
 		self:ApplyWanted()
 		if not bindings then return end

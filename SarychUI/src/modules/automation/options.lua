@@ -39,7 +39,7 @@ local function toggleSetter(info, val)
 end
 
 function module:GetOptions()
-	return {
+	local options = {
 		type = "group",
 		name = "ui.automation_ef3f5a55",
 		desc = L and (L["Automation_Description"] or SarychUI:T("ui.options_4d9463a4a7")) or SarychUI:T("ui.options_4d9463a4a7"),
@@ -412,4 +412,61 @@ function module:GetOptions()
 			quickstart = SarychUI.BuildQuickStartOptionsGroup and SarychUI:BuildQuickStartOptionsGroup(),
 		},
 	}
+	local general = options.args.general
+	general.childGroups = "tree"
+	general.suiTwoPane, general.suiTitleAccent, general.suiShowEnabledState = true, true, true
+	general.suiListSort = "order"
+	for _, entry in ipairs({
+		{ "autoSellGreyBox", "enableAutoSellGrey" },
+		{ "autoReleasePvPBox", "enableAutoReleasePvP" },
+		{ "autoRepairGearBox", "enableAutoRepairGear" },
+		{ "questAutomationBox", "enableQuestAutomation" },
+		{ "autoTrainAllBox", "enableAutoTrainAll" },
+		{ "autoScreenshotBox", "enableAutoScreenshot" },
+		{ "merchantStackBuyBox", "enableMerchantStackBuy" },
+		{ "duelsBox", "enableAutoDeclineDuels" },
+	}) do
+		local pageKey, settingKey = entry[1], entry[2]
+		local page = general.args[pageKey]
+		local enabled = page.args[settingKey]
+		local get, set = enabled.get, enabled.set
+		-- The detail header uses "enabled"; existing callbacks still need the saved key.
+		enabled.get = function() return get({ settingKey }) end
+		enabled.set = function(_, value)
+			set({ settingKey }, value)
+			if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+		end
+		enabled.name, enabled.order = "ui.enable_a54eaf37", 0
+		page.args[settingKey] = nil
+		local settings = page.args
+		page.name = SarychUI:T(page.name):gsub("|T.-|t%s*", "")
+		page.inline = nil
+		page.disabled = function() local db = DB(); return not (db and db.enabled) end
+		page.suiBodyDisabled = function() return not enabled.get() end
+		page.args = { enabled = enabled }
+		if next(settings) then
+			page.args.settings = { type = "group", name = "", inline = true, order = 1, args = settings }
+		else
+			page.suiBorderless = true
+			page.args.description = { type = "description", name = enabled.desc, order = 1, width = "full" }
+		end
+	end
+	-- Keep the body visible when its master is off; only dependent choices collapse.
+	local pages = general.args
+	pages.autoSellGreyBox.suiHideBodyWhenDisabled = true
+	-- Custom bags own selling and expose no modifier controls here.
+	pages.autoSellGreyBox.args.settings.hidden = IsSarychUIBagsMode
+	local sell = pages.autoSellGreyBox.args.settings.args
+	sell.enableAutoSellGreyRequireKey.hidden = IsSarychUIBagsMode
+	sell.autoSellGreyKey.hidden = function() return IsSarychUIBagsMode() or not isOn("enableAutoSellGreyRequireKey") end
+	local repair = pages.autoRepairGearBox.args.settings.args
+	repair.autoRepairGearRequireKey.hidden = nil
+	repair.autoRepairGearKey.hidden = function() return not isOn("autoRepairGearRequireKey") end
+	local quest = pages.questAutomationBox.args.settings.args
+	quest.autoQuestAvailable.hidden, quest.autoQuestCompleted.hidden, quest.autoQuestRequireKey.hidden = nil, nil, nil
+	quest.autoQuestKey.hidden = function() return not isOn("autoQuestRequireKey") end
+	pages.autoTrainAllBox.args.settings.args.autoTrainAllKey.hidden = nil
+	pages.merchantStackBuyBox.args.settings.args.merchantStackBuyKey.hidden = nil
+	pages.duelsBox.args.settings.args.autoDeclineDuelTargetException.hidden = nil
+	return options
 end

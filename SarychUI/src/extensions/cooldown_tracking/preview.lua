@@ -292,16 +292,12 @@ local function Abilities(db, sample)
 			and (not data.race or data.race == sample.race)
 			and (not data.excludeRace or data.excludeRace ~= sample.race)
 			and data.enabled ~= false
-			and not data.item and not data.trinket
-			and (not db.arena or not data.race)
+			and (not db.arena or (not data.race and not data.item and not data.trinket))
 			and (GetSpellInfo(id) or data.icon) then
-			list[#list + 1] = { id = id, data = data }
+			list[#list + 1] = { id = id, data = data, member = { race = sample.race, test = true } }
 		end
 	end
-	table.sort(list, function(a, b)
-		local ao, bo = tonumber(a.data.order) or 100, tonumber(b.data.order) or 100
-		return ao == bo and a.id < b.id or ao < bo
-	end)
+	extension:SortAbilities(list)
 	return list
 end
 
@@ -323,39 +319,54 @@ local function ShownAbilities(db, sample)
 	local list = Abilities(db, sample)
 	local shown = {}
 	for index, item in ipairs(list) do
-		local onCooldown = (tonumber(item.data.cooldown) or 0) > 0 and index % 2 == 1
+		local onCooldown = (tonumber(item.data.cooldown) or 0) > 0 and (item.data.trinket or item.data.race or index % 2 == 1)
 		local activeEffect = index % 4 == 2
 		local mode = db.displayMode or "all"
 		if onCooldown or mode == "all" or (mode == "cooldown_active" and activeEffect) then
-			shown[#shown + 1] = { id = item.id, data = item.data,
+			shown[#shown + 1] = { id = item.id, data = item.data, member = item.member,
 				onCooldown = onCooldown, activeEffect = activeEffect }
 		end
 	end
 	return shown
 end
 
-local function IconSpan(shown, layout)
-	local cellSize = tonumber(layout.size) or 24
-	for _, item in ipairs(shown) do cellSize = math.max(cellSize, tonumber(item.data.size) or 0) end
-	local perRow = math.max(1, tonumber(layout.perRow) or 6)
-	local rows = math.ceil(#shown / perRow)
-	return rows * (cellSize + (tonumber(layout.spacing) or 2)), cellSize
+local function IconSpan(shown, layout, kind)
+    local cellSize, count = tonumber(layout.size) or 24, 0
+    for _, item in ipairs(shown) do
+        if not extension:IsTrinketInsideFrame(item.id, kind) then
+            cellSize = math.max(cellSize, tonumber(item.data.size) or 0)
+            count = count + 1
+        end
+    end
+    local perRow = math.max(1, tonumber(layout.perRow) or 6)
+    return math.ceil(count / perRow) * (cellSize + (tonumber(layout.spacing) or 2)), cellSize
 end
 
 local function RefreshIcons(host, row, layout, frame, shown, cellSize, autoAnchor,
 	anchorOffsetX, anchorOffsetY, desaturateAllowed)
 	local now = GetTime()
-	local rowCount = math.ceil(#shown / math.max(1, tonumber(layout.perRow) or 6))
+    local kind = host._mode == "arena" and "arena" or extension:GetLayoutKind()
+    local outsideCount, outsideIndex = 0, 0
+    for _, item in ipairs(shown) do
+        if not extension:IsTrinketInsideFrame(item.id, kind) then outsideCount = outsideCount + 1 end
+    end
+    local rowCount = math.ceil(outsideCount / math.max(1, tonumber(layout.perRow) or 6))
 	for index, item in ipairs(shown) do
 		local icon = row.icons[index] or NewIcon(host)
 		row.icons[index] = icon
-		if icon.spellID ~= item.id then
-			icon.spellID = item.id
-			icon.texture:SetTexture(extension:EntryIcon(item.id, item.data))
+        local texture = extension:EntryIcon(item.id, item.data, item.member)
+        if icon.spellID ~= item.id or icon._texture ~= texture then
+            icon.spellID, icon._texture = item.id, texture
+            icon.texture:SetTexture(texture)
 			icon.timerStart = nil
 		end
-		extension:PositionIcon(icon, frame, layout, index, item.data, cellSize, autoAnchor, rowCount,
-			host._mode == "arena", nil, nil, anchorOffsetX, anchorOffsetY)
+        if extension:IsTrinketInsideFrame(item.id, kind) then
+            extension:PositionFrameTrinket(icon, frame, layout, item.data)
+        else
+            outsideIndex = outsideIndex + 1
+            extension:PositionIcon(icon, frame, layout, outsideIndex, item.data, cellSize, autoAnchor, rowCount,
+                host._mode == "arena", nil, nil, anchorOffsetX, anchorOffsetY)
+        end
 		extension:ApplyIconAppearance(icon, layout)
 		local desaturated = desaturateAllowed
 			and layout.desaturateOnCooldown == true
@@ -390,6 +401,7 @@ local function RefreshIcons(host, row, layout, frame, shown, cellSize, autoAncho
 	end
 	for index = #shown + 1, #row.icons do
 		local icon = row.icons[index]
+        extension:ReleaseFrameTrinket(icon)
 		icon:Hide()
 		if icon.timerStart and icon.cooldown then
 			CooldownFrame_SetTimer(icon.cooldown, 0, 0, 0)
@@ -401,6 +413,7 @@ local function RefreshIcons(host, row, layout, frame, shown, cellSize, autoAncho
 end
 
 local function ReleaseIconCooldown(icon)
+    extension:ReleaseFrameTrinket(icon)
 	if not icon then return end
 	if icon.cooldown then
 		CooldownFrame_SetTimer(icon.cooldown, 0, 0, 0)
@@ -589,8 +602,8 @@ function Preview:Create(parent, mode)
 					or math.min(8, math.max(6, (tonumber(layout.perRow) or 5) + 1))
 				for index = #shown, limit + 1, -1 do shown[index] = nil end
 			end
-			local iconSpan, cell = IconSpan(shown, layout)
-			local otherSpan = kind == "arena" and 0 or IconSpan(shown, otherLayout)
+			local iconSpan, cell = IconSpan(shown, layout, kind)
+			local otherSpan = kind == "arena" and 0 or IconSpan(shown, otherLayout, kind)
 			RefreshIcons(self, row, layout, frame, shown, cell, autoAnchor,
 				anchorOffsetX, anchorOffsetY, kind == "arena" and (enemy.displayMode or "all") == "all")
 			local rowHeight = math.max(h, iconSpan, otherSpan) + 22

@@ -54,7 +54,8 @@ local function ApplyHotkeyIfNeeded(editBox)
             return
     end
     
-    local hotkeysOn = sarChat_GetSetting and (sarChat_GetSetting("chatHotkeysEnabled", 1) == 1)
+    local hotkeysOn = sarChat_GetSetting and (sarChat_GetSetting("generalToolsEnabled", 1) == 1)
+        and (sarChat_GetSetting("chatHotkeysEnabled", 1) == 1)
     if not hotkeysOn then 
         return 
     end
@@ -736,7 +737,8 @@ local function EnableChatCopying(enabled)
                 end
                 
                 -- Проверяем настройку
-                local copyEnabled = sarChat_GetSetting and (sarChat_GetSetting("copyOnCtrlClickEnabled", 1) == 1)
+                local copyEnabled = sarChat_GetSetting and (sarChat_GetSetting("generalToolsEnabled", 1) == 1)
+                    and (sarChat_GetSetting("copyOnCtrlClickEnabled", 1) == 1)
                 if not copyEnabled then
                     return
                 end
@@ -947,7 +949,8 @@ do
         end
         local enabled = true
         if sarChat_GetSetting then
-            enabled = sarChat_GetSetting("fastScrollEnabled", 1) == 1
+            enabled = sarChat_GetSetting("generalToolsEnabled", 1) == 1
+                and sarChat_GetSetting("fastScrollEnabled", 1) == 1
         end
         if not enabled then
             return
@@ -1156,7 +1159,9 @@ local function IsChatModuleEnabled()
 end
 
 local function IsChatTabFontSizeMenuEnabled()
-    return IsChatModuleEnabled() and sarChat_GetSetting("enableChatTabFontSizeMenu", 1) == 1
+    return IsChatModuleEnabled() and sarChat_GetSetting("generalToolsEnabled", 1) == 1
+        and sarChat_GetSetting("chatBasicsEnabled", 1) == 1
+        and sarChat_GetSetting("enableChatTabFontSizeMenu", 1) == 1
 end
 
 local function SaveOriginalChatFontHeights()
@@ -1272,7 +1277,9 @@ local sarychChatCharCountEventFrame = nil
 local sarychChatCharCountTempHooked = false
 
 local function IsChatCharCountEnabled()
-    return IsChatModuleEnabled() and sarChat_GetSetting("enableChatCharCount", 1) == 1
+    return IsChatModuleEnabled() and sarChat_GetSetting("generalToolsEnabled", 1) == 1
+        and sarChat_GetSetting("chatBasicsEnabled", 1) == 1
+        and sarChat_GetSetting("enableChatCharCount", 1) == 1
 end
 
 local function GetChatEditMaxLetters(editBox)
@@ -1604,7 +1611,9 @@ function historyModule:DisableShiftHistory()
 end
 function historyModule:ApplyShiftHistorySettings()
     local db = SarychUI:GetModuleProfile("chat")
-    if not db or not db.enabled or not db.shiftHistoryEnabled then self:DisableShiftHistory(); return end
+    if not db or not db.enabled or db.generalToolsEnabled == 0 or db.generalToolsEnabled == false
+        or db.messageToolsEnabled == 0 or db.messageToolsEnabled == false
+        or not db.shiftHistoryEnabled then self:DisableShiftHistory(); return end
     historyEnabled = true
     if not historyHooked then
         historyHooked = true

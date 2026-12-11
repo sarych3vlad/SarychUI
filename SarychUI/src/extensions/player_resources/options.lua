@@ -75,8 +75,6 @@ end
 local DRAG_IDS = {
 	plate = "playerPlate",
 	shield = "playerShield",
-	runes = "playerRunes",
-	totems = "playerTotems",
 }
 
 local function SyncDragPosition(sub)
@@ -190,8 +188,6 @@ local function PositionControls(sub, frameId, orderBase, hiddenFn)
 				local fallback = ({
 					plate = { 0, -133 },
 					shield = { -114, -133 },
-					runes = { 0, -294 },
-					totems = { 0, -294 },
 				})[sub] or { 0, 0 }
 				local x = (def and def.x ~= nil) and def.x or fallback[1]
 				local y = (def and def.y ~= nil) and def.y or fallback[2]
@@ -222,6 +218,31 @@ function module:GetOptions()
 		name = "ui.personal_resource_display_5b847318",
 		desc = "ui.compact_health_and_power_plate_runes_totems_and__bff83782",
 		suiBodyDisabled = function() return not DB().enabled end,
+		suiLiveBodyDisabled = true,
+		suiTabBarExtra = {
+			type = "execute", name = "ui.common.reset",
+			suiButtonStyle = { fitTextWidth = true, paddingX = 8, compact = true },
+			func = function()
+				if not SarychUI.ShowReloadPopup then return end
+				local profile = DB()
+				local locale = SarychUI.GetUILocale and SarychUI:GetUILocale() or GetLocale()
+				local text = locale == "ruRU"
+					and "Сбросить настройки персонального индикатора ресурсов? Размеры и отступы вернутся к сохранённым значениям по умолчанию; расположение — к привязке к персонажу в расширенном режиме. Остальные настройки расширения также будут сброшены."
+					or "Reset personal resource display settings? Restore the configured default size and spacing, and the player anchor in extended mode. Other extension settings will also be reset."
+				SarychUI:ShowReloadPopup(text, nil, function()
+					if DB() ~= profile then return end
+					local defaults = module:GetBlizzardResourceDefaults()
+					local enabled = profile.enabled
+					for _, id in pairs(DRAG_IDS) do CloseDragPanel(id) end
+					for key in pairs(profile) do profile[key] = nil end
+					for key, value in pairs(defaults) do profile[key] = value end
+					profile.enabled = enabled
+					for sub in pairs(DRAG_IDS) do SyncDragPosition(sub) end
+					Apply()
+					RefreshConfig()
+				end)
+			end,
+		},
 		childGroups = "tab",
 		args = {
             enabled = {
@@ -231,7 +252,7 @@ function module:GetOptions()
                 set = function(_, value)
                     DB().enabled = value and true or false
                     if value then module:Enable() else module:Disable() end
-                    if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+                    if SarychUI.SyncOpenOptionsValues then SarychUI:SyncOpenOptionsValues() end
                 end,
             },
 			plate = {
@@ -285,11 +306,20 @@ function module:GetOptions()
 										t.desc = SarychUI:T("ui.options_947c0bc344")
 										t.order = 2
 										t.width = "full"
-										t.hidden = function()
-											return Sub("plate").alwaysShow == 1
-										end
 										return t
 									end)(),
+									barTexture = {
+										type = "select", name = "ui.player_resources.bar_texture",
+										order = 3, width = "full",
+										values = { default = "ui.player_resources.texture_default",
+											legion = "ui.player_resources.texture_legion", __order = {"default", "legion"} },
+										get = function() return Sub("plate").barTexture == "legion" and "legion" or "default" end,
+										set = function(_, value)
+											Sub("plate").barTexture = value == "legion" and "legion" or "default"
+											module:RefreshPlateTextures()
+											if SarychUI.PlayerResourcesPreview then SarychUI.PlayerResourcesPreview:RefreshAll() end
+										end,
+									},
 								},
 							},
 							powerBox = {
@@ -300,7 +330,7 @@ function module:GetOptions()
 								args = {
 									showPower = (function()
 										local t = Toggle("plate", "showPower")
-										t.name = SarychUI:T("ui.options_16b50a2431")
+										t.name = SarychUI:T("ui.enable_a54eaf37")
 										t.desc = SarychUI:T("ui.options_06c304c2a6")
 										t.order = 1
 										t.width = "full"
@@ -323,6 +353,7 @@ function module:GetOptions()
 								},
 							},
 							textBox = {
+								suiHeaderToggleKey = "showText",
 								type = "group",
 								name = "ui.bar_text_f44fcc14",
 								order = 3,
@@ -351,9 +382,6 @@ function module:GetOptions()
 											value = SarychUI:T("ui.options_e807fbf3ce"),
 											__order = { "percent", "value" },
 										},
-										hidden = function()
-											return Sub("plate").showText ~= 1
-										end,
 										get = function() return Sub("plate").healthText or "percent" end,
 										set = function(_, v) Sub("plate").healthText = v; Apply() end,
 									},
@@ -369,9 +397,6 @@ function module:GetOptions()
 											right = SarychUI:T("ui.options_600c48eb0b"),
 											__order = { "left", "center", "right" },
 										},
-										hidden = function()
-											return Sub("plate").showText ~= 1
-										end,
 										get = function() return Sub("plate").textAlign or "right" end,
 										set = function(_, v) Sub("plate").textAlign = v; Apply() end,
 									},
@@ -380,9 +405,6 @@ function module:GetOptions()
 										t.name = SarychUI:T("ui.font_size_9f9d637d")
 										t.order = 4
 										t.width = "full"
-										t.hidden = function()
-											return Sub("plate").showText ~= 1
-										end
 										return t
 									end)(),
 								},
@@ -395,7 +417,7 @@ function module:GetOptions()
 								args = {
 									unitFrameLayers = (function()
 										local t = Toggle("plate", "unitFrameLayers")
-										t.name = SarychUI:T("ui.options_f2fff5d24b")
+										t.name = SarychUI:T("ui.enable_a54eaf37")
 										t.desc = SarychUI:T("ui.options_b8beb4fe7c")
 										t.order = 1
 										t.width = "full"
@@ -475,13 +497,13 @@ function module:GetOptions()
 										return t
 									end)(),
 									healthHeight = (function()
-										local t = Range("plate", "healthHeight", 3, 40, 1)
+										local t = Range("plate", "healthHeight", 3, 40, 0.1)
 										t.name = SarychUI:T("ui.options_028938c219")
 										t.order = 3
 										return t
 									end)(),
 									powerHeight = (function()
-										local t = Range("plate", "powerHeight", 2, 40, 1)
+										local t = Range("plate", "powerHeight", 2, 40, 0.1)
 										t.name = SarychUI:T("ui.options_c3da3d7c09")
 										t.order = 4
 										t.disabled = function()
@@ -547,312 +569,21 @@ function module:GetOptions()
 								t.name = SarychUI:T("ui.options_5f1f71ccdc")
 								t.order = 2
 								t.width = "full"
-								t.hidden = function() return Sub("shield").enabled ~= 1 end
+								t.suiFullRow = true
 								return t
 							end)(),
 						},
 					},
 					positionBox = (function()
-						local shieldHidden = function()
-							return Sub("shield").enabled ~= 1
-						end
-						local pos = PositionControls("shield", DRAG_IDS.shield, 1, shieldHidden)
-						pos.positioningEnabled = nil
-						pos.freeMove.disabled = shieldHidden
-						pos.offsetX.order = 1
-						pos.offsetY.order = 2
-						pos.freeMove.order = 3
+						local pos = PositionControls("shield", DRAG_IDS.shield, 1)
 						return {
 							type = "group",
 							name = "ui.change_shield_indicator_position_eb1e7134",
 							order = 2,
 							inline = true,
 							suiTwoCol = true,
-							hidden = shieldHidden,
-							args = pos,
-						}
-					end)(),
-				},
-			},
-			runes = {
-				type = "group",
-				name = "ui.runes_9c7a204d",
-				order = 4,
-				hidden = function() return PLAYER_CLASS ~= "DEATHKNIGHT" end,
-				disabled = function() return not DB().enabled end,
-				args = {
-					mainBox = {
-						type = "group",
-						name = "ui.runes_9c7a204d",
-						order = 1,
-						inline = true,
-						suiTwoCol = true,
-						args = {
-							enabled = (function()
-								local t = Toggle("runes", "enabled")
-								t.name = SarychUI:T("ui.enable_a54eaf37")
-								t.desc = SarychUI:T("ui.options_7923e52d16")
-								t.order = 1
-								t.width = "full"
-								t.suiFullRow = true
-								t.set = function(_, v)
-									local st = Sub("runes")
-									st.enabled = v and 1 or 0
-									if not v then
-										st.showDragFrame = 0
-										st.showGrid = 0
-										CloseDragPanel(DRAG_IDS.runes)
-									end
-									Apply()
-									RefreshConfig()
-								end
-								return t
-							end)(),
-							width = (function()
-								local t = Range("runes", "width", 10, 100, 1)
-								t.name = SarychUI:T("ui.options_d63c367d65")
-								t.order = 2
-								t.hidden = function() return Sub("runes").enabled ~= 1 end
-								return t
-							end)(),
-							height = (function()
-								local t = Range("runes", "height", 4, 40, 1)
-								t.name = SarychUI:T("ui.options_c557e80c9c")
-								t.order = 3
-								t.hidden = function() return Sub("runes").enabled ~= 1 end
-								return t
-							end)(),
-							gap = (function()
-								local t = Range("runes", "gap", 0, 12, 1)
-								t.name = SarychUI:T("ui.options_7a88372d69")
-								t.order = 4
-								t.width = "full"
-								t.suiFullRow = true
-								t.hidden = function() return Sub("runes").enabled ~= 1 end
-								return t
-							end)(),
-							showIcons = (function()
-								local t = Toggle("runes", "showIcons")
-								t.name = SarychUI:T("ui.options_4d87f79b4e")
-								t.desc = SarychUI:T("ui.options_caab0d60ca")
-								t.order = 5
-								t.width = "full"
-								t.suiFullRow = true
-								t.hidden = function() return Sub("runes").enabled ~= 1 end
-								return t
-							end)(),
-							readyFlash = (function()
-								local t = Toggle("runes", "readyFlash")
-								t.name = SarychUI:T("ui.options_b8fdba9d86")
-								t.desc = SarychUI:T("ui.options_d5f7cf4a2f")
-								t.order = 6
-								t.width = "full"
-								t.suiFullRow = true
-								t.hidden = function() return Sub("runes").enabled ~= 1 end
-								return t
-							end)(),
-							showTimer = (function()
-								local t = Toggle("runes", "showTimer")
-								t.name = SarychUI:T("ui.options_2ae8f59c32")
-								t.desc = SarychUI:T("ui.options_0b8d72a14d")
-								t.order = 7
-								t.width = "full"
-								t.suiFullRow = true
-								t.hidden = function() return Sub("runes").enabled ~= 1 end
-								t.set = function(_, v)
-									Sub("runes").showTimer = v and 1 or 0
-									Apply()
-									RefreshConfig()
-								end
-								return t
-							end)(),
-							timerFontSize = (function()
-								local t = Range("runes", "timerFontSize", 8, 24, 1)
-								t.name = SarychUI:T("ui.options_193760492d")
-								t.order = 8
-								t.width = "full"
-								t.suiFullRow = true
-								t.hidden = function()
-									return Sub("runes").enabled ~= 1 or Sub("runes").showTimer ~= 1
-								end
-								return t
-							end)(),
-						},
-					},
-					colorBox = {
-						type = "group",
-						name = "ui.rune_colors_adb15a03",
-						order = 2,
-						inline = true,
-						suiTwoCol = true,
-						hidden = function() return Sub("runes").enabled ~= 1 end,
-						args = {
-							bloodColor = (function()
-								local t = Color("runes", "bloodColor")
-								t.name = SarychUI:T("ui.options_3614f36155")
-								t.order = 1
-								return t
-							end)(),
-							unholyColor = (function()
-								local t = Color("runes", "unholyColor")
-								t.name = SarychUI:T("ui.options_e19117a435")
-								t.order = 2
-								return t
-							end)(),
-							frostColor = (function()
-								local t = Color("runes", "frostColor")
-								t.name = SarychUI:T("ui.options_616f4b8a79")
-								t.order = 3
-								return t
-							end)(),
-							deathColor = (function()
-								local t = Color("runes", "deathColor")
-								t.name = SarychUI:T("ui.options_fd2a79b9cb")
-								t.desc = SarychUI:T("ui.options_fb69e13432")
-								t.order = 4
-								return t
-							end)(),
-							emptyColor = (function()
-								local t = Color("runes", "emptyColor")
-								t.name = SarychUI:T("ui.options_591471f237")
-								t.desc = SarychUI:T("ui.options_55ab487ba7")
-								t.order = 5
-								return t
-							end)(),
-						},
-					},
-					positionBox = (function()
-						local runesHidden = function()
-							return Sub("runes").enabled ~= 1
-						end
-						local pos = PositionControls("runes", DRAG_IDS.runes, 1, runesHidden)
-						pos.positioningEnabled = nil
-						pos.freeMove.disabled = runesHidden
-						pos.offsetX.order = 1
-						pos.offsetY.order = 2
-						pos.freeMove.order = 3
-						return {
-							type = "group",
-							name = "ui.change_rune_position_edc68a8e",
-							order = 3,
-							inline = true,
-							suiTwoCol = true,
-							hidden = runesHidden,
-							args = pos,
-						}
-					end)(),
-				},
-			},
-			totems = {
-				type = "group",
-				name = "ui.totems_724bc4cf",
-				order = 5,
-				hidden = function() return PLAYER_CLASS ~= "SHAMAN" end,
-				disabled = function() return not DB().enabled end,
-				args = {
-					mainBox = {
-						type = "group",
-						name = "ui.totems_724bc4cf",
-						order = 1,
-						inline = true,
-						suiTwoCol = true,
-						args = {
-							enabled = (function()
-								local t = Toggle("totems", "enabled")
-								t.name = SarychUI:T("ui.enable_a54eaf37")
-								t.desc = SarychUI:T("ui.options_a9891086da")
-								t.order = 1
-								t.width = "full"
-								t.suiFullRow = true
-								t.set = function(_, v)
-									local st = Sub("totems")
-									st.enabled = v and 1 or 0
-									if not v then
-										st.showDragFrame = 0
-										st.showGrid = 0
-										CloseDragPanel(DRAG_IDS.totems)
-									end
-									Apply()
-									RefreshConfig()
-								end
-								return t
-							end)(),
-							size = (function()
-								local t = Range("totems", "size", 16, 64, 1)
-								t.name = SarychUI:T("ui.options_5f1f71ccdc")
-								t.order = 2
-								t.hidden = function() return Sub("totems").enabled ~= 1 end
-								return t
-							end)(),
-							gap = (function()
-								local t = Range("totems", "gap", 0, 12, 1)
-								t.name = SarychUI:T("ui.options_7a88372d69")
-								t.order = 3
-								t.hidden = function() return Sub("totems").enabled ~= 1 end
-								return t
-							end)(),
-							pulse = (function()
-								local t = Toggle("totems", "pulse")
-								t.name = SarychUI:T("ui.options_7f69a7e3f4")
-								t.desc = SarychUI:T("ui.options_3a9a8a436a")
-								t.order = 4
-								t.width = "full"
-								t.suiFullRow = true
-								t.hidden = function() return Sub("totems").enabled ~= 1 end
-								t.set = function(_, v)
-									Sub("totems").pulse = v and 1 or 0
-									Apply()
-									RefreshConfig()
-								end
-								return t
-							end)(),
-							pulseHeight = (function()
-								local t = Range("totems", "pulseHeight", 2, 12, 1)
-								t.name = SarychUI:T("ui.options_d5bd3bf470")
-								t.order = 5
-								t.hidden = function()
-									return Sub("totems").enabled ~= 1 or Sub("totems").pulse ~= 1
-								end
-								return t
-							end)(),
-							pulseColor = (function()
-								local t = Color("totems", "pulseColor")
-								t.name = SarychUI:T("ui.options_54150c0bca")
-								t.order = 6
-								t.hidden = function()
-									return Sub("totems").enabled ~= 1 or Sub("totems").pulse ~= 1
-								end
-								return t
-							end)(),
-							clickThrough = (function()
-								local t = Toggle("totems", "clickThrough")
-								t.name = SarychUI:T("ui.options_8ed310f3e4")
-								t.desc = SarychUI:T("ui.options_fa43b6d24b")
-								t.order = 7
-								t.width = "full"
-								t.suiFullRow = true
-								t.hidden = function() return Sub("totems").enabled ~= 1 end
-								return t
-							end)(),
-						},
-					},
-					positionBox = (function()
-						local totemsHidden = function()
-							return Sub("totems").enabled ~= 1
-						end
-						local pos = PositionControls("totems", DRAG_IDS.totems, 1, totemsHidden)
-						pos.positioningEnabled = nil
-						pos.freeMove.disabled = totemsHidden
-						pos.offsetX.order = 1
-						pos.offsetY.order = 2
-						pos.freeMove.order = 3
-						return {
-							type = "group",
-							name = "ui.change_totem_position_24afc17e",
-							order = 2,
-							inline = true,
-							suiTwoCol = true,
-							hidden = totemsHidden,
+							suiHeaderToggleKey = "positioningEnabled",
+							suiBodyDisabled = function() return Sub("shield").positioningEnabled ~= 1 end,
 							args = pos,
 						}
 					end)(),
@@ -868,8 +599,23 @@ function module:GetOptions()
 	options.args.position.order = 3
 	options.args.position.disabled = plate.disabled
 	options.args.plate = nil
-	options.args.shield.order = 4
-	options.args.runes.order = 5
-	options.args.totems.order = 6
+	options.args.native = module:GetNativeResourceOptions()
+	-- Fixed-position drag handles must not introduce a clickable region while
+	-- the whole resource display follows the native anchor.
+	local function nativePosition() return module:NativeResourcesEnabled() end
+	options.args.position.args.positionBox.disabled = nativePosition
+	-- Warrior companion controls belong beside combo points, runes and totems.
+	local shield = options.args.shield
+	local position = shield.args.positionBox
+	-- Projected companions accept offsets, but cannot use a fixed-screen mover.
+	position.args.freeMove.disabled = function() return nativePosition() or Sub("shield").enabled ~= 1 end
+	position.order = 3
+	shield.args = shield.args.mainBox.args
+	shield.args.positionBox = position
+	shield.order, shield.inline, shield.suiTwoCol = 5, true, true
+	shield.suiHeaderToggleKey = "enabled"
+	shield.suiBodyDisabled = function() return Sub("shield").enabled ~= 1 end
+	options.args.native.args.dynamic.args.shield = shield
+	options.args.shield = nil
 	return options
 end

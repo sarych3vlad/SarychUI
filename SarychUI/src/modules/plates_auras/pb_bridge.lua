@@ -101,6 +101,8 @@ local function RememberPlateGUID(plate, GUID)
 	end
 	plateToGUID[root] = GUID
 	guidToPlate[GUID] = root
+	local visibility = SarychUI and SarychUI.NameplateVisibility
+	if visibility and visibility.Observe then visibility:Observe(root, nil, GUID) end
 end
 
 local function ForgetPlateGUID(plate)
@@ -111,6 +113,8 @@ local function ForgetPlateGUID(plate)
 		guidToPlate[GUID] = nil
 	end
 	plateToGUID[root] = nil
+	local visibility = SarychUI and SarychUI.NameplateVisibility
+	if visibility and visibility.Forget then visibility:Forget(root) end
 end
 
 -- Prefer exact unit tokens exposed by the nameplate API/ElvUI. LibNameplates on
@@ -191,7 +195,7 @@ local function HidePlateSpells(plate)
 end
 
 -- PlateBuffs:AddBuffsToPlate(plate, GUID)
-local function AddBuffsToPlate(plate, GUID, unitID)
+local function AddBuffsToPlate(plate, GUID, unitID, force)
 	plate = ResolvePaintPlate(plate)
 	if not plate or not GUID or not _G.UpdateAuras then
 		return
@@ -206,39 +210,43 @@ local function AddBuffsToPlate(plate, GUID, unitID)
 	end
 	unitID = unitID or directUnit
 	RememberPlateGUID(plate, GUID)
-	_G.UpdateAuras(plate, unitID, GUID)
+	if _G.sarPlatesAuras_QueueUpdate then
+		_G.sarPlatesAuras_QueueUpdate(plate, unitID, GUID, force)
+	else
+		_G.UpdateAuras(plate, unitID, GUID)
+	end
 end
 
 -- PlateBuffs:UpdatePlateByGUID
-local function UpdatePlateByGUID(GUID)
+local function UpdatePlateByGUID(GUID, force)
 	local plate = GetPlateByGUID(GUID)
 	if plate then
-		AddBuffsToPlate(plate, GUID, GetDirectPlateUnit(plate, GUID))
+		AddBuffsToPlate(plate, GUID, GetDirectPlateUnit(plate, GUID), force)
 		return true
 	end
 	return false
 end
 
 -- PlateBuffs:UpdatePlateByName (players / unique names only)
-local function UpdatePlateByName(name, maxhp)
+local function UpdatePlateByName(name, maxhp, force)
 	local GUID = nametoGUIDs[name]
 	if not GUID then
 		return false
 	end
 	local plate = GetPlateByName(name, maxhp)
 	if plate then
-		AddBuffsToPlate(plate, GUID, GetDirectPlateUnit(plate, GUID))
+		AddBuffsToPlate(plate, GUID, GetDirectPlateUnit(plate, GUID), force)
 		return true
 	end
 	return false
 end
 
 -- PlateBuffs:UpdateTargetPlate
-local function UpdateTargetPlate(GUID)
+local function UpdateTargetPlate(GUID, force)
 	if UnitExists("target") and UnitGUID("target") == GUID then
 		local plate = GetTargetPlate()
 		if plate then
-			AddBuffsToPlate(plate, GUID, "target")
+			AddBuffsToPlate(plate, GUID, "target", force)
 			return true
 		end
 	end
@@ -250,10 +258,10 @@ local function ForceNameplateUpdate(dstGUID)
 	if not dstGUID then
 		return
 	end
-	if UpdateTargetPlate(dstGUID) then
+	if UpdateTargetPlate(dstGUID, true) then
 		return
 	end
-	if UpdatePlateByGUID(dstGUID) then
+	if UpdatePlateByGUID(dstGUID, true) then
 		return
 	end
 	local dstName, dstFlags
@@ -267,7 +275,7 @@ local function ForceNameplateUpdate(dstGUID)
 		local uniqueGUID = FindKnownPlayerGUIDByName(shortName)
 		if uniqueGUID == dstGUID then
 			nametoGUIDs[shortName] = dstGUID
-			UpdatePlateByName(shortName)
+			UpdatePlateByName(shortName, nil, true)
 		else
 			nametoGUIDs[shortName] = nil
 		end
@@ -297,20 +305,20 @@ local function CollectUnitInfo(unitID)
 		nametoGUIDs[unitName] = GUID
 	end
 
-	if _G.sarPlatesAuras_FindAllAuras then
-		_G.sarPlatesAuras_FindAllAuras(unitID)
-	end
-
 	-- Even in fallback mode an installed nameplate API may expose the exact root.
 	-- Use it as an identity source without switching the aura backend to Awesome.
-	local directPlate = SarychUI.Compatibility:IsAwesomeWotlkEnabled() and C_NamePlate.GetNamePlateForUnit
-		and C_NamePlate.GetNamePlateForUnit(unitID)
+	local directPlate = SarychUI.Compatibility:IsAwesomeWotlkEnabled() and SarychUI.NameplateProvider:IsAvailable()
+		and SarychUI.NameplateProvider:GetNamePlateForUnit(unitID)
 	if directPlate then
 		AddBuffsToPlate(directPlate, GUID, unitID)
 		return
 	end
 
-	if not UpdatePlateByGUID(GUID) and (UnitIsPlayer(unitID) or UnitClassification(unitID) == "worldboss") then
+	local visibility = SarychUI and SarychUI.NameplateVisibility
+	if visibility and visibility.FindVisible then
+		local plate = visibility:FindVisible(GUID, unitName, unitID)
+		if plate then AddBuffsToPlate(plate, GUID, unitID) end
+	elseif not UpdatePlateByGUID(GUID) and (UnitIsPlayer(unitID) or UnitClassification(unitID) == "worldboss") then
 		UpdatePlateByName(unitName, UnitHealthMax(unitID))
 	end
 end

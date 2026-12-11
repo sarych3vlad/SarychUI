@@ -33,7 +33,6 @@ function owner:GetGearScoreOptions()
         DisplayMode = {type = "select", name = SarychUI:T("ui.gearscore.display_mode"), order = 2,
             desc = SarychUI:T("ui.gearscore.display_mode_desc"),
             values = {gearscore = "GearScore", itemlevel = SarychUI:T("ui.gearscore.item_level")},
-            hidden = function() return owner:GetDB().score.enabled == false end,
             disabled = function() return not owner:IsScoreEnabled() end,
             get = function() return owner:IsItemLevelMode() and "itemlevel" or "gearscore" end,
             set = function(_, value)
@@ -45,8 +44,7 @@ function owner:GetGearScoreOptions()
         ThousandsSeparator = {type = "toggle", name = SarychUI:T("ui.gearscore.thousands_separator"), order = 2.5,
             desc = SarychUI:T("ui.gearscore.thousands_separator_desc"),
             hidden = function()
-                return owner:GetDB().score.enabled == false
-                    or (owner:IsItemLevelMode() and not owner:GetDB().sources.enabled)
+                return owner:IsItemLevelMode() and not owner:GetDB().sources.enabled
             end,
             disabled = function() return not owner:IsScoreEnabled() end,
             get = function() return owner.settings and owner.settings.ThousandsSeparator == true or false end,
@@ -64,7 +62,7 @@ function owner:GetGearScoreOptions()
         local key, label = setting[1], setting[2]
         args[key] = {type = "toggle", name = label, order = index + 2,
             hidden = function()
-                return owner:GetDB().score.enabled == false or (key == "Item" and owner:IsItemLevelMode())
+                return key == "Item" and owner:IsItemLevelMode()
             end,
             disabled = function() return not owner:IsScoreEnabled() end,
             get = function() return owner.settings and owner.settings[key] == 1 end,

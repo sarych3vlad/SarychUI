@@ -16,8 +16,25 @@ local trackedActionButtons = setmetatable({}, { __mode = "k" });
 local glowByButton = setmetatable({}, { __mode = "k" });
 local eventsByButton = {};
 
+local function ButtonSpellID(button)
+    local framework = SarychUI and SarychUI.ActionBars;
+    local state = framework and framework.storedButtons and framework.storedButtons[button];
+    if state then return state.enabled and framework:GetButtonSpellID(button) or nil; end
+    return button.action and Cheese_GetActionSpellID(button.action);
+end
+local function ButtonHasAction(button)
+    local framework = SarychUI and SarychUI.ActionBars;
+    local state = framework and framework.storedButtons and framework.storedButtons[button];
+    if state then return state.enabled and state.get() ~= nil; end
+    return button.action and HasAction(button.action);
+end
+
 function CheeseActionButton_Update(self)
 	trackedActionButtons[self] = true;
+	local framework = SarychUI and SarychUI.ActionBars;
+	if Cheese_SetExternalAction and framework and framework.storedButtons and framework.storedButtons[self] then
+		Cheese_SetExternalAction(self, IsEnabled() and self:IsVisible() and ButtonSpellID(self) or nil);
+	end
 	if not IsEnabled() then
 		if ( eventsByButton[self] ) then
 			Cheese_UnregisterEvent("CHEESE_SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", self);
@@ -27,7 +44,7 @@ function CheeseActionButton_Update(self)
 		CheeseActionButton_HideOverlayGlow(self);
 		return;
 	end
-	if ( HasAction(self.action) ) then
+	if ( ButtonHasAction(self) ) then
 		if ( not eventsByButton[self] ) then
 			Cheese_RegisterEvent("CHEESE_SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", self, CheeseActionButton_OnEventOverlayGlowShow);
 			Cheese_RegisterEvent("CHEESE_SPELL_ACTIVATION_OVERLAY_GLOW_HIDE", self, CheeseActionButton_OnEventOverlayGlowHide);
@@ -55,6 +72,8 @@ hooksecurefunc("ActionButton_Update", CheeseActionButton_Update);
 --Overlay stuff
 local unusedOverlayGlows = {};
 local numOverlays = 0;
+local glowWatch = CreateFrame("Frame");
+glowWatch:Hide();
 
 local procGlow = { highlight = true, glowType = "proc", useGlowColor = false };
 
@@ -74,7 +93,7 @@ function CheeseActionButton_UpdateOverlayGlow(self)
 		CheeseActionButton_HideOverlayGlow(self);
 		return;
 	end
-	local globalID = Cheese_GetActionSpellID(self.action);
+	local globalID = ButtonSpellID(self);
 	if ( globalID and Cheese_IsSpellOverlayed(globalID) ) then
 		CheeseActionButton_ShowOverlayGlow(self);
 	else
@@ -110,6 +129,7 @@ function CheeseActionButton_ShowOverlayGlow(self)
 	PlaceOverlay(overlay, self);
 	SarychUI.PlatesAurasGlow.Start(overlay, procGlow);
 	overlay:Show();
+	glowWatch:Show();
 end
 
 function CheeseActionButton_HideOverlayGlow(self)
@@ -120,11 +140,12 @@ function CheeseActionButton_HideOverlayGlow(self)
 	glowByButton[self] = nil;
 	overlay.actionButton = nil;
 	tinsert(unusedOverlayGlows, overlay);
+	if not next(glowByButton) then glowWatch:Hide(); end
 end
 
 function CheeseActionButton_OnEvent(self, event)
 	if ( event == "ACTIONBAR_PAGE_CHANGED" or event == "UPDATE_BONUS_ACTIONBAR" ) then
-		local globalID = Cheese_GetActionSpellID(self.action);
+		local globalID = ButtonSpellID(self);
 		if ( not globalID or globalID == 0 ) then
 			CheeseActionButton_HideOverlayGlow(self);
 		end
@@ -134,7 +155,6 @@ end
 
 hooksecurefunc("ActionButton_OnEvent", CheeseActionButton_OnEvent);
 
-local glowWatch = CreateFrame("Frame");
 local glowElapsed = 0;
 glowWatch:SetScript("OnUpdate", function(_, elapsed)
 	if not IsEnabled() then
@@ -153,14 +173,14 @@ glowWatch:SetScript("OnUpdate", function(_, elapsed)
 end);
 
 function CheeseActionButton_OnEventOverlayGlowShow(self, arg1)
-	local globalID = Cheese_GetActionSpellID(self.action);
+	local globalID = ButtonSpellID(self);
 	if ( globalID == arg1 ) then
 		CheeseActionButton_ShowOverlayGlow(self);
 	end
 end
 
 function CheeseActionButton_OnEventOverlayGlowHide(self, arg1)
-	local globalID = Cheese_GetActionSpellID(self.action);
+	local globalID = ButtonSpellID(self);
 	if ( globalID == arg1 ) then
 		CheeseActionButton_HideOverlayGlow(self);
 	end

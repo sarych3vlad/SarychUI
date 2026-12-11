@@ -13,14 +13,8 @@ module.Ticks = Ticks
 local min, max = math.min, math.max
 local MAX_TICKS = 15
 local UNITS = { "player", "target", "focus" }
-local CLASSIC_TICK_TEXTURE = "Interface\\CastingBar\\UI-CastingBar-Spark"
-local DF_TICK_TEXTURE = "Interface\\AddOns\\SarychUI\\media\\castbar\\CastingBarSpark"
-
 local function GetTickTexture()
-	if module.IsDragonflight and module:IsDragonflight() then
-		return DF_TICK_TEXTURE
-	end
-	return CLASSIC_TICK_TEXTURE
+	return SarychUI.TimingBars:GetChannelTickTexture(module.IsDragonflight and module:IsDragonflight())
 end
 
 -- id, ticks, instantFirst (penance / evocation-style)
@@ -114,13 +108,15 @@ local function EnsureHolder(bar)
 	-- StatusBar children follow the fill, so ticks must live on a sibling overlay.
 	local parent = bar:GetParent() or bar
 	local holder = CreateFrame("Frame", nil, parent)
+	holder:EnableMouse(false)
+	holder:SetFrameStrata(bar:GetFrameStrata())
 	holder:SetFrameLevel((bar.GetFrameLevel and bar:GetFrameLevel() or 0) + 6)
 	holder:SetAllPoints(bar)
 	holder:Hide()
 
 	local ticks = {}
 	for i = 1, MAX_TICKS do
-		local tick = holder:CreateTexture(nil, "OVERLAY")
+		local tick = holder:CreateTexture(nil, "OVERLAY", nil, 7)
 		tick:SetTexture(GetTickTexture())
 		tick:SetBlendMode("ADD")
 		tick:SetTexCoord(0, 1, 0, 1)
@@ -238,6 +234,10 @@ function Ticks:Update(bar, spellName, unitType, startTime, endTime, resetTimelin
 		return
 	end
 
+	-- Blizzard and skins may change the bar's strata/level after creation.
+	-- Keep the tick overlay above the moving StatusBar fill on every refresh.
+	holder:SetFrameStrata(bar:GetFrameStrata())
+	holder:SetFrameLevel(bar:GetFrameLevel() + 6)
 	holder:SetAllPoints(bar)
 	holder:Show()
 
@@ -246,8 +246,7 @@ function Ticks:Update(bar, spellName, unitType, startTime, endTime, resetTimelin
 	local step = width / tickCount
 	local isDF = module.IsDragonflight and module:IsDragonflight()
 	local texture = GetTickTexture()
-	local sparkW = isDF and (6 + (settings.width or 2) * 2) or (16 + (settings.width or 2) * 4)
-	local sparkH = isDF and max(height * 2, 16) or max(height * 2.4, 32)
+	local sparkW, sparkH, offsetY = SarychUI.TimingBars:GetChannelTickGeometry(isDF, height, settings.width)
 	local r, g, b, a = settings.r, settings.g, settings.b, settings.a
 	if (r + g + b) < 0.2 then
 		r, g, b = 1, 1, 1
@@ -266,7 +265,7 @@ function Ticks:Update(bar, spellName, unitType, startTime, endTime, resetTimelin
 				tick:SetVertexColor(r, g, b, a)
 				tick:SetSize(sparkW, sparkH)
 				tick:ClearAllPoints()
-				tick:SetPoint("CENTER", holder, "LEFT", offset, 0)
+				tick:SetPoint("CENTER", holder, "LEFT", offset, offsetY)
 				tick:Show()
 			else
 				tick:Hide()

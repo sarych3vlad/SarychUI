@@ -1,5 +1,5 @@
 local SuiTimer = select(2, ...).Compat.Timer
--- SarychUI Bags Module - стандартные / ElvUI
+-- SarychUI Bags Module - СЃС‚Р°РЅРґР°СЂС‚РЅС‹Рµ / ElvUI
 
 
 
@@ -112,6 +112,53 @@ function module:GetElvUISettings()
 	return db.elvui
 end
 
+-- Read-only runtime view: disabling a section uses defaults without destroying
+-- the user's saved values. Editors and position-saving code keep using the DB.
+local bagOptionSections = {
+    bagColumns = "layoutEnabled", bankColumns = "layoutEnabled",
+    showItemLevel = "layoutEnabled", itemLevelFontSize = "layoutEnabled",
+    scale = "advancedEnabled", windowBackgroundAlpha = "advancedEnabled",
+    categoriesBackgroundAlpha = "advancedEnabled", bagFont = "advancedEnabled",
+    bagFontOutline = "advancedEnabled", bagFontShadowX = "advancedEnabled",
+    bagFontShadowY = "advancedEnabled", stackFontSize = "advancedEnabled",
+    sectionHeaderFont = "advancedEnabled", sectionHeaderFontSize = "advancedEnabled",
+    sectionHeaderFontScale = "advancedEnabled", sectionHeaderFontOutline = "advancedEnabled",
+    sectionHeaderShadowX = "advancedEnabled", sectionHeaderShadowY = "advancedEnabled",
+    footerFont = "advancedEnabled", footerFontSize = "advancedEnabled",
+    footerFontOutline = "advancedEnabled", footerShadowX = "advancedEnabled",
+    footerShadowY = "advancedEnabled", footerMoneyIconSize = "advancedEnabled",
+    footerCurrencyIconSize = "advancedEnabled", defaultPosition = "positionEnabled",
+    defaultBankPosition = "positionEnabled",
+}
+local emptyBagCategories = {}
+function module:GetEffectiveElvUISettings()
+    if not self._effectiveElvUISettings then
+        self._effectiveElvUISettings = setmetatable({}, { __index = function(_, key)
+            local settings = self:GetElvUISettings()
+            if not settings then return end
+            if key == "customCategories" and settings.customCategoriesEnabled == false then
+                return emptyBagCategories
+            end
+            local flag = bagOptionSections[key]
+            if flag and settings[flag] == false then
+                local defaults = SarychUI.defaults and SarychUI.defaults.profile.modules.bags.elvui
+                return defaults and defaults[key]
+            end
+            return settings[key]
+        end })
+    end
+    return self._effectiveElvUISettings
+end
+
+function module:ApplyBagOptionSections()
+    self:ApplyElvUIBagLayoutSettings()
+    self:ApplyElvUIBagScaleSettings()
+    self:ApplyElvUIBagFontSettings()
+    self:ApplyElvUIBagFooterSettings()
+    self:ApplyElvUIBagWindowPosition()
+    self:ApplyElvUIBankWindowPosition()
+end
+
 function module:EnsureElvUIDefaultPosition()
 	local elv = self:GetElvUISettings()
 	if not elv then return nil end
@@ -198,9 +245,6 @@ function module:ApplyElvUIBagFontSettings()
 	self:SyncElvUIEngineFromDB()
 	local E = self:GetElvUIEngine()
 	local B = E and E.GetModule and E:GetModule("Bags", true)
-	if B and B.ApplyBagFont then
-		B:ApplyBagFont()
-	end
 	if B and B.ApplyCurrencyLayout then
 		B:ApplyCurrencyLayout()
 	end
@@ -241,7 +285,7 @@ end
 
 function module:ApplyElvUIBagWindowPositionIfDefault()
 	local elv = self:GetElvUISettings()
-	if elv and elv.savedWindowPosition then return end
+	if elv and not elv.positionEnabled and elv.savedWindowPosition then return end
 	self:ApplyElvUIBagWindowPosition()
 end
 
@@ -271,7 +315,7 @@ end
 
 function module:ApplyElvUIBankWindowPositionIfDefault()
 	local elv = self:GetElvUISettings()
-	if elv and elv.savedBankWindowPosition then return end
+	if elv and not elv.positionEnabled and elv.savedBankWindowPosition then return end
 	self:ApplyElvUIBankWindowPosition()
 end
 
@@ -320,10 +364,6 @@ function module:StartElvUIBagsRuntime()
 
 
 
-	self:SyncElvUIEngineFromDB()
-
-
-
 	if E and E.StartBagsRuntime then
 
 		bagDebug("Start owned bags engine")
@@ -338,7 +378,8 @@ function module:StartElvUIBagsRuntime()
 
 		self:ApplyElvUIBagWindowPosition()
 
-		return true
+		local B = E.GetModule and E:GetModule("Bags", true)
+		return B and B.Initialized and B.BagFrame ~= nil or false
 
 	end
 
@@ -373,6 +414,7 @@ end
 function module:ApplyMode()
 
 	local mode = self:GetMode()
+	self._suiAppliedMode = nil
 
 	bagDebug("ApplyMode:", mode, "enabled =", tostring(self:IsEnabled()), "engine loaded =", tostring(self:IsElvUIBagsLoaded()))
 
@@ -402,7 +444,9 @@ function module:ApplyMode()
 			B:RestoreActionBarBagButtons()
 		end
 
-		self:StartElvUIBagsRuntime()
+		if self:StartElvUIBagsRuntime() then
+			self._suiAppliedMode = mode
+		end
 
 	else
 
@@ -410,6 +454,7 @@ function module:ApplyMode()
 
 
 		self:EnableDefaultHandlers()
+		self._suiAppliedMode = mode
 
 		bagDebug("Fallback to Blizzard bags")
 
@@ -463,7 +508,7 @@ function module:CanUseDefaultAutoSellGrey()
 
 	end
 
-	-- SarychUI Bags: своя автопродажа; классика и Baud Bag - модуль Автоматизация.
+	-- SarychUI Bags: СЃРІРѕСЏ Р°РІС‚РѕРїСЂРѕРґР°Р¶Р°; РєР»Р°СЃСЃРёРєР° Рё Baud Bag - РјРѕРґСѓР»СЊ РђРІС‚РѕРјР°С‚РёР·Р°С†РёСЏ.
 	if self:IsElvUIMode() then
 
 		return false
@@ -478,30 +523,30 @@ end
 
 
 local CUSTOM_CATEGORY_RESERVED_NAMES = {
-	["новое"] = true,
-	["Новое"] = true,
-	["новые"] = true,
-	["Новые"] = true,
-	["задания"] = true,
-	["Задания"] = true,
-	["экипировка"] = true,
-	["Экипировка"] = true,
-	["неперсональная экипировка"] = true,
-	["Неперсональная экипировка"] = true,
-	["расходные материалы"] = true,
-	["Расходные материалы"] = true,
-	["хозяйственные товары"] = true,
-	["Хозяйственные товары"] = true,
-	["рецепты"] = true,
-	["Рецепты"] = true,
-	["боеприпасы"] = true,
-	["Боеприпасы"] = true,
-	["разное"] = true,
-	["Разное"] = true,
-	["хлам"] = true,
-	["Хлам"] = true,
-	["свободно"] = true,
-	["Свободно"] = true,
+	["РЅРѕРІРѕРµ"] = true,
+	["РќРѕРІРѕРµ"] = true,
+	["РЅРѕРІС‹Рµ"] = true,
+	["РќРѕРІС‹Рµ"] = true,
+	["Р·Р°РґР°РЅРёСЏ"] = true,
+	["Р—Р°РґР°РЅРёСЏ"] = true,
+	["СЌРєРёРїРёСЂРѕРІРєР°"] = true,
+	["Р­РєРёРїРёСЂРѕРІРєР°"] = true,
+	["РЅРµРїРµСЂСЃРѕРЅР°Р»СЊРЅР°СЏ СЌРєРёРїРёСЂРѕРІРєР°"] = true,
+	["РќРµРїРµСЂСЃРѕРЅР°Р»СЊРЅР°СЏ СЌРєРёРїРёСЂРѕРІРєР°"] = true,
+	["СЂР°СЃС…РѕРґРЅС‹Рµ РјР°С‚РµСЂРёР°Р»С‹"] = true,
+	["Р Р°СЃС…РѕРґРЅС‹Рµ РјР°С‚РµСЂРёР°Р»С‹"] = true,
+	["С…РѕР·СЏР№СЃС‚РІРµРЅРЅС‹Рµ С‚РѕРІР°СЂС‹"] = true,
+	["РҐРѕР·СЏР№СЃС‚РІРµРЅРЅС‹Рµ С‚РѕРІР°СЂС‹"] = true,
+	["СЂРµС†РµРїС‚С‹"] = true,
+	["Р РµС†РµРїС‚С‹"] = true,
+	["Р±РѕРµРїСЂРёРїР°СЃС‹"] = true,
+	["Р‘РѕРµРїСЂРёРїР°СЃС‹"] = true,
+	["СЂР°Р·РЅРѕРµ"] = true,
+	["Р Р°Р·РЅРѕРµ"] = true,
+	["С…Р»Р°Рј"] = true,
+	["РҐР»Р°Рј"] = true,
+	["СЃРІРѕР±РѕРґРЅРѕ"] = true,
+	["РЎРІРѕР±РѕРґРЅРѕ"] = true,
 }
 
 local function NormalizeCustomCategoryName(name)
@@ -527,7 +572,7 @@ function module:GetCustomBagCategories()
 	end
 	for index, category in ipairs(elvui.customCategories) do
 		if type(category) ~= "table" then
-			category = { name = tostring(category or ("Категория " .. index)) }
+			category = { name = tostring(category or SarychUI:T("ui.bags.category_number", index)) }
 			elvui.customCategories[index] = category
 		end
 		local id = tonumber(category.id)
@@ -538,7 +583,7 @@ function module:GetCustomBagCategories()
 		seenIDs[id] = true
 		category.id = id
 		category.name = NormalizeCustomCategoryName(category.name)
-		if category.name == "" then category.name = "Категория " .. id end
+		if category.name == "" then category.name = SarychUI:T("ui.bags.category_number", id) end
 		if type(category.items) ~= "table" then category.items = {} end
 	end
 	return elvui.customCategories
@@ -732,15 +777,16 @@ end
 
 function module:Initialize()
 
-	-- Runtime включается на PLAYER_LOGIN (Enable), не на ADDON_LOADED
+	-- Runtime РІРєР»СЋС‡Р°РµС‚СЃСЏ РЅР° PLAYER_LOGIN (Enable), РЅРµ РЅР° ADDON_LOADED
 
 end
 
 
 
 function module:Enable()
+    if SarychUI and SarychUI.StackSplitTransfer then SarychUI.StackSplitTransfer:SetEnabled(true) end
     self:SetLoginRefreshEnabled(true)
-
+	if self:IsLoginRuntimeReady() then return end
 	self:ApplyMode()
 
 end
@@ -748,7 +794,9 @@ end
 
 
 function module:Disable()
+    if SarychUI and SarychUI.StackSplitTransfer then SarychUI.StackSplitTransfer:SetEnabled(false) end
     self:SetLoginRefreshEnabled(false)
+	self._suiAppliedMode = nil
 
 	self:DisableDefaultHandlers()
 
@@ -767,7 +815,17 @@ end
 
 
 
--- Повторное применение после полной загрузки UI (на случай гонки с ElvUI engine)
+-- A world-entry retry is only recovery for incomplete startup. Inventory events
+-- and OpenBags already reconcile late item/container data without restarting the
+-- whole runtime; explicit RefreshConfig still applies changed settings in full.
+function module:IsLoginRuntimeReady()
+	if not self:IsEnabled() or self._suiAppliedMode ~= self:GetMode() then return false end
+	if not self:IsElvUIMode() then return true end
+	local E = self:GetElvUIEngine()
+	local B = E and E.GetModule and E:GetModule("Bags", true)
+	return E and E.initialized and E.private and E.private.bags and E.private.bags.enable
+		and B and B.Initialized and B.BagFrame ~= nil or false
+end
 
 local loginFrame = CreateFrame("Frame")
 local loginTimer
@@ -782,8 +840,12 @@ end
 loginFrame:SetScript("OnEvent", function(_, event)
     if not module:IsEnabled() then return end
     if loginTimer then loginTimer:Cancel() end
+	loginTimer = nil
+	if module.IsLoginRuntimeReady and module:IsLoginRuntimeReady() then return end
     loginTimer = SuiTimer.NewTimer(event == "PLAYER_LOGIN" and 0.2 or 0.5, function()
         loginTimer = nil
-        if module:IsEnabled() then module:ApplyMode() end
+        if module:IsEnabled() and not (module.IsLoginRuntimeReady and module:IsLoginRuntimeReady()) then
+			module:ApplyMode()
+		end
     end)
 end)

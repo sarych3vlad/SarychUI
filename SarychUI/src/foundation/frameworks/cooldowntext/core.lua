@@ -5,6 +5,17 @@ local floor, ceil, min, max, format = math.floor, math.ceil, math.min, math.max,
 local ru = GetLocale and GetLocale() == "ruRU"
 local day, hour, minute = ru and " д." or "d", ru and " ч." or "h", ru and "м" or "m"
 
+-- Selective global override for native text-only countdowns. A nil result
+-- keeps the owner's existing format outside this option's 1–10 minute range.
+-- Read the live profile on each paint so toggles/profile switches need no reload.
+function F.CompactMinutes(seconds, settings, suffix)
+    settings = settings or (SarychUI.db and SarychUI.db.profile
+        and SarychUI.db.profile.modules and SarychUI.db.profile.modules.cc)
+    if not settings or settings.enabled == false or not settings.compactMinutes
+        or type(seconds) ~= "number" or seconds < 60 or seconds >= 600 then return end
+    return format("%d%s", floor(seconds / 60 + .5), suffix or minute)
+end
+
 function F.MinimumDuration(value)
     value = tonumber(value)
     -- The GCD toggle used to save 3, hiding real short ability cooldowns.
@@ -14,8 +25,9 @@ function F.MinimumDuration(value)
 end
 
 function F.IsTenthsLocationEnabled(locations, context)
-    if locations and locations[context] ~= nil then return locations[context] == true end
-    return context == "auraTracking" or context == "trackedCooldowns"
+    -- Checked locations are exceptions: the global switch enables tenths
+    -- everywhere else, including new contexts absent from saved profiles.
+    return not (locations and locations[context] == true)
 end
 
 function F.WithinDisplayLimit(seconds, settings)
@@ -36,6 +48,10 @@ function F.Format(seconds, settings, appearance, context)
     local color = F.Color(seconds, settings, appearance and appearance.baseColor)
     local small, medium, large = settings.fontSizeSmall or 14, settings.fontSizeMedium or 12, settings.fontSizeLarge or 12
     if not F.WithinDisplayLimit(seconds, settings) then return "", color, 1, large end
+    local compact = F.CompactMinutes(seconds, settings, appearance and appearance.minuteSuffix)
+    if compact then
+        return appearance and appearance.compactUnits and compact or (" "..compact.." "), color, 1, medium
+    end
     context = (appearance and appearance.context) or context or "other"
     local threshold = max(1, min(10, tonumber(settings.tenthsThreshold) or 3))
     -- Existing compact aura/tick views keep their own precision while the

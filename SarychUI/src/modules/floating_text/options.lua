@@ -84,6 +84,8 @@ local function ToggleDrag(frameId, enabled)
 	end
 end
 
+local RefreshConfig, NotifyCombatPreview
+
 local function ResetCombatTextPos(xKey, yKey, xFallback, yFallback, frameId, previewX, previewY)
 	local db = DB()
 	if not db then return end
@@ -101,7 +103,7 @@ local function ResetCombatTextPos(xKey, yKey, xFallback, yFallback, frameId, pre
 	RefreshConfig()
 end
 
-local function RefreshConfig()
+RefreshConfig = function()
 	if SarychUI and SarychUI.NotifySarychUIOptionsChange then
 		SarychUI:NotifySarychUIOptionsChange()
 	elseif SarychUI and SarychUI.RefreshConfig then
@@ -109,7 +111,7 @@ local function RefreshConfig()
 	end
 end
 
-local function NotifyCombatPreview(key, value, clear)
+NotifyCombatPreview = function(key, value, clear)
 	local preview = SarychUI and SarychUI.CombatTextPreview
 	if not preview then return end
 	if clear and key and preview.ClearLiveValue then
@@ -252,7 +254,7 @@ local function BuildPatternListArgs(key, defaultText, pendingGet, pendingSet, or
 	return args
 end
 
--- Both settings pages edit the floating-text owner's single preference.
+-- The Arena settings page edits the floating-text owner's preference.
 function module:GetArenaAnnouncementOptions(order)
 	return {
 		type = "group", name = "ui.floating_text.arena_start", inline = true, order = order,
@@ -273,17 +275,15 @@ function module:GetArenaAnnouncementOptions(order)
 end
 
 function module:GetOptions()
-	return {
+	local options = {
 		type = "group",
 		name = "ui.floating_combat_text_98aee2fe",
 		desc = "ui.filter_system_messages_configure_combat_text_and_046c5f0c",
 		childGroups = "tab",
 		suiTabBarExtra = {
 			type = "execute",
-			name = function()
-				return SarychUI:T(module:IsTestModeEnabled()
-					and "ui.options_2aa205e3d3" or "ui.options_ec1868c5a7")
-			end,
+			name = "ui.options_ec1868c5a7",
+			suiTestActive = function() return module:IsTestModeEnabled() end,
 			func = function()
 				if module:IsTestModeEnabled() then module:StopTestMode() else module:StartTestMode() end
 				RefreshConfig()
@@ -504,7 +504,7 @@ function module:GetOptions()
 							end,
 							args = (function()
 								local extraDisabled = function()
-									return not isOn("enableErrorFilter") or not isOn("errorExtraEnabled")
+									return not isOn("errorExtraEnabled")
 								end
 
 								local args = {
@@ -518,7 +518,7 @@ function module:GetOptions()
 											local db = DB()
 											if not db then return end
 											db.errorExtraEnabled = val and 1 or 0
-											ApplyErrorSettings()
+											ApplyError()
 											RefreshConfig()
 										end,
 									},
@@ -602,7 +602,6 @@ function module:GetOptions()
 						desc = "ui.raid_boss_event_notification_settings_0f4ae846",
 						order = 2,
 						args = {
-							arenaStartBox = module:GetArenaAnnouncementOptions(99),
 							displayBox = {
 								type = "group",
 								name = "ui.system_messages_b49f1ebf",
@@ -756,84 +755,6 @@ function module:GetOptions()
 				end,
 				childGroups = "tab",
 				args = {
-					frames = {
-						type = "group",
-						name = "ui.frames_ce7f103c",
-						order = 1,
-						args = {
-							framesPreview = {
-								type = "description",
-								name = "",
-								order = 0,
-								width = "full",
-								suiPreview = "FrameHitPreview",
-							},
-							framesBox = {
-								type = "group",
-								name = "ui.combat_text_on_frames_54ab9429",
-								order = 1,
-								inline = true,
-								args = {
-									hidePlayerHitIndicator = {
-										type = "toggle",
-										name = "ui.disable_combat_text_on_the_cffffd700player_r_fra_a0a8fca4",
-										desc = "ui.hide_damage_and_healing_text_on_the_cffffd700pla_32c58c87",
-										order = 1,
-										width = "full",
-										get = function()
-											local frameDb = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules.frame
-											return frameDb and frameDb.hidePlayerHitIndicator == 1
-										end,
-										set = function(_, val)
-											local frameDb = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules.frame
-											if not frameDb then return end
-											frameDb.hidePlayerHitIndicator = val and 1 or 0
-											local frameMod = SarychUI.modules and SarychUI.modules.frame
-											if frameMod and frameMod.ApplySettings then
-												frameMod:ApplySettings()
-											end
-											if SarychUI.FrameHitPreview then
-												if SarychUI.FrameHitPreview.SetLiveValue then
-													SarychUI.FrameHitPreview:SetLiveValue("hidePlayerHitIndicator", val and 1 or 0)
-												elseif SarychUI.FrameHitPreview.RefreshAll then
-													SarychUI.FrameHitPreview:RefreshAll()
-												end
-											end
-											RefreshConfig()
-										end,
-									},
-									hidePetHitIndicator = {
-										type = "toggle",
-										name = "ui.disable_combat_text_on_the_cffffd700pet_r_frame_07302073",
-										desc = "ui.hide_damage_and_healing_text_on_the_cffffd700pet_c00908fc",
-										order = 2,
-										width = "full",
-										get = function()
-											local frameDb = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules.frame
-											return frameDb and frameDb.hidePetHitIndicator == 1
-										end,
-										set = function(_, val)
-											local frameDb = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules.frame
-											if not frameDb then return end
-											frameDb.hidePetHitIndicator = val and 1 or 0
-											local frameMod = SarychUI.modules and SarychUI.modules.frame
-											if frameMod and frameMod.ApplySettings then
-												frameMod:ApplySettings()
-											end
-											if SarychUI.FrameHitPreview then
-												if SarychUI.FrameHitPreview.SetLiveValue then
-													SarychUI.FrameHitPreview:SetLiveValue("hidePetHitIndicator", val and 1 or 0)
-												elseif SarychUI.FrameHitPreview.RefreshAll then
-													SarychUI.FrameHitPreview:RefreshAll()
-												end
-											end
-											RefreshConfig()
-										end,
-									},
-								},
-							},
-						},
-					},
 					incoming = {
 						type = "group",
 						name = "ui.incoming_damage_healing_proc_text_364880e4",
@@ -1228,4 +1149,170 @@ function module:GetOptions()
 			},
 		},
 	}
+    -- Reuse the same controls/profile keys in the standard compact navigation.
+    local general = options.args.general.args
+    local errors = general.errors.args
+    local incoming = options.args.combatText.args.incoming.args
+    local filterEnabled = errors.filterBox.args.enableErrorFilter
+    filterEnabled.get = function() return isOn("enableErrorFilter") end
+    filterEnabled.name = "ui.enable_a54eaf37"
+    errors.filterBox.args.enableErrorFilter = nil
+    errors.filterBox.name = ""
+    errors.preview.order = 0
+    local extra = errors.extraBox.args
+    local extraEnabled = extra.errorExtraEnabled
+    extraEnabled.name = "ui.enable_a54eaf37"
+    extraEnabled.get = function() return isOn("errorExtraEnabled") end
+    local extraGroups = {
+        enabled = extraEnabled,
+        position = {
+            type = "group", name = "ui.position_a70a9ff4", inline = true, order = 1,
+            args = { errorFilteredOffsetY = extra.errorFilteredOffsetY },
+        },
+        alerts = {
+            type = "group", name = "ui.floating_text.alerts", inline = true, order = 2,
+            args = { errorEchoToChat = extra.errorEchoToChat, errorPlaySound = extra.errorPlaySound },
+        },
+        exceptions = {
+            type = "group", name = "ui.options_ea65534c79", inline = true, order = 3, args = {},
+        },
+    }
+    for key, option in pairs(extra) do
+        if key ~= "errorExtraEnabled" and key ~= "errorFilteredOffsetY"
+            and key ~= "errorEchoToChat" and key ~= "errorPlaySound" then
+            extraGroups.exceptions.args[key] = option
+        end
+    end
+
+    local combatEnabled = incoming.combatBox.args.enableHealCombatTextAdjust
+    combatEnabled.get = function() return isOn("enableHealCombatTextAdjust") end
+    local combatTabs = {
+        general = self.GetNativeCombatTextOptions and self:GetNativeCombatTextOptions() or nil,
+        enabled = combatEnabled,
+        preview = { type = "description", name = "", order = 0, suiPreview = "CombatTextPreview" },
+    }
+    for order, entry in ipairs({
+        {"plusBox", "ui.floating_text.healing"},
+        {"minusBox", "ui.floating_text.damage"},
+        {"lessBox", "ui.floating_text.procs"},
+    }) do
+        local body = incoming[entry[1]]
+        body.name, body.order, body.hidden = "", 1, nil
+        body.suiBodyDisabled = function() return not isOn("enableHealCombatTextAdjust") end
+        combatTabs[entry[1]] = {
+            type = "group", name = entry[2], order = order,
+            args = {
+                settings = body,
+            },
+        }
+    end
+    local function RefreshSection(control)
+        local setter = control.set
+        control.set = function(info, value)
+            setter(info, value)
+            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+        end
+    end
+    RefreshSection(filterEnabled)
+    RefreshSection(extraEnabled)
+    RefreshSection(combatEnabled)
+    local notifications = general.notifications
+    notifications.order = 3
+    notifications.suiBodyDisabled = function() return DB().notificationsEnabled == false end
+    notifications.args.enabled = {
+        type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+        get = function() return DB().notificationsEnabled ~= false end,
+        set = function(_, value)
+            local db = DB(); if not db then return end
+            db.notificationsEnabled = value == true
+            ApplyError()
+            ApplyBoss()
+            RefreshConfig()
+        end,
+    }
+    RefreshSection(notifications.args.enabled)
+    notifications.args.sysPreview.order = 0
+    notifications.args.displayBox.args.preview = notifications.args.sysPreview
+    notifications.args.sysPreview = nil
+    notifications.args.bossPreview.order = 0
+    notifications.args.bossPreview.suiFullRow = true
+    notifications.args.notifBox.args.preview = notifications.args.bossPreview
+    notifications.args.bossPreview = nil
+    local bossSettings = notifications.args.notifBox
+    local bossEnabled = bossSettings.args.enableRaidBossEmoteReposition
+    bossEnabled.name = "ui.enable_a54eaf37"
+    bossEnabled.get = function() return isOn("enableRaidBossEmoteReposition") end
+    RefreshSection(bossEnabled)
+    bossSettings.args.enableRaidBossEmoteReposition = nil
+    bossSettings.name = "ui.floating_text.other_messages"
+    bossSettings.suiTwoCol = true
+    options.childGroups = "tree"
+    options.suiTabBarTitle = "ui.floating_combat_text_98aee2fe"
+    options.suiTwoPane, options.suiTitleAccent, options.suiShowEnabledState = true, true, true
+    options.suiListSort = "order"
+    options.args = {
+        enabled = general.enabled,
+        backgroundPreview = {
+            type = "description", name = "", order = 999, width = "full",
+            suiPreview = "CombatTextPreview", suiPreviewVariant = "incoming",
+            suiPreviewDecoration = true,
+        },
+        errors = {
+            type = "group", name = "ui.error_filter_92f36794", order = 1,
+            suiBodyDisabled = function() return not isOn("enableErrorFilter") end,
+            args = {
+                enabled = filterEnabled,
+                preview = errors.preview, filterBox = errors.filterBox,
+                timingBox = errors.timingBox, hideBox = errors.hideBox,
+            },
+        },
+        extra = {
+            type = "group", name = "ui.floating_text.extra_frame", order = 2,
+            suiBodyDisabled = function() return not isOn("errorExtraEnabled") end,
+            args = extraGroups,
+        },
+        notifications = notifications,
+        incoming = {
+            type = "group", name = "ui.floating_text.incoming", order = 4,
+            suiDetailTitle = "ui.floating_text.incoming",
+            childGroups = "tab", suiWrapTabs = true,
+            args = combatTabs,
+        },
+    }
+    -- Keep the enable control as the first row inside each optional block.
+    local function EnableInsideBlock(body, enabled)
+        body.hidden = nil
+        for _, option in pairs(body.args) do
+            local hidden = option.hidden
+            option.hidden = function(info)
+                return not enabled.get() or (type(hidden) == "function" and hidden(info))
+                    or (type(hidden) ~= "function" and hidden) or false
+            end
+        end
+        enabled.order, enabled.width, enabled.suiFullRow = -1, "full", true
+        body.args.enabled = enabled
+    end
+    EnableInsideBlock(bossSettings, bossEnabled)
+    local function OptionalBlock(groups, key, flag)
+        local body = groups[key]
+        local enabled = {
+            type = "toggle", name = "ui.enable_a54eaf37",
+            get = function() local db = DB(); return db and db[flag] ~= false end,
+            set = function(_, value)
+                local db = DB(); if not db then return end
+                db[flag] = value == true
+                ApplyError()
+                RefreshConfig()
+            end,
+        }
+        RefreshSection(enabled)
+        EnableInsideBlock(body, enabled)
+    end
+    OptionalBlock(notifications.args, "displayBox", "systemMessagesEnabled")
+    OptionalBlock(extraGroups, "exceptions", "errorExceptionsEnabled")
+    OptionalBlock(options.args.errors.args, "hideBox", "errorHidePatternsEnabled")
+    if self.GetCombatEventOptions then options.args.combatEvents = self:GetCombatEventOptions() end
+    if self.GetNativeTextStyleOptions then options.args.textStyle = self:GetNativeTextStyleOptions() end
+    return options
+
 end

@@ -415,6 +415,15 @@ do
 
     local function LibEventCallback(self, event, ... )
         local arg1, arg2, arg3, arg4, arg5 = ...;
+        if event == "COMPACT_UNIT_FRAME_UNIT_AURA" then
+            local unit = self.displayedUnit or self.unit;
+            -- The library selects this frame by GUID. Recheck the live token:
+            -- a preceding callback can have reassigned it during delivery.
+            if unit and arg1 and arg1 == UnitGUID(unit) then
+                CompactUnitFrame_FireEvent(self, event);
+            end
+            return;
+        end
         if ( not UnitExists(self.unit) ) then
             return;
         end
@@ -454,8 +463,6 @@ do
                     CompactUnitFrame_FireEvent(self, "UNIT_HEAL_ABSORB_AMOUNT_CHANGED");
                 elseif ( event == "UnitAbsorbed" ) then
                     CompactUnitFrame_FireEvent(self, "UNIT_HEAL_ABSORB_AMOUNT_CHANGED");
-                elseif ( event == "COMPACT_UNIT_FRAME_UNIT_AURA" ) then
-                    CompactUnitFrame_FireEvent(self, "COMPACT_UNIT_FRAME_UNIT_AURA");
                 end
             end
         end
@@ -466,6 +473,7 @@ do
 
         -- Heal and absorb callbacks are registered once by UnitFrameLayers
         -- after CompactUnitFrame_SetUnit assigns a unit to this frame.
+        self._suiCUFAuraTargeted = true;
         LibAura.RegisterCallback(self, "COMPACT_UNIT_FRAME_UNIT_AURA", LibEventCallback, self);
 
         LibResComm.RegisterCallback(self, "ResComm_CanRes", LibEventCallback, self)

@@ -13,7 +13,7 @@ local HEADER_TEXTURE = [[Interface\AddOns\SarychUI\media\textures\questtracker\Q
 local HEADER_TEX_W, HEADER_TEX_H = 1024, 512
 local HEADER_LEFT, HEADER_RIGHT, HEADER_TOP, HEADER_BOTTOM = 11, 571, 247, 317
 
--- DragonUI base (TOPRIGHT of UIParent), before Blizzard side-bar offset.
+-- Saved TOPRIGHT coordinates relative to UIParent, before temporary offsets.
 local DF_BASE_X, DF_BASE_Y = 0, -260
 -- Fixed height like DragonUI: do NOT stretch to CONTAINER_OFFSET_Y (pet/vehicle/
 -- bottom bars change that and would jump the tracker when mounting).
@@ -83,10 +83,22 @@ local function GetSideBarOffsetX()
 	return tonumber(CONTAINER_OFFSET_X) or 0
 end
 
--- Base (no bars) -> on-screen TOPRIGHT offsets (X follows side bars only).
+local function GetVehicleSeatOffsetY()
+	local indicator = VehicleSeatIndicator
+	if indicator and indicator:IsShown() then
+		return (indicator:GetHeight() or 0) + 4
+	end
+	return 0
+end
+
+local function ResolveFramePosition(baseX, baseY)
+	return baseX - GetSideBarOffsetX(), baseY - GetVehicleSeatOffsetY()
+end
+
+-- Saved base excludes temporary native sidebar/vehicle reservations.
 local function GetEffectivePosition()
 	local baseX, baseY = GetBasePosition()
-	return baseX - GetSideBarOffsetX(), baseY
+	return ResolveFramePosition(baseX, baseY)
 end
 
 local function ApplyQuestTrackerFonts()
@@ -367,10 +379,9 @@ local function RegisterQuestTrackerDrag()
 			return { "TOPRIGHT", UIParent, "TOPRIGHT", x, y }
 		end,
 		onPositionChanged = function(point, relativePoint, xOfs, yOfs)
-			-- DragMode reports effective on-screen offsets; store no-bars base.
-			local barX = GetSideBarOffsetX()
-			local baseX = (tonumber(xOfs) or 0) + barX
-			local baseY = tonumber(yOfs) or 0
+			-- Keep temporary sidebar/vehicle offsets out of the saved position.
+			local baseX = (tonumber(xOfs) or 0) + GetSideBarOffsetX()
+			local baseY = (tonumber(yOfs) or 0) + GetVehicleSeatOffsetY()
 
 			local panel = SarychUI and (SarychUI.PositionDragPanel or SarychUI.CombatTextDragPanel)
 			if panel and panel.IsOpen and panel:IsOpen() and panel.OnDragPosition then
@@ -463,6 +474,14 @@ end
 local function InstallQuestTrackerHooks()
 	if QT.hooksInstalled then return end
 	if not WatchFrame then return end
+	if VehicleSeatIndicator then
+		local function RefreshSeatReservation()
+			if QT.applied then ApplyDragonflightPosition() end
+		end
+		VehicleSeatIndicator:HookScript("OnShow", RefreshSeatReservation)
+		VehicleSeatIndicator:HookScript("OnHide", RefreshSeatReservation)
+		VehicleSeatIndicator:HookScript("OnSizeChanged", RefreshSeatReservation)
+	end
 
 	if WatchFrame_Collapse then
 		hooksecurefunc("WatchFrame_Collapse", function(self)
@@ -693,6 +712,7 @@ _G.SarychUI_QuestTracker = {
 	ApplyDragMode = ApplyQuestTrackerDragMode,
 	IsDragonflight = IsDragonflightStyle,
 	GetEffectivePosition = GetEffectivePosition,
+	ResolveFramePosition = ResolveFramePosition,
 	GetBasePosition = GetBasePosition,
 	DF_BASE_X = DF_BASE_X,
 	DF_BASE_Y = DF_BASE_Y,

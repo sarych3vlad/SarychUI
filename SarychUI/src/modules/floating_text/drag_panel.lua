@@ -197,7 +197,7 @@ local FRAME_MAP = {
 		end,
 	},
 	petFrame = {
-		title = "Фрейм питомца",
+		title = "ui.unit_frames.pet_frame",
 		moduleKey = "frame",
 		xKey = "petFrameX",
 		yKey = "petFrameY",
@@ -231,8 +231,11 @@ local FRAME_MAP = {
 		defaultY = -5,
 		defaultA = "TOPRIGHT",
 		defaultR = "TOPRIGHT",
-		min = -500,
-		max = 500,
+		getRange = function(axis, point, relativePoint)
+			local m = SarychUI:GetModule("minimap", true)
+			if m and m.GetPositionRange then return m:GetPositionRange(axis, point, relativePoint) end
+			return 0, 0
+		end,
 		point = "TOPRIGHT",
 		relativePoint = "TOPRIGHT",
 		onApply = function()
@@ -321,7 +324,6 @@ local FRAME_MAP = {
 		dragFlag = "showDragFrame",
 		gridFlag = "showGrid",
 		requireEnabled = "enabled",
-		alwaysPosition = true,
 		defaultX = -98,
 		defaultY = -120,
 		defaultA = "CENTER",
@@ -356,29 +358,6 @@ local FRAME_MAP = {
 			if m and m.RefreshRunes then m:RefreshRunes() end
 		end,
 	},
-	playerTotems = {
-		title = "Тотемы",
-		moduleKey = "player_resources",
-		subKey = "totems",
-		xKey = "x",
-		yKey = "y",
-		aKey = "point",
-		rKey = "relativePoint",
-		dragFlag = "showDragFrame",
-		gridFlag = "showGrid",
-		requireEnabled = "enabled",
-		alwaysPosition = true,
-		defaultX = 0,
-		defaultY = -294,
-		defaultA = "CENTER",
-		defaultR = "CENTER",
-		min = -800,
-		max = 800,
-		onApply = function()
-			local m = SarychUI and SarychUI.modules and SarychUI.modules.player_resources
-			if m and m.RefreshTotems then m:RefreshTotems() end
-		end,
-	},
 	-- Quest tracker (tools / Dragonflight layout)
 	questTracker = {
 		title = "Трекер заданий",
@@ -393,8 +372,12 @@ local FRAME_MAP = {
 		max = 0,
 		point = "TOPRIGHT",
 		relativePoint = "TOPRIGHT",
-		-- DB stores no-bars base; frame uses base - CONTAINER_OFFSET_X.
+		-- Use the tracker's native reservations for both preview and live placement.
 		resolveFramePosition = function(x, y)
+			local tracker = _G.SarychUI_QuestTracker
+			if tracker and tracker.ResolveFramePosition then
+				return tracker.ResolveFramePosition(tonumber(x) or 0, tonumber(y) or -260)
+			end
 			local barX = tonumber(CONTAINER_OFFSET_X) or 0
 			return (tonumber(x) or 0) - barX, tonumber(y) or -260
 		end,
@@ -451,11 +434,29 @@ local function ConfigDB(meta)
 	return db
 end
 
-local function Clamp(v, lo, hi)
+local function CoordinateRange(meta, axis, draft)
+	if meta and meta.getRange then
+		return meta.getRange(axis, draft and draft.point, draft and draft.relativePoint)
+	end
+	return (meta and meta.min) or -1000, (meta and meta.max) or 1000
+end
+
+local function Clamp(v, lo, hi, precise)
 	v = tonumber(v) or 0
 	if v < lo then return lo end
 	if v > hi then return hi end
-	return floor(v + 0.5)
+	return precise and v or floor(v + 0.5)
+end
+
+local function FormatCoordinate(value)
+	local text = string.format("%.2f", tonumber(value) or 0)
+	text = text:gsub("(%..-)0+$", "%1"):gsub("%.$", "")
+	return tonumber(text) == 0 and "0" or text
+end
+
+local function SetCoordinateText(edit, value)
+	edit:SetText(FormatCoordinate(value))
+	if edit.SetCursorPosition then edit:SetCursorPosition(0) end
 end
 
 local function ApplyTheme(frame, bg, border)
@@ -592,6 +593,9 @@ local function RaisePanel(f)
 	f:SetFrameLevel(500)
 	f:SetToplevel(true)
 	if f.Raise then f:Raise() end
+	-- This pooled control is created after the other children. Raising the
+	-- window can leave its level below the mouse-enabled panel on 3.3.5.
+	if f.enableSwitch then f.enableSwitch:SetFrameLevel(f:GetFrameLevel()+25) end
 end
 
 local function EnsureUI()
@@ -614,18 +618,8 @@ local function EnsureUI()
 	ApplyTheme(f)
 
 	local close = CreateFrame("Button", nil, f)
-	close:SetSize(22, 22)
+	SarychUI.WindowChrome:ApplyCloseButton(close)
 	close:SetPoint("TOPRIGHT", -8, -8)
-	ApplyTheme(close, { 0.16, 0.16, 0.18, 1 }, { 0.24, 0.24, 0.26, 1 })
-	local closeFs = close:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-	closeFs:SetPoint("CENTER", 1, 0)
-	closeFs:SetText("X")
-	close:SetScript("OnEnter", function(self)
-		ApplyTheme(self, { 0.22, 0.22, 0.25, 1 }, { 0.95, 0.78, 0.15, 1 })
-	end)
-	close:SetScript("OnLeave", function(self)
-		ApplyTheme(self, { 0.16, 0.16, 0.18, 1 }, { 0.24, 0.24, 0.26, 1 })
-	end)
 	f.closeBtn = close
 
 	local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -769,8 +763,9 @@ local function EnsureUI()
 		CommitGridStep(self:GetText())
 	end)
 	stepEdit:SetScript("OnEscapePressed", function(self)
-		SyncGridStep()
+		CommitGridStep(self:GetText())
 		self:ClearFocus()
+		Panel:Close(true)
 	end)
 
 	local function MakeButton(text, x)
@@ -792,8 +787,19 @@ local function EnsureUI()
 
 	f.applyBtn = MakeButton("Применить", 12)
 	f.resetBtn = MakeButton("Сброс", 138)
+	f.detachBtn = MakeButton(SarychUI:T("ui.action_bars.detach"), 12)
+	f.detachBtn:SetWidth(236)
+	f.detachBtn:ClearAllPoints()
+	f.detachBtn:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 40)
+	f.detachBtn:Hide()
+	f.detachBtn:SetScript("OnClick", function()
+		if not session or InCombatLockdown() then return end
+		local meta = FRAME_MAP[session.frameId]
+		if meta and meta.canDetach and meta.canDetach() and meta.onDetach then meta.onDetach() end
+		Panel:RefreshActions()
+	end)
 
-	local kids = { f.xEdit, f.xSlider, f.yEdit, f.ySlider, f.gridBtn, f.stepEdit, f.stepSlider, f.applyBtn, f.resetBtn, f.closeBtn }
+	local kids = { f.xEdit, f.xSlider, f.yEdit, f.ySlider, f.gridBtn, f.stepEdit, f.stepSlider, f.applyBtn, f.resetBtn, f.detachBtn, f.closeBtn }
 	for i = 1, #kids do
 		local k = kids[i]
 		if k and k.SetFrameLevel then
@@ -805,18 +811,23 @@ local function EnsureUI()
 
 	local function SyncEditsFromDraft()
 		if not session then return end
+		Panel:RefreshActions()
 		local meta = FRAME_MAP[session.frameId]
-		local lo = (meta and meta.min) or -1000
-		local hi = (meta and meta.max) or 1000
+		local minX, maxX = CoordinateRange(meta, "x", session.draft)
+		local minY, maxY = CoordinateRange(meta, "y", session.draft)
 		f._suppress = true
-		xSlider:SetMinMaxValues(lo, hi)
-		ySlider:SetMinMaxValues(lo, hi)
+		xSlider:SetMinMaxValues(minX, maxX)
+		ySlider:SetMinMaxValues(minY, maxY)
 		local x = session.draft.x
 		local y = session.draft.y
 		xSlider:SetValue(x)
 		ySlider:SetValue(y)
-		xEdit:SetText(tostring(x))
-		yEdit:SetText(tostring(y))
+		SetCoordinateText(xEdit, x)
+		SetCoordinateText(yEdit, y)
+		local xEnabled = not meta or meta.lockX == nil
+		xEdit:EnableMouse(xEnabled); xSlider:EnableMouse(xEnabled)
+		xEdit:SetAlpha(xEnabled and 1 or .4); xSlider:SetAlpha(xEnabled and 1 or .4)
+		if not xEnabled then xEdit:ClearFocus() end
 		local gridOn = SarychUI.DragMode and SarychUI.DragMode:IsGridVisible()
 		if gridOn then check:Show() else check:Hide() end
 		f._suppress = false
@@ -826,10 +837,11 @@ local function EnsureUI()
 
 	local function CommitAxis(which, raw)
 		if not session or f._suppress then return end
+		-- Focusing/leaving an unchanged field must not round the stored position.
+		if raw == FormatCoordinate(session.draft[which]) then return end
 		local meta = FRAME_MAP[session.frameId]
-		local lo = (meta and meta.min) or -1000
-		local hi = (meta and meta.max) or 1000
-		local n = Clamp(raw, lo, hi)
+		local lo, hi = CoordinateRange(meta, which, session.draft)
+		local n = Clamp(raw, lo, hi, meta.preciseOffsets)
 		if which == "x" then
 			session.draft.x = n
 		else
@@ -842,19 +854,17 @@ local function EnsureUI()
 	xSlider:SetScript("OnValueChanged", function(_, value)
 		if f._suppress or not session then return end
 		local meta = FRAME_MAP[session.frameId]
-		local lo = (meta and meta.min) or -1000
-		local hi = (meta and meta.max) or 1000
+		local lo, hi = CoordinateRange(meta, "x", session.draft)
 		session.draft.x = Clamp(value, lo, hi)
-		xEdit:SetText(tostring(session.draft.x))
+		SetCoordinateText(xEdit, session.draft.x)
 		Panel:SetDraft(session.draft.x, session.draft.y, true)
 	end)
 	ySlider:SetScript("OnValueChanged", function(_, value)
 		if f._suppress or not session then return end
 		local meta = FRAME_MAP[session.frameId]
-		local lo = (meta and meta.min) or -1000
-		local hi = (meta and meta.max) or 1000
+		local lo, hi = CoordinateRange(meta, "y", session.draft)
 		session.draft.y = Clamp(value, lo, hi)
-		yEdit:SetText(tostring(session.draft.y))
+		SetCoordinateText(yEdit, session.draft.y)
 		Panel:SetDraft(session.draft.x, session.draft.y, true)
 	end)
 
@@ -867,8 +877,9 @@ local function EnsureUI()
 			CommitAxis(which, self:GetText())
 		end)
 		edit:SetScript("OnEscapePressed", function(self)
-			SyncEditsFromDraft()
+			CommitAxis(which, self:GetText())
 			self:ClearFocus()
+			Panel:Close(true)
 		end)
 	end
 	BindEdit(xEdit, "x")
@@ -890,16 +901,16 @@ local function EnsureUI()
 		Panel:Reset()
 	end)
 	f.closeBtn:SetScript("OnClick", function()
-		Panel:Cancel()
+		Panel:Close(true)
 	end)
 
-	-- ESC closes without keeping in-progress drag (same as the X).
+	-- ESC and the X keep the current position, exactly like Apply.
 	if UISpecialFrames then
 		table.insert(UISpecialFrames, f:GetName())
 	end
 	f:SetScript("OnHide", function()
 		if session and not session._closing then
-			Panel:Cancel()
+			Panel:Close(true)
 		end
 	end)
 
@@ -919,6 +930,12 @@ function Panel:GetGridPreference()
     return nil
 end
 
+function Panel:SetGridPreference(show)
+    if session then session.gridVisible = show == true end
+    SarychUI.DragMode:ShowGrid(show)
+    if root and root.SyncEditsFromDraft then root.SyncEditsFromDraft() end
+end
+
 function Panel:GetFrameId()
 	return session and session.frameId or nil
 end
@@ -932,16 +949,16 @@ function Panel:SetDraft(x, y, fromUI, point, relativePoint, skipAnchor)
 	if not session then return end
 	local meta = FRAME_MAP[session.frameId]
 	if not meta then return end
-	local lo = meta.min or -1000
-	local hi = meta.max or 1000
-	session.draft.x = Clamp(x, lo, hi)
-	session.draft.y = Clamp(y, lo, hi)
 	if point then session.draft.point = point end
 	if relativePoint then session.draft.relativePoint = relativePoint end
+	local minX, maxX = CoordinateRange(meta, "x", session.draft)
+	local minY, maxY = CoordinateRange(meta, "y", session.draft)
+	session.draft.x = meta.lockX ~= nil and meta.lockX or Clamp(x, minX, maxX, meta.preciseOffsets)
+	session.draft.y = Clamp(y, minY, maxY, meta.preciseOffsets)
 	-- Live-write DB so /sui sliders track drag immediately.
 	LiveSyncDraftToOptions(meta, session.draft)
 	-- skipAnchor: free-move already SetPoint'd in DragMode - re-anchoring jumps.
-	if not skipAnchor then
+	if not skipAnchor or (meta.getRange and (session.draft.x ~= x or session.draft.y ~= y)) then
 		SetAnchorPosition(session.frameId, meta, session.draft.x, session.draft.y, session.draft.point, session.draft.relativePoint)
 		-- Quest tracker also re-pins WatchFrame after the anchor moves.
 		if (session.frameId == "questTracker" or session.frameId == "arenaContainer") and meta.onApply then
@@ -963,17 +980,107 @@ end
 
 function Panel:Reset()
 	if not session then return end
-	self:SetDraft(session.snapshot.x, session.snapshot.y, false, session.snapshot.point, session.snapshot.relativePoint)
+	local meta = FRAME_MAP[session.frameId]
+	if not meta then return end
+	local data = SarychUI.DragMode and SarychUI.DragMode:GetFrameData(session.frameId)
+	if data and data.ForceStopMoving then data.ForceStopMoving() end
+	local x, y, point, relativePoint
+	if meta.getDefaultPosition then x, y, point, relativePoint = meta.getDefaultPosition() end
+	point = point or meta.defaultA or meta.point or "CENTER"
+	relativePoint = relativePoint or meta.defaultR or meta.relativePoint or point
+	self:SetDraft(x or meta.defaultX or 0, y or meta.defaultY or 0, false, point, relativePoint)
+	if PlaySound then PlaySound("igMiniMapZoomIn") end
 end
 
--- Close without keeping drag changes (X / ESC).
+-- Explicit cancellation for API callers; UI dismissal uses Close instead.
 function Panel:Cancel()
 	if not session then
 		if root then root:Hide() end
 		return
 	end
-	self:Reset()
+	local data = SarychUI.DragMode and SarychUI.DragMode:GetFrameData(session.frameId)
+	if data and data.ForceStopMoving then data.ForceStopMoving() end
+	self:SetDraft(session.snapshot.x, session.snapshot.y, false, session.snapshot.point, session.snapshot.relativePoint)
 	self:Close(false)
+end
+
+function Panel:RefreshEnabledState()
+	local switch = root and root.enableSwitch
+	local meta = session and FRAME_MAP[session.frameId]
+	if not switch or not meta or not meta.getEnabled or not meta.setEnabled then return end
+	local locked = not not (InCombatLockdown() or (meta.enabledLocked and meta.enabledLocked()))
+	local checked = not not meta.getEnabled()
+	if switch._disabled ~= locked or switch._checked ~= checked then switch:SetDisabled(locked) end
+	-- A logically enabled button below its parent is visible but cannot receive
+	-- clicks. Keep it with the editor controls, above the panel's drag surface.
+	if switch:GetFrameLevel() <= root:GetFrameLevel() then
+		switch:SetFrameLevel(root:GetFrameLevel()+25)
+	end
+	-- The widget comes from the options pool. Its logical state and native
+	-- button input must agree even when a previous lease disabled input.
+	local mouse = switch:IsMouseEnabled()
+	if mouse ~= true and mouse ~= 1 then switch:EnableMouse(true) end
+	-- The 3.3.5 Button API returns 0/1; zero is truthy in Lua.
+	local native = switch:IsEnabled()
+	native = native == true or native == 1
+	if locked and native then switch:Disable()
+	elseif not locked and not native then switch:Enable() end
+end
+
+function Panel:RefreshActions()
+	if not root or not root.detachBtn or not session then return end
+	local meta = FRAME_MAP[session.frameId]
+	local visible = meta and meta.onDetach and meta.canDetach and meta.canDetach()
+	root:SetHeight(visible and 226 or 196)
+	if visible then root.detachBtn:Show() else root.detachBtn:Hide() end
+	local canToggle = meta and meta.getEnabled and meta.setEnabled
+	local widgets = SarychUI.OptionsWidgets
+	if canToggle and not root.enableSwitch and widgets and widgets.Switch then
+		root.enableSwitch = widgets:Switch(root, SarychUI:T("ui.action_bars.enable_panel"), function()
+			local current = session and FRAME_MAP[session.frameId]
+			return current and current.getEnabled and current.getEnabled()
+		end, function(value) Panel:SetSelectedEnabled(value) end, nil,
+			{compact=true, neutralBorder=true, color={0.72, 0.84, 0.94, 1}})
+		root.enableSwitch:SetPoint("RIGHT", root.closeBtn, "LEFT", -6, 0)
+		root.enableSwitch:SetFrameLevel(root:GetFrameLevel()+25)
+		-- Layout/vehicle animations can briefly lock controls while opening
+		-- the editor. Recheck while visible, without reopening the session.
+		local elapsed = 0
+		root.enableSwitch:SetScript("OnUpdate", function(_, delta)
+			elapsed = elapsed + delta
+			if elapsed < .1 then return end
+			elapsed = 0
+			Panel:RefreshEnabledState()
+		end)
+	end
+	local switch = root.enableSwitch
+	if switch then
+		if canToggle then
+			self:RefreshEnabledState()
+			switch:Show()
+		else switch:Hide() end
+	end
+	root.title:ClearAllPoints()
+	root.title:SetPoint("TOPLEFT", root, "TOPLEFT", 10, -10)
+	root.title:SetPoint("RIGHT", canToggle and switch or root.closeBtn, "LEFT", -6, 0)
+end
+
+-- Visibility is an immediate setting, independent of the position draft.
+-- Keep this session alive so the same switch can restore a hidden panel.
+function Panel:SetSelectedEnabled(enabled)
+	if not session or InCombatLockdown() then return end
+	local id = session.frameId
+	local meta = FRAME_MAP[id]
+	if not meta or not meta.getEnabled or not meta.setEnabled
+		or (meta.enabledLocked and meta.enabledLocked()) then return end
+	local drag = SarychUI.DragMode
+	drag:FinishFrameMovement(id)
+	meta.setEnabled(enabled == true)
+	if session and session.frameId == id then
+		drag:EnableEditMode(id, true, meta.getEnabled() == true, session.gridVisible)
+		self:RefreshActions()
+	end
+	if SarychUI.NotifySarychUIOptionsChange then SarychUI:NotifySarychUIOptionsChange() end
 end
 
 function Panel:Open(frameId)
@@ -1039,6 +1146,9 @@ function Panel:Close(commit)
 		return
 	end
 	session._closing = true
+	if SarychUI.DragMode and SarychUI.DragMode.FinishFrameMovement then
+		SarychUI.DragMode:FinishFrameMovement(session.frameId)
+	end
 
 	local meta = FRAME_MAP[session.frameId]
 	local frameId = session.frameId
@@ -1048,7 +1158,7 @@ function Panel:Close(commit)
 	local db = meta and ConfigDB(meta)
 
 	-- Draft is already live-written on every SetDraft. Close always keeps the
-	-- current position; Reset is the explicit revert to Open-time snapshot.
+	-- current position; Reset restores built-in defaults, Cancel the snapshot.
 	-- `commit` kept for API compatibility (Apply / toggle-off both keep coords).
 	if meta and db then
 		WriteDraftToDB(meta, draft, true)
@@ -1061,7 +1171,7 @@ function Panel:Close(commit)
 	commit = commit -- API compat (unused: live-sync already committed)
 
 	if db and meta then
-		db[meta.dragFlag] = 0
+		if meta.dragFlag then db[meta.dragFlag] = 0 end
 		if meta.gridFlag then
 			db[meta.gridFlag] = 0
 		end
@@ -1075,10 +1185,11 @@ function Panel:Close(commit)
 		end
 	end
 
-	if SarychUI.DragMode and SarychUI.DragMode.EnableEditMode then
+	if SarychUI.DragMode and SarychUI.DragMode.EnableEditMode and not InCombatLockdown() then
 		-- For frames, keep positioning enabled but hide this drag chrome.
 		if meta and meta.moduleKey == "frame" then
-			local posOn = db and (db[frameId == "petFrame" and "changePetPosition" or "changePositions"] == 1)
+			local frames = SarychUI.modules and SarychUI.modules.frame
+			local posOn = frames and frames.IsFramePositionEnabled and frames:IsFramePositionEnabled(frameId)
 			SarychUI.DragMode:EnableEditMode(frameId, posOn and true or false, false, false)
 		elseif meta and meta.moduleKey == "minimap" then
 			local posOn = db and (db.positioningEnabled == 1)
@@ -1121,6 +1232,9 @@ function Panel:Close(commit)
 
 	session = nil
 	if root then root:Hide() end
+	if SarychUI.DragMode and SarychUI.DragMode.OnPositionEditorClosed then
+		SarychUI.DragMode:OnPositionEditorClosed(frameId)
+	end
 	if meta and meta.onClosed then meta.onClosed() end
 	SoftRefreshOptions()
 end

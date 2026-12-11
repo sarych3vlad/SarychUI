@@ -188,6 +188,15 @@ function owner:Getpw_lossofcontrolOptions()
 					end
 				end,
 			},
+            compactSingle = {
+                type = "toggle",
+                name = function() return SarychUI:T("ui.aura_tracking.compact_single") end,
+                order = 5.5,
+                hidden = function() return GetOption("displayMode", "multiple") ~= "multiple" end,
+                disabled = function() return not owner:Ispw_lossofcontrolEnabled() end,
+                get = function() return GetOption("compactSingle", false) end,
+                set = function(_, value) SetOption("compactSingle", value and true or false) end,
+            },
 			test = {
 				type = "execute",
 				name = function()
@@ -253,6 +262,7 @@ function owner:Getpw_lossofcontrolOptions()
 					info = {
 						type = "description",
 						name = "Если активен только один выбранный эффект, он показывается с названием и таймером. При нескольких эффектах остаётся компактный ряд иконок.",
+                        hidden = function() return GetOption("compactSingle", false) end,
 						order = 1,
 						width = "full",
 						suiFullRow = true,

@@ -501,13 +501,17 @@ local function GetCustomSectionKey(category, index)
 	return "custom:" .. tostring(tonumber(category and category.id) or index)
 end
 
+-- Runtime reads respect section switches; mutation helpers still use the saved DB.
+function B:GetAppliedElvUISettings()
+	local settings = self:EnsureElvUISettingsTable()
+	local owner = SarychUI and SarychUI.modules and SarychUI.modules.bags
+	if owner and owner.GetEffectiveElvUISettings then return owner:GetEffectiveElvUISettings() end
+	return settings
+end
+
 function B:GetCustomAdiBagsCategories()
-	local elvui = B.EnsureElvUISettingsTable and B:EnsureElvUISettingsTable()
-	if not elvui then return {} end
-	if type(elvui.customCategories) ~= "table" then
-		elvui.customCategories = {}
-	end
-	return elvui.customCategories
+	local elvui = B:GetAppliedElvUISettings()
+	return elvui and elvui.customCategories or {}
 end
 
 function B:GetAdiBagsSectionDefinitions()
@@ -816,6 +820,10 @@ function B:RefreshNewItemPresentation()
 		-- Mass loot/buy: never relayout on the same frame as BAG_UPDATE.
 		-- Immediate category layout hides items whose links are not cached yet.
 		B:ScheduleSplitLayout(frame)
+	elseif B:IsAdiBagsSplitMode() then
+		-- Resetting New status can change grouping without changing any item
+		-- tuple or emitting BAG_UPDATE (for example, a setting while hidden).
+		frame._suiBagsNeedSlotRefresh = true
 	end
 	-- A category-only layout deliberately reuses slot metadata, so refresh the
 	-- dynamic glow explicitly after both adding and resetting New status.
@@ -1318,130 +1326,10 @@ function B:WarmAdiBagsLayoutCaches(bagFrame)
 	end
 end
 
--- First Show() of a fully built bag window is the 200ms+ hitch (fonts, slot
--- templates, backdrop). Alpha 0 skips that work in 3.3.5 - show off-screen instead.
-function B:RealizeBagFrameDisplay(frame)
-	if not E.embeddedInSarychUI or not frame or frame._suiDisplayRealized then
-		return
-	end
-	if frame:IsShown() then
-		frame._suiDisplayRealized = true
-		return
-	end
-	frame._suiSuppressCloseSideEffects = true
-	if B.ApplySarychUIBagFrameScale then
-		B:ApplySarychUIBagFrameScale(frame)
-	end
-	frame:ClearAllPoints()
-	frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -8000, 8000)
-	if frame.holderFrame then
-		frame.holderFrame:Show()
-	end
-	local headers = frame._suiAdiBagsHeaders
-	if headers then
-		for i = 1, #headers do
-			local fs = headers[i]
-			if fs then
-				fs:Show()
-				if fs.GetStringWidth then fs:GetStringWidth() end
-				if fs.GetStringHeight then fs:GetStringHeight() end
-			end
-		end
-	end
-	frame:Show()
-	if frame.GetWidth then frame:GetWidth() end
-	if frame.GetHeight then frame:GetHeight() end
-	if frame.holderFrame then
-		if frame.holderFrame.GetWidth then frame.holderFrame:GetWidth() end
-		if frame.holderFrame.GetHeight then frame.holderFrame:GetHeight() end
-	end
-	if frame.Bags then
-		for _, bag in pairs(frame.Bags) do
-			if type(bag) == "table" then
-				for slotID = 1, (bag.numSlots or 0) do
-					local slot = bag[slotID]
-					if slot then
-						slot:Show()
-						if slot.GetWidth then slot:GetWidth() end
-					end
-				end
-			end
-		end
-	end
-	frame:Hide()
-	frame._suiSuppressCloseSideEffects = nil
-	if B.ApplyElvUIBagWindowPosition then
-		B:ApplyElvUIBagWindowPosition(frame)
-	end
-	frame._suiDisplayRealized = true
-end
-
--- First AdiBags enable / first open with categories on pays ~220ms to paint
--- headers + the taller window. Do that once off-screen, then restore the
--- player's saved category setting.
-function B:WarmAdiBagsFirstPaint(frame)
-	if not E.embeddedInSarychUI or not frame or frame._suiAdiBagsPainted then
-		return
-	end
-	if frame:IsShown() then
-		-- Cannot move a visible window off-screen. Paint on the next close.
-		frame._suiAdiBagsPaintAfterClose = true
-		return
-	end
-	B:WarmAdiBagsLayoutCaches(frame)
-	local db = B.db
-	local elvui = B.EnsureElvUISettingsTable and B:EnsureElvUISettingsTable()
-	local savedCategories = db and db.adiBagsCategories
-	local savedMode = db and db.splitMode
-	local savedElvCategories = elvui and elvui.adiBagsCategories
-	local savedElvMode = elvui and elvui.splitMode
-	if db then
-		db.splitMode = "adibags"
-		db.adiBagsCategories = true
-	end
-	if elvui then
-		elvui.splitMode = "adibags"
-		elvui.adiBagsCategories = true
-	end
-	B:Layout()
-	B:RealizeBagFrameDisplay(frame)
-	if db then
-		db.splitMode = savedMode
-		db.adiBagsCategories = savedCategories
-	end
-	if elvui then
-		elvui.splitMode = savedElvMode
-		elvui.adiBagsCategories = savedElvCategories
-	end
-	if not (savedMode == "adibags" and savedCategories ~= false) then
-		B:Layout()
-	end
-	frame._suiAdiBagsPainted = true
-end
-
-function B:ScheduleAdiBagsFirstPaint()
-	if B._suiAdiBagsPaintScheduled then
-		return
-	end
-	B._suiAdiBagsPaintScheduled = true
-	local driver = CreateFrame("Frame")
-	local frames = 0
-	driver:SetScript("OnUpdate", function(self)
-		frames = frames + 1
-		if frames < 2 then
-			return
-		end
-		self:SetScript("OnUpdate", nil)
-		if B.BagFrame then
-			B:WarmAdiBagsFirstPaint(B.BagFrame)
-		end
-	end)
-end
-
+-- Keep preparation hidden: the bounded item-cache pass below warms data without
+-- showing every slot or temporarily switching the player's category settings.
 function B:ScheduleAdiBagsItemCacheWarmup(bagFrame)
 	if not (E.embeddedInSarychUI and bagFrame and bagFrame.BagIDs) then return end
-	B:WarmAdiBagsLayoutCaches(bagFrame)
-
 	local work = {}
 	for _, bagID in ipairs(bagFrame.BagIDs) do
 		local bag = bagFrame.Bags and bagFrame.Bags[bagID]
@@ -1579,10 +1467,6 @@ local function moveTooltipDebug(...)
 	print("[SarychUI_Bags Skin]", ...)
 end
 
-local function skinDebug(...)
-	if not DEBUG_ELVUI_BAGS_SKIN then return end
-	print("[SarychUI_Bags Skin]", ...)
-end
 
 local function ghostDebug(...)
 	if not DEBUG_ELVUI_BAGS_GHOST then return end
@@ -1634,31 +1518,20 @@ function B:RepairLiveBagSlots(frame)
 	if not (E.embeddedInSarychUI and frame and frame.BagIDs) or frame.isBank then
 		return
 	end
-	B:PrimeEquippedClientBags()
-	local needsLayout
-	for _, bagID in ipairs(frame.BagIDs) do
-		local bag = frame.Bags and frame.Bags[bagID]
-		if bag then
-			for slotID = 1, (GetContainerNumSlots(bagID) or 0) do
-				local slot = bag[slotID]
-				if slot then
-					local texture = GetContainerItemInfo(bagID, slotID)
-					if texture and (slot._suiFreeSpaceHidden or slot._suiFreeSpaceStack) then
-						B:ClearAdiBagsFreeSpaceFlags(slot)
-						needsLayout = true
-					end
-					B:EnsureLiveBagSlotInteraction(slot)
-					-- Refresh icon/border after /equip swaps and newly generated bags.
-					-- Empty slots must be cleared too: a weapon swap can leave the
-					-- previous icon painted while GetContainerItemInfo is still catching up.
-					B:UpdateSlot(frame, bagID, slotID)
-				end
-			end
-		end
+	if not frame:IsShown() then
+		frame._suiBagsNeedSlotRefresh = true
+		return
 	end
+	B:PrimeEquippedClientBags()
+	if B:BagContainerSizesChanged(frame) then B:Layout(frame.isBank); return end
+	-- The same native reconciliation serves opening and late client samples.
+	-- Do not repaint every unchanged slot a second time after the open click.
+	local needsLayout = B:RefreshOpenBagSlots(frame, true, true)
 	B:RaiseLiveBagSlotFrames(frame)
-	if needsLayout then
+	if needsLayout and B:IsAdditionalSplitEnabled(frame.isBank) then
 		B:ScheduleSplitLayout(frame)
+	elseif needsLayout and B:IsSearching() then
+		B:RefreshSearch()
 	end
 end
 
@@ -2045,12 +1918,6 @@ function B:FinishSortVisualRefresh(bagFrame)
 	B:StopSortSpinner(bagFrame)
 end
 
-local function GetArialFontPath()
-	if E.Libs and E.Libs.LSM then
-		return E.Libs.LSM:Fetch("font", "Arial Narrow") or [[Fonts\ARIALN.TTF]]
-	end
-	return [[Fonts\ARIALN.TTF]]
-end
 
 local function ResolveOutlineFlag(outline)
 	if not outline or outline == "NONE" then
@@ -2073,7 +1940,7 @@ end
 
 -- Slot text (stacks / item level): driven by "Шрифт сумки" options.
 function B:GetSlotTextFontStyle()
-	local elvui = B:EnsureElvUISettingsTable() or {}
+	local elvui = B:GetAppliedElvUISettings() or {}
 	local fontName = elvui.bagFont
 	if type(fontName) ~= "string" or fontName == "" then
 		fontName = "Arial Narrow"
@@ -2101,7 +1968,7 @@ end
 
 -- AdiBags section headers: tunable via SarychUI bags -> «Шрифт заголовков секций».
 function B:GetSectionHeaderStyle()
-	local elvui = B:EnsureElvUISettingsTable() or {}
+	local elvui = B:GetAppliedElvUISettings() or {}
 	local fontName = elvui.sectionHeaderFont
 	if type(fontName) ~= "string" or fontName == "" then
 		fontName = "Nimrod MT"
@@ -2162,7 +2029,7 @@ local FOOTER_TOKEN_GAP = 12
 local FOOTER_BOTTOM = 6
 
 function B:GetFooterStyle()
-	local elvui = B:EnsureElvUISettingsTable() or {}
+	local elvui = B:GetAppliedElvUISettings() or {}
 	local fontName = elvui.footerFont
 	if type(fontName) ~= "string" or fontName == "" then
 		fontName = "Arial Narrow"
@@ -2226,6 +2093,7 @@ function B:LayoutSarychUIBagFooter(bagFrame)
 		mf:SetFrameStrata(B:GetSarychUIBagFrameStrata())
 		mf:SetFrameLevel((bagFrame:GetFrameLevel() or 0) + 5)
 		mf:EnableMouse(true)
+		SarychUI.BagMoneyTooltip:Attach(mf)
 
 		local gt = bagFrame.goldText
 		gt:SetParent(mf)
@@ -2371,7 +2239,7 @@ function B:UpdateCurrencyDisplay()
 	end
 end
 
-function B:ApplyBagWindowFonts(includeSlots)
+function B:ApplyBagWindowFonts(includeSlots, fontsOnly)
 	if not E.embeddedInSarychUI then return end
 
 	-- Chrome stays on fixed SoftFont; slot text options apply only to stacks / ilvl.
@@ -2384,9 +2252,6 @@ function B:ApplyBagWindowFonts(includeSlots)
 		end
 		if frame.suiTitle then
 			SoftFont(frame.suiTitle, 12)
-		end
-		if frame.closeButton and frame.closeButton.suiCloseX then
-			SoftFont(frame.closeButton.suiCloseX, 11)
 		end
 	end
 
@@ -2405,10 +2270,18 @@ function B:ApplyBagWindowFonts(includeSlots)
 
 	if includeSlots then
 		if B.UpdateCountDisplay then
-			B:UpdateCountDisplay()
+			B:UpdateCountDisplay(true)
 		end
 		if B.UpdateItemLevelDisplay then
-			B:UpdateItemLevelDisplay()
+			B:UpdateItemLevelDisplay(true)
+		end
+		-- Font/count/item-level settings share one content repaint. Cold Layout
+		-- has just painted those slots, so initialization only needs typography.
+		if not fontsOnly then
+			B:UpdateAllBagSlots()
+			if ElvUIKeyFrameItem1 then
+				for i = 1, GetKeyRingSize() do B:UpdateKeySlot(i) end
+			end
 		end
 	end
 end
@@ -2435,12 +2308,9 @@ local DF_BAG_HEADER = [[Interface\AddOns\SarychUI\media\textures\questtracker\Qu
 local DF_TEX_W, DF_TEX_H = 1024, 512
 local DF_HDR = { l = 11, r = 571, t = 247, b = 317 }
 local DF_LINE = { l = 21, r = 656, t = 384, b = 395 }
-local DF_TITLE_BAR_H = 28
 
 local function GetBagsElvuiDb()
-	local bagsDb = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
-		and SarychUI.db.profile.modules.bags
-	return bagsDb and bagsDb.elvui
+	return B:GetAppliedElvUISettings()
 end
 
 local function IsDragonflightBagHeaderEnabled()
@@ -2456,8 +2326,8 @@ local function IsDragonflightBagHeaderEnabled()
 end
 
 local function GetBagTitleBarH()
-	if E.embeddedInSarychUI and IsDragonflightBagHeaderEnabled() then
-		return DF_TITLE_BAR_H
+	if E.embeddedInSarychUI then
+		return SarychUI.WindowChrome.titleHeight
 	end
 	return TITLE_BAR_H
 end
@@ -2616,10 +2486,9 @@ local function ComputeBagsFrameScale()
 	local parentScale = UIParent:GetScale() or 1
 	if parentScale <= 0 then parentScale = 1 end
 	local userScale = 1
-	local bagsDb = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
-		and SarychUI.db.profile.modules.bags
-	if bagsDb and bagsDb.elvui and type(bagsDb.elvui.scale) == "number" then
-		userScale = bagsDb.elvui.scale
+	local elvui = B:GetAppliedElvUISettings()
+	if elvui and type(elvui.scale) == "number" then
+		userScale = elvui.scale
 	end
 	local finalScale = Round5((GetBagsTargetUIScale() / parentScale) * userScale)
 	if finalScale < 0.2 then finalScale = 0.2 end
@@ -2702,52 +2571,16 @@ local function ApplyFlatPlate(frame, bg)
 	end
 end
 
--- Same close button as Talented SarychUI: 22x22 plate + "X".
+-- Reuse the same native close artwork as the options and talent windows.
 function B:SkinSarychUIBagCloseButton(btn, parent)
 	if not btn then return end
-
-	if btn.StripTextures then btn:StripTextures() end
-	if btn.SetNormalTexture then btn:SetNormalTexture("") end
-	if btn.SetPushedTexture then btn:SetPushedTexture("") end
-	if btn.SetHighlightTexture then btn:SetHighlightTexture("") end
-	if btn.SetDisabledTexture then btn:SetDisabledTexture("") end
 	if btn.Texture then btn.Texture:Hide() end
-
-	local T = SarychUI and SarychUI.OptionsTheme
-	btn:SetSize(TOOL_BTN - 4, TOOL_BTN - 4)
-	btn:SetHitRectInsets(0, 0, 0, 0)
+	SarychUI.WindowChrome:ApplyCloseButton(btn)
 	if parent then
 		btn:SetParent(parent)
 		btn:ClearAllPoints()
-		-- Slightly below bar center: DF header art hangs a bit under the title bar.
-		btn:SetPoint("RIGHT", parent, "RIGHT", -GetBagEdgePad(), -1)
+		btn:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, 0)
 		btn:SetFrameLevel((parent:GetFrameLevel() or 0) + 2)
-	end
-
-	ApplyThemePanel(btn, ThemeColor("buttonBg", { 0.28, 0.28, 0.28, 0.75 }), ThemeColor("borderSoft", { 0.20, 0.20, 0.20, 1 }))
-
-	if not btn.suiCloseX then
-		local font = (T and T.fonts and T.fonts.normal) or "GameFontHighlightSmall"
-		local x = btn:CreateFontString(nil, "OVERLAY", font)
-		x:SetPoint("CENTER", 1, 0)
-		x:SetText("X")
-		SoftFont(x, 11)
-		if T and T.SetTextColor then
-			T:SetTextColor(x, "text")
-		else
-			x:SetTextColor(0.92, 0.92, 0.92, 1)
-		end
-		btn.suiCloseX = x
-	end
-
-	if not btn.suiCloseHoverHooked then
-		btn.suiCloseHoverHooked = true
-		btn:HookScript("OnEnter", function(self)
-			ApplyThemePanel(self, ThemeColor("buttonHover", { 0.42, 0.42, 0.42, 0.88 }), ThemeColor("accent", { 0.95, 0.78, 0.15, 1 }))
-		end)
-		btn:HookScript("OnLeave", function(self)
-			ApplyThemePanel(self, ThemeColor("buttonBg", { 0.28, 0.28, 0.28, 0.75 }), ThemeColor("borderSoft", { 0.20, 0.20, 0.20, 1 }))
-		end)
 	end
 end
 
@@ -3042,9 +2875,7 @@ end
 
 function B:UpdateAdiBagsBackgroundAlpha(frame)
 	if not (E.embeddedInSarychUI and frame) then return end
-	local bagsDb = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
-		and SarychUI.db.profile.modules.bags
-	local elvui = bagsDb and bagsDb.elvui
+	local elvui = B:GetAppliedElvUISettings()
 	local alpha = B:IsAdiBagsSplitMode()
 		and (elvui and tonumber(elvui.categoriesBackgroundAlpha) or 0.85)
 		or (elvui and tonumber(elvui.windowBackgroundAlpha) or 0.65)
@@ -3065,9 +2896,7 @@ function B:ApplySarychUIBagChrome(frame)
 	local buttonBg = ThemeColor("buttonBg", { 0.28, 0.28, 0.28, 0.75 })
 	local panelBg = ThemeColor("panelBg", { 0.32, 0.32, 0.32, 0.55 })
 	local contentBg = ThemeColor("contentBg", { 0.34, 0.34, 0.34, 0.60 })
-	local bagsDb = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
-		and SarychUI.db.profile.modules.bags
-	local elvui = bagsDb and bagsDb.elvui
+	local elvui = B:GetAppliedElvUISettings()
 	local normalAlpha = 0.65
 	local categoriesAlpha = 0.85
 	if elvui then
@@ -3175,8 +3004,8 @@ function B:ApplySarychUIBagChrome(frame)
 	end
 end
 
-function B:ApplyBagFont()
-	B:ApplyBagWindowFonts(true)
+function B:ApplyBagFont(fontsOnly)
+	B:ApplyBagWindowFonts(true, fontsOnly)
 	B:ApplyMoveTooltipFonts()
 end
 
@@ -3304,17 +3133,17 @@ function B:RaiseLiveBagSlotFrames(frame)
 	for i = 1, #ids do
 		local bag = frame.Bags[ids[i]]
 		if bag and bag.SetFrameLevel then
-			bag:SetFrameLevel(bagLevel)
+			if bag:GetFrameLevel() ~= bagLevel then bag:SetFrameLevel(bagLevel) end
 			for slotID = 1, (bag.numSlots or 0) do
 				local slot = bag[slotID]
 				if slot and slot.SetFrameLevel then
-					slot:SetFrameLevel(slotLevel)
+					if slot:GetFrameLevel() ~= slotLevel then slot:SetFrameLevel(slotLevel) end
 					local glow = slot._suiNewItemGlow
 					if glow and glow.SetFrameLevel then
-						glow:SetFrameLevel(slotLevel + 1)
+						if glow:GetFrameLevel() ~= slotLevel + 1 then glow:SetFrameLevel(slotLevel + 1) end
 					end
 					if slot.cooldown and slot.cooldown.SetFrameLevel then
-						slot.cooldown:SetFrameLevel(slotLevel + 1)
+						if slot.cooldown:GetFrameLevel() ~= slotLevel + 1 then slot.cooldown:SetFrameLevel(slotLevel + 1) end
 					end
 				end
 			end
@@ -3640,11 +3469,14 @@ function B:EnsureElvUISettingsTable()
 end
 
 function B:GetElvUIBagPositionConfig()
-	local elvui = B:EnsureElvUISettingsTable()
+	local elvui = B:GetAppliedElvUISettings()
 	if not elvui then return end
 
 	local defaultPos = B:NormalizeBagPosition(elvui.defaultPosition) or CopyTable(BAG_POSITION_FALLBACK)
-	local savedPos = B:NormalizeBagPosition(elvui.savedWindowPosition)
+	local savedPos
+	if elvui.positionEnabled ~= true then
+		savedPos = B:NormalizeBagPosition(elvui.savedWindowPosition)
+	end
 	return defaultPos, savedPos
 end
 
@@ -3663,7 +3495,7 @@ function B:SaveElvUIBagWindowPosition(frame)
 	if not E.embeddedInSarychUI or not frame or frame.isBank then return end
 
 	local bagsDb = B:GetSarychUIBagsModuleDB()
-	if not bagsDb then return end
+	if not bagsDb or (bagsDb.elvui and bagsDb.elvui.positionEnabled == true) then return end
 
 	bagsDb.elvui = bagsDb.elvui or {}
 	local point, anchor, relativePoint, x, y = frame:GetPoint()
@@ -3692,11 +3524,14 @@ function B:ClearElvUIBagSavedWindowPosition()
 end
 
 function B:GetElvUIBankPositionConfig()
-	local elvui = B:EnsureElvUISettingsTable()
+	local elvui = B:GetAppliedElvUISettings()
 	if not elvui then return end
 
 	local defaultPos = B:NormalizeBagPosition(elvui.defaultBankPosition) or CopyTable(BANK_POSITION_FALLBACK)
-	local savedPos = B:NormalizeBagPosition(elvui.savedBankWindowPosition)
+	local savedPos
+	if elvui.positionEnabled ~= true then
+		savedPos = B:NormalizeBagPosition(elvui.savedBankWindowPosition)
+	end
 	return defaultPos, savedPos
 end
 
@@ -3704,7 +3539,7 @@ function B:SaveElvUIBankWindowPosition(frame)
 	if not E.embeddedInSarychUI or not frame or not frame.isBank then return end
 
 	local bagsDb = B:GetSarychUIBagsModuleDB()
-	if not bagsDb then return end
+	if not bagsDb or (bagsDb.elvui and bagsDb.elvui.positionEnabled == true) then return end
 
 	bagsDb.elvui = bagsDb.elvui or {}
 	local point, anchor, relativePoint, x, y = frame:GetPoint()
@@ -4237,7 +4072,7 @@ function B:SetGuildBankSearch(query)
 	end
 end
 
-function B:UpdateItemLevelDisplay()
+function B:UpdateItemLevelDisplay(fontsOnly)
 	if not E.private.bags.enable then return end
 	if not B.BagFrames then return end
 
@@ -4270,11 +4105,11 @@ function B:UpdateItemLevelDisplay()
 			end
 		end
 
-		B:UpdateAllSlots(bagFrame)
+		if not fontsOnly then B:UpdateAllSlots(bagFrame) end
 	end
 end
 
-function B:UpdateCountDisplay()
+function B:UpdateCountDisplay(fontsOnly)
 	if not E.private.bags.enable then return end
 	if not B.BagFrames then return end
 
@@ -4302,7 +4137,7 @@ function B:UpdateCountDisplay()
 			end
 		end
 
-		B:UpdateAllSlots(bagFrame)
+		if not fontsOnly then B:UpdateAllSlots(bagFrame) end
 	end
 
 	--Keyring
@@ -4316,7 +4151,7 @@ function B:UpdateCountDisplay()
 					slot.Count:FontTemplate(font, countSize, E.db.bags.countFontOutline)
 				end
 				slot.Count:SetTextColor(color.r, color.g, color.b)
-				B:UpdateKeySlot(i)
+				if not fontsOnly then B:UpdateKeySlot(i) end
 			end
 		end
 	end
@@ -4376,6 +4211,66 @@ function B:UpdateOfflineBankSlotInteraction(slot, enabled)
 	end
 end
 
+function B:RefreshSlotCooldown(slot, bagID, slotID, force)
+	local start, duration, enable = GetContainerItemCooldown(bagID, slotID)
+	local changed = not slot._suiCooldownReady or slot._suiCooldownStart ~= start
+		or slot._suiCooldownDuration ~= duration or slot._suiCooldownEnable ~= enable
+	if changed or force then
+		B:PreferSarychUICooldown(slot.cooldown)
+		CooldownFrame_SetTimer(slot.cooldown, start, duration, enable)
+		slot._suiCooldownReady = true
+		slot._suiCooldownStart, slot._suiCooldownDuration, slot._suiCooldownEnable = start, duration, enable
+		local color = start and start > 0 and duration and duration > 0 and enable == 0 and 0.4 or 1
+		SetItemButtonTextureVertexColor(slot, color, color, color)
+	end
+	-- The timer extension may have been enabled while the bags were closed.
+	if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(slot.cooldown, start, duration, enable, "items") end
+end
+
+-- Reconcile a retained window with live data, rather than treating every
+-- BAG_UPDATE received while hidden as a request to rebuild all its contents.
+-- Return whether ordering/grouping can have changed. New geometry is handled
+-- by Layout, while actual slot changes still go through the normal painter.
+function B:RefreshOpenBagSlots(frame, dirty, repairInteraction)
+	if not (frame and frame.BagIDs and frame.Bags) then return end
+	local changed, categories = false, B:IsAdditionalSplitEnabled(frame.isBank)
+	for _, bagID in ipairs(frame.BagIDs) do
+		local bag = frame.Bags[bagID]
+		for slotID = 1, GetContainerNumSlots(bagID) do
+			local slot = bag and bag[slotID]
+			if slot then
+				local texture, count, locked, _, readable = GetContainerItemInfo(bagID, slotID)
+				local link = GetContainerItemLink(bagID, slotID)
+				local quest, questID, activeQuest
+				if link then quest, questID, activeQuest = GetContainerItemQuestInfo(bagID, slotID) end
+				local repaint = not slot._suiItemMetadataReady or (link and not slot.name)
+					or slot._suiItemLink ~= link or slot._suiItemTexture ~= texture
+					or slot._suiItemCount ~= (count or 0) or slot.locked ~= locked or slot.readable ~= readable
+					or slot._suiIsQuestItem ~= quest or slot._suiQuestId ~= questID or slot._suiIsActiveQuest ~= activeQuest
+					or (dirty and B.db.showBindType and link)
+				if repaint then
+					B:UpdateSlot(frame, bagID, slotID)
+					changed = true
+				else
+					if texture then B:RefreshSlotCooldown(slot, bagID, slotID) end
+					B:UpdateNewItemGlow(slot, true)
+				end
+				if repairInteraction then B:EnsureLiveBagSlotInteraction(slot) end
+				-- A bound copy can replace an identical unbound copy. Its link is
+				-- unchanged; query the per-slot binding only after an inventory event.
+				if categories and (dirty or repaint) then
+					local section = B:GetAdiBagsSectionKey(bagID, slotID, slot)
+					if section ~= slot._suiAdiBagsSection then changed = true end
+				end
+			else changed = true end
+		end
+	end
+	if dirty and frame.keyFrame then
+		for slotID = 1, GetKeyRingSize() do B:UpdateKeySlot(slotID) end
+	end
+	return changed
+end
+
 function B:UpdateSlot(frame, bagID, slotID)
 	if not (frame and frame.Bags) then return end
 	if (frame.Bags[bagID] and frame.Bags[bagID].numSlots ~= GetContainerNumSlots(bagID)) or not frame.Bags[bagID] or not frame.Bags[bagID][slotID] then
@@ -4414,9 +4309,12 @@ function B:UpdateSlot(frame, bagID, slotID)
 		end
 	end
 
+	local oldName, oldRarity, oldLevel = slot.name, slot.rarity, slot._suiItemLevel
+	local oldType, oldSubType, oldEquipLoc = slot._suiItemType, slot._suiItemSubType, slot._suiItemEquipLoc
 	slot.name, slot.rarity, slot.locked, slot.readable, slot.isJunk, slot.junkDesaturate = nil, nil, locked, readable, nil, nil
 	slot._suiItemMetadataReady = true
 	slot._suiItemLink = clink
+	slot._suiItemTexture = texture
 	slot._suiItemCount = count or 0
 	slot._suiItemLevel = nil
 	slot._suiItemType = nil
@@ -4424,6 +4322,7 @@ function B:UpdateSlot(frame, bagID, slotID)
 	slot._suiItemEquipLoc = nil
 	slot._suiIsQuestItem = nil
 	slot._suiQuestId = nil
+	slot._suiIsActiveQuest = nil
 
 	B:EnsureSlotLayers(slot)
 
@@ -4467,6 +4366,13 @@ function B:UpdateSlot(frame, bagID, slotID)
 		end
 		slot._suiIsQuestItem = isQuestItem
 		slot._suiQuestId = questId
+		slot._suiIsActiveQuest = isActiveQuest
+	end
+	-- A late item-cache response can change ordering without a link/count
+	-- change. Ordinary lock/cooldown repaints retain the existing sort record.
+	if oldName ~= slot.name or oldRarity ~= slot.rarity or oldLevel ~= slot._suiItemLevel
+		or oldType ~= slot._suiItemType or oldSubType ~= slot._suiItemSubType or oldEquipLoc ~= slot._suiItemEquipLoc then
+		slot._suiAdiBagsSortKey = nil
 	end
 
 	if B.db.professionBagColors and B.ProfessionColors[bagType] then
@@ -4545,16 +4451,7 @@ function B:UpdateSlot(frame, bagID, slotID)
 	if texture then
 		B:PreferSarychUICooldown(slot.cooldown)
 		if not useCache then
-			local start, duration, enable = GetContainerItemCooldown(bagID, slotID)
-			CooldownFrame_SetTimer(slot.cooldown, start, duration, enable)
-			if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(slot.cooldown, start, duration, enable, "items") end
-			-- Unopened mid-session bags often return duration>0/enable==0 garbage.
-			-- That used to paint every icon grey from Bag1Slot1 onward.
-			if start and start > 0 and duration and duration > 0 and enable == 0 then
-				SetItemButtonTextureVertexColor(slot, 0.4, 0.4, 0.4)
-			else
-				SetItemButtonTextureVertexColor(slot, 1, 1, 1)
-			end
+			B:RefreshSlotCooldown(slot, bagID, slotID, true)
 		else
 			if slot.cooldown then slot.cooldown:Hide() end
 			SetItemButtonTextureVertexColor(slot, 1, 1, 1)
@@ -4629,7 +4526,7 @@ end
 
 function B:UpdateWCollectionsOverlays(bagID)
 	local overlays = _G.WCollections and _G.WCollections.IconOverlays
-	if not (overlays and overlays.Update) then
+	if not (overlays and overlays.Update and WCollections.Config and WCollections.Config.IconOverlays) then
 		return
 	end
 	-- IconOverlays only visits addons that are both loaded and listed.
@@ -4642,6 +4539,17 @@ function B:UpdateWCollectionsOverlays(bagID)
 	end
 	overlays:Update(bagID)
 end
+
+-- WCollections may load after an already open bag. Its own collection/cache
+-- events take over after registration; no polling or duplicate item cache.
+local collectionsLoader = CreateFrame("Frame")
+collectionsLoader:RegisterEvent("ADDON_LOADED")
+collectionsLoader:SetScript("OnEvent", function(_, _, addon)
+	if addon ~= "WCollections" and addon ~= "wCollections" then return end
+	if (B.BagFrame and B.BagFrame:IsShown()) or (B.BankFrame and B.BankFrame:IsShown()) then
+		B:UpdateWCollectionsOverlays()
+	end
+end)
 
 function B:UpdateBagSlots(frame, bagID)
 	for slotID = 1, GetContainerNumSlots(bagID) do
@@ -4698,10 +4606,7 @@ function B:UpdateCooldowns(frame)
 		for slotID = 1, GetContainerNumSlots(bagID) do
 			local slot = frame.Bags[bagID] and frame.Bags[bagID][slotID]
 			if slot then
-				B:PreferSarychUICooldown(slot.cooldown)
-				local start, duration, enable = GetContainerItemCooldown(bagID, slotID)
-				CooldownFrame_SetTimer(slot.cooldown, start, duration, enable)
-				if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(slot.cooldown, start, duration, enable, "items") end
+				B:RefreshSlotCooldown(slot, bagID, slotID)
 			end
 		end
 	end
@@ -5385,6 +5290,7 @@ function B:Layout(isBank, inventorySignature, categoryOnly)
 						slot:ClearAllPoints()
 					end
 					local sectionKey = B:GetAdiBagsSectionKey(bagID, slotID, slot)
+					slot._suiAdiBagsSection = sectionKey
 					local section = adiBagsSections[sectionKey] or adiBagsSections.miscellaneous
 					tinsert(section, slot)
 				else
@@ -5529,6 +5435,9 @@ function B:Layout(isBank, inventorySignature, categoryOnly)
 	end
 	f._suiLaidOut = true
 	f._suiLayoutDirty = nil
+	-- Layout creates/refreshes slots directly, bypassing UpdateBagSlots.
+	-- WCollections coalesces this with OnShow/BAG_UPDATE on the next frame.
+	if f:IsShown() then B:UpdateWCollectionsOverlays() end
 	if E.embeddedInSarychUI then
 		f._suiInvSig = inventorySignature or B:GetInventorySignature(f)
 		B:RaiseLiveBagSlotFrames(f)
@@ -5785,7 +5694,7 @@ function B:Token_OnClick()
 end
 
 function B:GetStackFontSize()
-	local elvui = B:EnsureElvUISettingsTable()
+	local elvui = B:GetAppliedElvUISettings()
 	if elvui and tonumber(elvui.stackFontSize) then
 		return elvui.stackFontSize
 	end
@@ -5793,7 +5702,7 @@ function B:GetStackFontSize()
 end
 
 function B:GetItemLevelFontSize()
-	local elvui = B:EnsureElvUISettingsTable()
+	local elvui = B:GetAppliedElvUISettings()
 	if elvui and tonumber(elvui.itemLevelFontSize) then
 		return elvui.itemLevelFontSize
 	end
@@ -5836,6 +5745,7 @@ function B:UpdateGoldText()
 			B.BagFrame.goldText:SetText(text)
 			B:LayoutSarychUIBagFooter(B.BagFrame)
 		end
+		SarychUI.BagMoneyTooltip:Refresh()
 	else
 		B.BagFrame.goldText:SetText(E:FormatMoney(money, E.db.bags.moneyFormat, not E.db.bags.moneyCoins))
 	end
@@ -5987,7 +5897,7 @@ function B:ContructContainerFrame(name, isBank)
 	f.closeButton:Point("TOPRIGHT", 0, 2)
 
 	if E.embeddedInSarychUI then
-		-- Title bar + SarychUI "X" close applied in EnsureSarychUIBagTitleBar
+		-- Title bar and shared close artwork applied in EnsureSarychUIBagTitleBar
 	else
 		Skins:HandleCloseButton(f.closeButton)
 	end
@@ -6098,6 +6008,7 @@ function B:ContructContainerFrame(name, isBank)
 		end)
 
 		f:SetScript("OnShow", function()
+			B:UpdateWCollectionsOverlays()
 			if B:IsSearching() then
 				B:RefreshSearch()
 			end
@@ -6292,6 +6203,7 @@ function B:ContructContainerFrame(name, isBank)
 		end
 
 		f:SetScript("OnShow", function()
+			B:UpdateWCollectionsOverlays()
 			if B:IsSearching() then
 				B:RefreshSearch()
 			end
@@ -6558,11 +6470,9 @@ end
 
 function B:OpenBags()
 	if not B.BagFrame then return end
+	local alreadyShown = B.BagFrame:IsShown()
 
 	if E.embeddedInSarychUI then
-		if B:IsAdiBagsSplitMode() then
-			B:WarmAdiBagsFirstPaint(B.BagFrame)
-		end
 		-- Generate client bag frames before reading contents. Otherwise
 		-- GetContainerItemInfo can still report the pre-swap item.
 		B:PrimeEquippedClientBags()
@@ -6570,7 +6480,6 @@ function B:OpenBags()
 
 	local needLayout = true
 	local needSlotRefresh = E.embeddedInSarychUI and B.BagFrame._suiBagsNeedSlotRefresh
-	local inventorySignature
 	if E.embeddedInSarychUI then
 		B.BagFrame._suiBagsNeedSlotRefresh = nil
 	end
@@ -6578,20 +6487,20 @@ function B:OpenBags()
 		needLayout = true
 		B.BagFrame._suiBagsNeedFullLayout = nil
 	elseif E.embeddedInSarychUI and B.BagFrame._suiLaidOut and not B:BagContainerSizesChanged(B.BagFrame) then
-		inventorySignature = B:GetInventorySignature(B.BagFrame)
-		needLayout = (inventorySignature ~= B.BagFrame._suiInvSig) or needSlotRefresh
-		if not needLayout then
-			B.BagFrame._suiInvSig = inventorySignature
-		end
+		needLayout = false
 	end
 
 	if needLayout and B.Layout then
-		B:Layout(nil, inventorySignature)
+		B:Layout()
 	elseif E.embeddedInSarychUI then
-		-- Same bag sizes, but icons/borders can still be stale after an
-		-- equipment swap while the window was closed.
-		B:UpdateAllSlots(B.BagFrame)
-		B:ScheduleLiveBagSlotRepair(B.BagFrame)
+		local changed = B:RefreshOpenBagSlots(B.BagFrame, needSlotRefresh)
+		if changed and B:IsAdditionalSplitEnabled(false) then
+			-- Changed slots are already painted. Reuse their metadata for placement.
+			B:Layout(nil, nil, true)
+		elseif changed then
+			B.BagFrame._suiInvSig = B:GetInventorySignature(B.BagFrame)
+		end
+		if needSlotRefresh or changed then B:ScheduleLiveBagSlotRepair(B.BagFrame) end
 	end
 	if E.embeddedInSarychUI then
 		B:UpdateGoldText()
@@ -6603,7 +6512,9 @@ function B:OpenBags()
 	end
 	B.BagFrame:Show()
 	if E.embeddedInSarychUI then
-		B:RaiseSarychUIBagFrame(B.BagFrame)
+		-- A hidden window refreshes its search in OnShow, after final placement.
+		-- Native open hooks can also reach an already visible window.
+		if alreadyShown and B:IsSearching() then B:RefreshSearch() end
 		B:KeepLootFrameAboveBags()
 	end
 	bagDebug("Open unified bags")
@@ -6614,10 +6525,6 @@ function B:CloseBags()
 	if B.BagFrame then
 		B:StopSortSpinner(B.BagFrame)
 		B.BagFrame:Hide()
-		if B.BagFrame._suiAdiBagsPaintAfterClose then
-			B.BagFrame._suiAdiBagsPaintAfterClose = nil
-			B:WarmAdiBagsFirstPaint(B.BagFrame)
-		end
 	end
 
 	if B.BankFrame then
@@ -7151,7 +7058,6 @@ function B:Initialize()
 	B.hooksInstalled = true
 	B:InitializeNewItemTracking()
 	B:Layout()
-	B:ScheduleAdiBagsFirstPaint()
 	B:ScheduleAdiBagsItemCacheWarmup(B.BagFrame)
 
 	B:DisableBlizzard()
@@ -7168,7 +7074,7 @@ function B:Initialize()
 		B._suiEquippedBagSig = B:EquippedBagSignature()
 	end
 
-	B:ApplyBagFont()
+	B:ApplyBagFont(true)
 
 	B.Initialized = true
 end

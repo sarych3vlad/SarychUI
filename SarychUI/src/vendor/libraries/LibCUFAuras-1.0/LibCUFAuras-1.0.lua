@@ -10,15 +10,32 @@ local tremove = table.remove;
 local LOSS_OF_CONTROL_STORAGE = SarychUI.Data.GroupAuras.lossOfControl;
 local CLASS_AURAS          = lib.CLASS_AURAS;
 local CanApplyAuras        = lib.UNIT_CAN_APPLY_AURAS[select(2, UnitClass("player"))];
+local AuraTracking = SarychUI.AuraTracking;
+local ReadAura = AuraTracking and AuraTracking.UnitAura or UnitAura;
+local sharedAuraEvents = AuraTracking and AuraTracking.Subscribe and AuraTracking.Unsubscribe;
 
 lib.CASHE = {};
 lib.callbacksUsed = {};
+local freeAuras, MAX_FREE_AURAS = {}, 256;
+local queuedUnits, readyUnits, wantedUnits = {}, {}, {};
+local wantedTargets, genericTargets, freeTargets = {}, {}, {};
+local deliveryTargets, deliveryDepth = {}, 0;
+local CollectWantedUnits, consumerRevision;
+local queueKey = {};
+local SOURCE = "src/vendor/libraries/LibCUFAuras-1.0/LibCUFAuras-1.0.lua";
 
 function lib.callbacks:OnUsed(target, eventname)
     lib.callbacksUsed[eventname] = lib.callbacksUsed[eventname] or {};
     tinsert(lib.callbacksUsed[eventname], #lib.callbacksUsed[eventname] + 1, target);
 
-    lib.events:RegisterEvent("UNIT_AURA");
+    if sharedAuraEvents then
+        -- Invalidate once in the shared dispatcher, before any consumer reads.
+        AuraTracking:Subscribe("LibCUFAuras", function(unit)
+            lib.events:UNIT_AURA(nil, unit, true);
+        end);
+    else
+        lib.events:RegisterEvent("UNIT_AURA");
+    end
     lib.events:RegisterEvent("UNIT_TARGET");
     lib.events:RegisterEvent("PLAYER_ENTERING_WORLD");
     lib.events:RegisterEvent("UPDATE_MOUSEOVER_UNIT");
@@ -42,7 +59,25 @@ function lib.callbacks:OnUnused(target, eventname)
         end
     end
 
+    if next(lib.callbacksUsed) then return; end
+    local scheduler = SarychUI.UpdateScheduler;
+    if scheduler then scheduler:CancelQueued(queueKey); end
+    for guid in pairs(queuedUnits) do queuedUnits[guid] = nil; end
+    for guid in pairs(readyUnits) do readyUnits[guid] = nil; end
+    for target in pairs(genericTargets) do genericTargets[target] = nil; end
+    for guid, targets in pairs(wantedTargets) do
+        for target in pairs(targets) do targets[target] = nil; end
+        wantedTargets[guid] = nil;
+        freeTargets[#freeTargets + 1] = targets;
+    end
+    consumerRevision = nil;
+    for guid in pairs(lib.CASHE) do
+        lib:RemoveAllAurasFromGUID(guid);
+        lib.CASHE[guid] = nil;
+    end
+
     lib.events:UnregisterEvent("UNIT_AURA");
+    if sharedAuraEvents then AuraTracking:Unsubscribe("LibCUFAuras"); end
     lib.events:UnregisterEvent("UNIT_TARGET");
     lib.events:UnregisterEvent("PLAYER_ENTERING_WORLD");
     lib.events:UnregisterEvent("UPDATE_MOUSEOVER_UNIT");
@@ -84,28 +119,23 @@ local sortPriorFunc = function (a,b)
 end
 
 function lib:AddAuraFromUnitID(index, filterType, dstGUID, ...)
-    local spellName, texture, stackCount, dispelType, duration, expirationTime, unitCaster, canStealOrPurge, shouldConsolidate, spellID, canApplyAura = ...;
+    local spellName, texture, stackCount, dispelType, duration, expirationTime, unitCaster, canStealOrPurge, shouldConsolidate, spellID, canApplyAura, deferSort = ...;
 
     local tracker = self.CASHE[dstGUID] or {};
-    tinsert(tracker, #tracker + 1, {
-        index = index,
-        filterType = filterType,
-        priorityIndex = GetAuraPriority(spellName, spellID),
-        name = spellName,
-        texture = texture,
-        stackCount = stackCount,
-        debuffType = dispelType,
-        duration = duration,
-        expirationTime = expirationTime,
-        unitCaster = unitCaster,
-        canStealOrPurge = canStealOrPurge,
-        shouldConsolidate = shouldConsolidate,
-        spellID = spellID,
-        canApplyAura = canApplyAura,
-        isBossDebuff = LOSS_OF_CONTROL_STORAGE[spellID],
-    });
+    local count = #freeAuras;
+    local aura = freeAuras[count];
+    if aura then freeAuras[count] = nil; else aura = {}; end
+    aura.index = index;
+    aura.filterType = filterType;
+    aura.priorityIndex = GetAuraPriority(spellName, spellID);
+    aura.name, aura.texture, aura.stackCount = spellName, texture, stackCount;
+    aura.debuffType, aura.duration, aura.expirationTime = dispelType, duration, expirationTime;
+    aura.unitCaster, aura.canStealOrPurge = unitCaster, canStealOrPurge;
+    aura.shouldConsolidate, aura.spellID = shouldConsolidate, spellID;
+    aura.canApplyAura, aura.isBossDebuff = canApplyAura, LOSS_OF_CONTROL_STORAGE[spellID];
+    tracker[#tracker + 1] = aura;
 
-    table.sort(tracker, sortPriorFunc);
+    if not deferSort then table.sort(tracker, sortPriorFunc); end
     self.CASHE[dstGUID] = tracker;
 end
 
@@ -114,7 +144,7 @@ end
     local dstGUID = UnitGUID(unitID);
     local _, name, texture, stackCount, dispelType, duration, expirationTime, unitCaster, shouldConsolidate, spellID, canStealOrPurge;
     while ( true ) do
-        name, _, texture, stackCount, dispelType, duration, expirationTime, unitCaster, canStealOrPurge, shouldConsolidate, spellID = UnitAura(unitID, index, filterType);
+        name, _, texture, stackCount, dispelType, duration, expirationTime, unitCaster, canStealOrPurge, shouldConsolidate, spellID = ReadAura(unitID, index, filterType);
         if ( not name ) then break end
         lib:AddAuraFromUnitID(
                                 index,
@@ -130,48 +160,140 @@ end
                                 canStealOrPurge,
                                 shouldConsolidate,
                                 spellID,
-                                ( CanApplyAuras[name] and CanApplyAuras[name].canApplyAura )
+                                ( CanApplyAuras[name] and CanApplyAuras[name].canApplyAura ),
+                                true
                             );
         index = index + 1;
     end
 
-    lib.callbacks:Fire("COMPACT_UNIT_FRAME_UNIT_AURA", dstGUID);
 end
 
 local function UnitAurasUpdate(unitID)
+    local guid = UnitGUID(unitID);
+    if not guid then return; end
     ResetUnitAuras(unitID);
 
     CheckUnitAuras(unitID, "HELPFUL");
     CheckUnitAuras(unitID, "HARMFUL");
     CheckUnitAuras(unitID, "HARMFUL|RAID");
-end
-
-function lib.events:UNIT_AURA(_, unitID)
-    if not unitID then return; end
-    UnitAurasUpdate(unitID);
-end
-
-local function IsInRaid()
-    return GetNumRaidMembers() > 0;
-end
-
-local function GetUnitsRoster()
-    local roster = { "player" };
-    local unit = IsInRaid() and "raid" or "party";
-    local MAX_UNIT_INDEX = IsInRaid() and 40 or 4;
-
-    for i=1, MAX_UNIT_INDEX do
-        tinsert(roster, unit..i);
+    local tracker = lib.CASHE[guid];
+    if tracker and #tracker > 1 then table.sort(tracker, sortPriorFunc); end
+    -- Consumers must see all three filters together, never partial snapshots.
+    if not lib.callbacks.FireForTargets then
+        lib.callbacks:Fire("COMPACT_UNIT_FRAME_UNIT_AURA", guid);
+        return;
     end
+    if consumerRevision ~= lib.callbacks.revision then CollectWantedUnits(); end
+    -- Keep each nested delivery's selection stable even if a callback changes
+    -- subscriptions and requests another snapshot synchronously.
+    deliveryDepth = deliveryDepth + 1;
+    local targets = deliveryTargets[deliveryDepth];
+    if not targets then targets = {}; deliveryTargets[deliveryDepth] = targets; end
+    for target in pairs(genericTargets) do targets[target] = true; end
+    local consumers = wantedTargets[guid];
+    if consumers then for target in pairs(consumers) do targets[target] = true; end end
+    lib.callbacks:FireForTargets("COMPACT_UNIT_FRAME_UNIT_AURA", targets, guid);
+    for target in pairs(targets) do targets[target] = nil; end
+    deliveryDepth = deliveryDepth - 1;
+end
 
-    return roster;
+CollectWantedUnits = function()
+    for guid in pairs(wantedUnits) do wantedUnits[guid] = nil; end
+    for target in pairs(genericTargets) do genericTargets[target] = nil; end
+    for guid, targets in pairs(wantedTargets) do
+        for target in pairs(targets) do targets[target] = nil; end
+        wantedTargets[guid] = nil;
+        freeTargets[#freeTargets + 1] = targets;
+    end
+    consumerRevision = lib.callbacks.revision;
+    -- CallbackHandler stores the actual subscriber frames in its registry.
+    -- OnUsed's target is the library itself, not the subscribing frame.
+    local registry = lib.callbacks.events;
+    if not registry then return false; end
+    local listeners = rawget(registry, "COMPACT_UNIT_FRAME_UNIT_AURA");
+    if not listeners then return true; end
+    local unknown = false;
+    for target in pairs(listeners) do
+        local unit = type(target) == "table" and (target.displayedUnit or target.unit);
+        local targeted = type(target) == "table" and target._suiCUFAuraTargeted;
+        -- Existing third-party subscribers retain the broadcast contract.
+        if not targeted then genericTargets[target] = true; end
+        if unit then
+            if not target.IsVisible or target:IsVisible() then
+                local guid = UnitGUID(unit);
+                if guid then
+                    wantedUnits[guid] = unit;
+                    if targeted then
+                        local targets = wantedTargets[guid];
+                        if not targets then
+                            local count = #freeTargets;
+                            targets = freeTargets[count] or {};
+                            freeTargets[count] = nil;
+                            wantedTargets[guid] = targets;
+                        end
+                        targets[target] = true;
+                    end
+                end
+            end
+        elseif type(target) ~= "table" or not target.IsVisible then
+            -- Keep compatibility with listeners that don't expose a frame/unit.
+            unknown = true;
+        end
+    end
+    return not unknown;
+end
+
+local function FlushQueuedUnits()
+    queuedUnits, readyUnits = readyUnits, queuedUnits;
+    local filterConsumers = CollectWantedUnits();
+    for guid, unit in pairs(readyUnits) do
+        readyUnits[guid] = nil;
+        if filterConsumers then unit = wantedUnits[guid]; end
+        -- Tokens can change ownership between the event and next render frame.
+        if unit and UnitGUID(unit) == guid then UnitAurasUpdate(unit); end
+    end
+    if filterConsumers then
+        for guid in pairs(lib.CASHE) do
+            if not wantedUnits[guid] then
+                lib:RemoveAllAurasFromGUID(guid);
+                lib.CASHE[guid] = nil;
+            end
+        end
+    end
+end
+
+local function QueueUnitAuras(unitID)
+    local guid = unitID and UnitGUID(unitID);
+    if not guid then return; end
+    local scheduler = SarychUI.UpdateScheduler;
+    if not scheduler then CollectWantedUnits(); UnitAurasUpdate(unitID); return; end
+    queuedUnits[guid] = unitID;
+    scheduler:Queue(queueKey, FlushQueuedUnits, nil, SOURCE);
+end
+
+function lib.events:UNIT_AURA(_, unitID, sharedDispatch)
+    -- Direct callers/legacy event owners still require a fresh observation.
+    if AuraTracking and not sharedDispatch then AuraTracking:Invalidate(unitID and UnitGUID(unitID)); end
+    QueueUnitAuras(unitID);
+end
+
+function lib:RequestUnitAuras(unitID)
+    QueueUnitAuras(unitID);
 end
 
 local function UnitsAurasUpdate()
-    for _, unitID in ipairs(GetUnitsRoster()) do
-        if ( UnitExists(unitID) ) then
-            UnitAurasUpdate(unitID);
-        end
+    -- Combat changes priority, not the roster. Queue only actual consumers and
+    -- collapse these requests with any UNIT_AURA events already pending.
+    if CollectWantedUnits() then
+        for _, unit in pairs(wantedUnits) do QueueUnitAuras(unit); end
+        return;
+    end
+    QueueUnitAuras("player");
+    local raid = GetNumRaidMembers() > 0;
+    local prefix, count = raid and "raid" or "party", raid and 40 or 4;
+    for i = 1, count do
+        local unit = prefix..i;
+        if UnitExists(unit) then QueueUnitAuras(unit); end
     end
 end
 
@@ -192,7 +314,9 @@ function lib:RemoveAllAurasFromGUID(dstGUID)
     local tracker = self.CASHE[dstGUID];
     if ( tracker ) then
         for i = #tracker, 1, -1 do
-            tremove(tracker, i);
+            local aura = tracker[i];
+            tracker[i] = nil;
+            if #freeAuras < MAX_FREE_AURAS then freeAuras[#freeAuras + 1] = aura; end
         end
     end
 end

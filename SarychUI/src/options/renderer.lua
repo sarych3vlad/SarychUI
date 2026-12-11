@@ -51,6 +51,10 @@ local function ResolveName(opt, info)
 	if n ~= "" and SarychUI and SarychUI.T then
 		n = SarychUI:T(n)
 	end
+	if opt.suiWarningCursor and n:find("^|c[Ff][Ff][Ff][Ff][Dd]700")
+		and not n:find("UI%-TutorialFrame%-QuestCursor") then
+		n = n .. " |TInterface\\TutorialFrame\\UI-TutorialFrame-QuestCursor:36:36:0:0|t"
+	end
 	return n
 end
 
@@ -344,10 +348,70 @@ local function BindDisabled(widget, opt, info)
 	if not widget or not widget.SetDisabled then
 		return
 	end
+	if opt.suiNativeCheckbox then W:BindNativeCheckbox(widget, opt.suiNativeCheckbox) end
+	if opt.suiFadeDisabledRow then
+		local setDisabled = widget.SetDisabled
+		widget.SetDisabled = function(self, disabled)
+			setDisabled(self, disabled)
+			self:SetAlpha(disabled and 0.6 or 1)
+		end
+	end
 	widget._suiGetDisabled = function()
 		return IsDisabled(opt, info)
 	end
 	widget:SetDisabled(widget._suiGetDisabled())
+end
+
+-- Inline sections and live detail panes share one dimming/input-blocking rule.
+local function BindBodyState(body, opt, isDisabled)
+	local blocker = CreateFrame("Button", nil, body, nil, "renderer:bodyBlocker")
+	blocker._suiSkipRelayout = true
+	blocker:SetAllPoints(body)
+	blocker:SetFrameLevel(body:GetFrameLevel() + 100)
+	blocker:EnableMouse(true)
+	body._suiDisabledBlocker = blocker
+	local refresh = body.Refresh
+	body.Refresh = function(self)
+		if refresh then refresh(self) end
+		local disabled = isDisabled()
+		if not opt.suiDisableBodyAlpha then self:SetAlpha(disabled and 0.45 or 1) end
+		if disabled then blocker:Show() else blocker:Hide() end
+	end
+	body:Refresh()
+end
+
+-- Dim only the decoration so the master remains available to re-enable it.
+local function BindHeaderState(header, opt, info)
+	if SUI.OptionsSearch then SUI.OptionsSearch:Track(header, info) end
+	local enable = opt.suiHeaderAction
+	local enableInfo = enable and MakeInfo(info, enable, opt.handler or info.handler)
+	if not (enable and enable.type == "toggle") then
+		local enableKey = opt.suiHeaderToggleKey or "enabled"
+		enable = opt.args and opt.args[enableKey]
+		if enable and enable.type == "toggle" then
+			local path = {}
+			for i = 1, #info do path[i] = info[i] end
+			tinsert(path, enableKey)
+			enableInfo = MakeInfo(path, enable, opt.handler or info.handler)
+		end
+	end
+	local refresh = header.Refresh
+	header.Refresh = function(self)
+		if refresh then refresh(self) end
+		local disabled = IsDisabled(opt, info)
+			or (type(opt.suiBodyDisabled) == "function" and opt.suiBodyDisabled())
+		if enable and enable.type == "toggle" then
+			local value = CallGet(enable, enableInfo)
+			disabled = disabled or value == false or value == 0
+		end
+		local alpha = disabled and 0.45 or 1
+		self.label:SetAlpha(alpha)
+		if self.icon then self.icon:SetAlpha(alpha) end
+		if self.trailingIcon then self.trailingIcon:SetAlpha(alpha) end
+		if self._titleAccent then self._titleAccent:SetAlpha(alpha) end
+		if self.note then self.note:SetAlpha(disabled and 0.35 or 0.65) end
+	end
+	header:Refresh()
 end
 
 -- Callback-driven names (status lines, counters, current profile) must follow a
@@ -450,7 +514,8 @@ local function ResolveContentWidth()
 end
 
 local function ResolveTwoPaneRightWidth(shellOrParent)
-	local listW = (T and T.sizes and T.sizes.addonListW) or 200
+	local listW = (shellOrParent and shellOrParent._suiListWidth)
+		or (T and T.sizes and T.sizes.addonListW) or 200
 	local parentW = shellOrParent and shellOrParent:GetWidth()
 	if (not parentW or parentW < listW + 80) and shellOrParent and shellOrParent.GetParent then
 		local p = shellOrParent:GetParent()
@@ -459,7 +524,8 @@ local function ResolveTwoPaneRightWidth(shellOrParent)
 	if not parentW or parentW < listW + 80 then
 		parentW = ResolveContentWidth()
 	end
-	return math.max(200, parentW - listW - 4)
+	local gap = (shellOrParent and shellOrParent._suiListGap) or 4
+	return math.max(200, parentW - listW - gap)
 end
 
 -- Remeasure wrapped text, restack children top->bottom, return content bottom + count.
@@ -560,10 +626,13 @@ local function RemeasureWrappedChildren(parent, padX)
 
 		local nextItem = list[i + 1]
 		local nextChild = nextItem and nextItem.frame
-		local thirdItem = list[i + 2]
-		local thirdChild = thirdItem and thirdItem.frame
-		local trio = threeCol and child._suiThird and nextChild and nextChild._suiThird and thirdChild and thirdChild._suiThird
-		local pair = (not trio) and twoCol and child._suiHalf and nextChild and nextChild._suiHalf
+		local thirdCount = 0
+		if threeCol and child._suiThird then
+			while thirdCount < 3 and list[i + thirdCount] and list[i + thirdCount].frame._suiThird do
+				thirdCount = thirdCount + 1
+			end
+		end
+		local pair = thirdCount == 0 and twoCol and child._suiHalf and nextChild and nextChild._suiHalf
 		local keptPair = child._suiKeepRow and nextChild and nextChild._suiKeepRow == child._suiKeepRow
 
 		child:ClearAllPoints()
@@ -585,9 +654,9 @@ local function RemeasureWrappedChildren(parent, padX)
 			y = y - math.max(child:GetHeight() or 0, nextChild:GetHeight() or 0) - gap
 			count = count + 2
 			i = i + 2
-		elseif trio then
+		elseif thirdCount > 0 then
 			local rowH = child:GetHeight() or 0
-			for col = 0, 2 do
+			for col = 0, thirdCount - 1 do
 				local f = list[i + col].frame
 				local x = padX + col * (thirdW + colGap)
 				if f.MeasureHeight then
@@ -602,8 +671,8 @@ local function RemeasureWrappedChildren(parent, padX)
 				rowH = math.max(rowH, f:GetHeight() or 0)
 			end
 			y = y - rowH - gap
-			count = count + 3
-			i = i + 3
+			count = count + thirdCount
+			i = i + thirdCount
 		elseif pair then
 			if nextChild.MeasureHeight then
 				nextChild:SetWidth(halfW)
@@ -652,7 +721,7 @@ local function RemeasureWrappedChildren(parent, padX)
 end
 
 function R:LayoutChild(parent, widget, y, padX)
-	if not widget then return y end
+	if not widget or widget._suiSkipRelayout then return y end
 	padX = padX or 0
 	widget:ClearAllPoints()
 	local fixed = widget._fixedWidth
@@ -701,7 +770,7 @@ local function ResolveControlWidth(opt)
 	return nil -- default: full content width
 end
 
-local function AttachPanelDecorIcon(panel, decorPath, pad)
+local function AttachPanelDecorIcon(panel, decorPath, pad, nativeWidth, nativeHeight, offsetX)
 	if type(decorPath) == "function" then
 		local ok, value = pcall(decorPath)
 		decorPath = ok and value or nil
@@ -745,10 +814,22 @@ local function AttachPanelDecorIcon(panel, decorPath, pad)
 		local emptyW = math.max(48, emptyRight - emptyLeft)
 		local size = math.floor(math.min(emptyW, ph - pad * 2) * 0.62)
 		size = math.max(48, math.min(size, self._suiDecorRightThird and 120 or 160))
-		local cx = (emptyLeft + emptyRight) * 0.5
+		local iconWidth, iconHeight = size, size
+		local sourceWidth, sourceHeight = tonumber(nativeWidth), tonumber(nativeHeight)
+		if sourceWidth and sourceHeight and sourceWidth > 0 and sourceHeight > 0 then
+			local ratio = sourceWidth / sourceHeight
+			if ratio >= 1 then
+				iconWidth = math.min(emptyW, size * ratio)
+				iconHeight = iconWidth / ratio
+			else
+				iconHeight = math.min(ph - pad * 2, size / ratio)
+				iconWidth = iconHeight * ratio
+			end
+		end
+		local cx = (emptyLeft + emptyRight) * 0.5 + (tonumber(offsetX) or 0)
 		local cy = -ph * 0.5
 		host:ClearAllPoints()
-		host:SetSize(size, size)
+		host:SetSize(iconWidth, iconHeight)
 		host:SetPoint("CENTER", self, "TOPLEFT", cx, cy)
 		host:Show()
 	end
@@ -822,33 +903,191 @@ local function ApplyConfirm(opt, info, proceed)
 	end
 end
 
--- Fade all four sides using native 3.3.5a one-axis texture gradients.
-local function PaintFadedIllustration(host, path, width, height)
-    local rows = 16
-    local edgeX = width * 0.1875
-    local centerW = width - edgeX * 2
+-- Fade artwork using native 3.3.5a one-axis texture gradients.
+local function SmoothFade(value)
+    value = math.max(0, math.min(1, value))
+    return value * value * (3 - 2 * value)
+end
+
+local function PaintFadedIllustration(host, path, width, height, fade)
+    local bottomRight = fade == "BOTTOMRIGHT"
+    local topRight = fade == "TOPRIGHT"
+    local topLeft = fade == "TOPLEFT"
+    local cornerFade = bottomRight or topRight or topLeft
+    local diagonalTopLeft = fade == "TOPSTRONG_CORNER"
+    local topStrong = fade == "TOPSTRONG" or diagonalTopLeft
+    local characterTop = fade == "CHARACTER_TOP"
+    local characterBottom = fade == "CHARACTER_BOTTOM"
+    local characterTile = characterTop or characterBottom
+    -- The small chat illustration needs near pixel-height strips so the
+    -- diagonal corner fade does not show horizontal steps.
+    local rows = (topLeft or diagonalTopLeft) and math.max(16, math.ceil(height))
+        or ((topStrong or characterTile) and 80 or 16)
+    local rightStart = width * 0.125
+    local rightEnd = width * 0.75
+    local segmentCount = cornerFade and 2
+        or (characterTile and 6 or (topStrong and 4 or 3))
+    local textures = host._suiFadedTextures or {}
+    host._suiFadedTextures = textures
     for row = 0, rows - 1 do
         local top, bottom = row / rows, (row + 1) / rows
+        local centerY = (row + 0.5) / rows
         local fromTop = (row + 0.5) / 6
         local fromBottom = (rows - row - 0.5) / 6
-        local alpha = 0.72 * math.min(1, fromTop, fromBottom)
-        for segment = 1, 3 do
-            local x = segment == 1 and 0 or (segment == 2 and edgeX or width - edgeX)
-            local segmentW = segment == 2 and centerW or edgeX
-            local tex = host:CreateTexture(nil, "ARTWORK")
-            tex:SetSize(segmentW, height / rows)
-            tex:SetPoint("TOPLEFT", host, "TOPLEFT", x, -row * height / rows)
-            tex:SetTexture(path)
-            tex:SetTexCoord(x / width, (x + segmentW) / width, top, bottom)
-            if segment == 1 then
-                tex:SetGradientAlpha("HORIZONTAL", 1, 1, 1, 0, 1, 1, 1, alpha)
-            elseif segment == 3 then
-                tex:SetGradientAlpha("HORIZONTAL", 1, 1, 1, alpha, 1, 1, 1, 0)
+        local bottomFade = math.min(1, (rows - row - 0.5) / 12)
+        local strongFade = topStrong and SmoothFade((centerY - 0.10) / 0.42)
+            * SmoothFade((1 - centerY) / 0.14) or 1
+        -- The title and crest are in the upper tile. Keep both tile edges at
+        -- full opacity where they meet, then dissolve only the outer edges.
+        local characterFade = characterTop and SmoothFade((centerY - 0.29) / 0.33)
+            or (characterBottom and SmoothFade((1 - centerY) / 0.24) or 1)
+        local cornerStrength = topRight and math.min(1, (row + 0.5) / 12) or bottomFade
+        local alpha = topLeft and (0.30 * SmoothFade(centerY / 0.14))
+            or (cornerFade and (0.72 * cornerStrength * cornerStrength * cornerStrength)
+            or (topStrong and (0.72 * strongFade)
+                or (characterTile and (0.72 * characterFade)
+                    or (0.72 * math.min(1, fromTop, fromBottom)))))
+        local leftEdgeX = width * 0.1875
+        local rightEdgeX = width * 0.1875
+        local centerW = width - leftEdgeX - rightEdgeX
+        local cornerShift = topStrong and (0.02 * (1 - strongFade)) or 0
+        local strongStops = topStrong and { 0, width * (0.16 + cornerShift),
+            width * (0.35 + cornerShift), width * (0.53 + cornerShift), width } or nil
+        local strongAlphas = topStrong and { 0, alpha * 0.18, alpha * 0.55, alpha, 0 } or nil
+        local diagonalStart = diagonalTopLeft and width * math.max(0, 0.50 - centerY * 0.85) or nil
+        local diagonalEnd = diagonalTopLeft and width * math.max(0, 0.85 - centerY * 0.85) or nil
+        local characterStops = characterTile and { 0, width * 0.18, width * 0.48,
+            width * 0.53, width * 0.69, width * 0.85, width } or nil
+        local characterAlphas = characterTile and { 0, alpha * 0.08, alpha,
+            alpha, alpha * 0.82, alpha * 0.30, 0 } or nil
+        for segment = 1, segmentCount do
+            local x, segmentW
+            if topLeft then
+                -- Moving the horizontal fade left on each lower row makes
+                -- a soft diagonal cut across only the upper-left corner.
+                local fadeStart = width * math.min(1, math.max(0, (0.60 - centerY) * 1.35))
+                local fadeEnd = width * math.min(1, math.max(0, (1.00 - centerY) * 1.35))
+                x = segment == 1 and fadeStart or fadeEnd
+                segmentW = segment == 1 and fadeEnd - fadeStart or width - fadeEnd
+            elseif cornerFade then
+                x = segment == 1 and 0 or rightStart
+                segmentW = segment == 1 and rightStart or rightEnd - rightStart
+            elseif topStrong then
+                x = strongStops[segment]
+                segmentW = strongStops[segment + 1] - x
+            elseif characterTile then
+                x = characterStops[segment]
+                segmentW = characterStops[segment + 1] - x
             else
-                tex:SetAlpha(alpha)
+                x = segment == 1 and 0 or (segment == 2 and leftEdgeX or width - rightEdgeX)
+                segmentW = segment == 1 and leftEdgeX or (segment == 2 and centerW or rightEdgeX)
+            end
+            local index = row * segmentCount + segment
+            local tex = textures[index]
+            if not tex then
+                tex = host:CreateTexture(nil, "ARTWORK")
+                textures[index] = tex
+            end
+            if segmentW <= 0 then
+                tex:Hide()
+            else
+                tex:Show()
+                tex:ClearAllPoints()
+                tex:SetSize(segmentW, height / rows)
+                tex:SetPoint("TOPLEFT", host, "TOPLEFT", x, -row * height / rows)
+                tex:SetTexture(path)
+                tex:SetTexCoord(x / width, (x + segmentW) / width, top, bottom)
+                tex:SetVertexColor(1, 1, 1, 1)
+                tex:SetAlpha(1)
+                if topLeft and segment == 1 then
+                    tex:SetGradientAlpha("HORIZONTAL", 1, 1, 1, 0, 1, 1, 1, alpha)
+                elseif topLeft then
+                    tex:SetAlpha(alpha)
+                elseif cornerFade and segment == 1 then
+                    tex:SetAlpha(alpha)
+                elseif cornerFade then
+                    tex:SetGradientAlpha("HORIZONTAL", 1, 1, 1, alpha, 1, 1, 1, 0)
+                elseif topStrong then
+                    local startAlpha, endAlpha = strongAlphas[segment], strongAlphas[segment + 1]
+                    if diagonalTopLeft then
+                        -- Multiply the added corner fade into the original four
+                        -- horizontal stops, preserving their top/right/bottom fade.
+                        local span = math.max(1, diagonalEnd - diagonalStart)
+                        startAlpha = startAlpha * SmoothFade((strongStops[segment] - diagonalStart) / span)
+                        endAlpha = endAlpha * SmoothFade((strongStops[segment + 1] - diagonalStart) / span)
+                    end
+                    tex:SetGradientAlpha("HORIZONTAL", 1, 1, 1, startAlpha,
+                        1, 1, 1, endAlpha)
+                elseif characterTile then
+                    tex:SetGradientAlpha("HORIZONTAL", 1, 1, 1, characterAlphas[segment],
+                        1, 1, 1, characterAlphas[segment + 1])
+                elseif segment == 1 then
+                    tex:SetGradientAlpha("HORIZONTAL", 1, 1, 1, 0, 1, 1, 1, alpha)
+                elseif segment == 3 then
+                    tex:SetGradientAlpha("HORIZONTAL", 1, 1, 1, alpha, 1, 1, 1, 0)
+                else
+                    tex:SetAlpha(alpha)
+                end
             end
         end
     end
+    for index = rows * segmentCount + 1, #textures do
+        textures[index]:Hide()
+    end
+end
+
+local function ShowPageIllustration(opt)
+	if not opt.suiPageBackground then return 0 end
+	local window = SUI._activeOptionsWindow or SUI.OptionsWindow
+	local anchor = window and window.tabBar
+	if anchor then
+		local width = tonumber(opt.suiPageBackgroundWidth) or 256
+		local height = tonumber(opt.suiPageBackgroundHeight) or 128
+		local fade = opt.suiPageBackgroundFade
+		local art = window._pageBackgroundArt
+		if not art then
+			art = CreateFrame("Frame", nil, window.root, nil, "renderer:9")
+			window._pageBackgroundArt = art
+		end
+		if art._suiPath ~= opt.suiPageBackground or art._suiWidth ~= width
+			or art._suiHeight ~= height or art._suiFade ~= fade then
+			art:SetSize(width, height)
+			PaintFadedIllustration(art, opt.suiPageBackground, width, height, fade)
+			art._suiPath, art._suiWidth, art._suiHeight, art._suiFade = opt.suiPageBackground, width, height, fade
+		end
+		art:ClearAllPoints()
+		if opt.suiPageBackgroundAlign == "LEFT" then
+			art:SetPoint("TOPLEFT", window.content, "TOPLEFT", 0, 0)
+		elseif opt.suiPageBackgroundAlign == "BOTTOMLEFT" then
+			art:SetPoint("BOTTOMLEFT", window.content, "BOTTOMLEFT",
+				tonumber(opt.suiPageBackgroundOffsetX) or 0,
+				tonumber(opt.suiPageBackgroundOffsetY) or 0)
+		else
+			art:SetPoint("TOP", anchor, "TOP", 0, 0)
+		end
+		art:SetFrameLevel(math.max(0, anchor:GetFrameLevel() - 1))
+		art:Show()
+	end
+	return tonumber(opt.suiPageBackgroundReserve) or 96
+end
+
+local function BuildHeaderAction(parent, action, info)
+	local function Activate()
+		ApplyConfirm(action, info, function() CallFunc(action, info) end)
+	end
+	local button
+	if type(action.suiTestActive) == "function" then
+		button = W:TestControls(parent, ResolveName(action, info), action.suiTestActive,
+			Activate, NotifyActiveCoreChanged)
+		if ResolveName(action, info) == "" then button:SetWidth(24) end
+	else
+		button = W:Button(parent, ResolveName(action, info), Activate,
+			MakeTooltip(action, info), function() return ResolveName(action, info) end, action.suiButtonStyle)
+		if not (action.suiButtonStyle and (action.suiButtonStyle.fitText or action.suiButtonStyle.iconButton)) then
+			button:SetWidth(math.max(60, button.label:GetStringWidth() + (button._leadingIconWidth or 0) + 20))
+		end
+	end
+	return button
 end
 
 function R:RenderControl(parent, key, opt, path, y, padX, handler)
@@ -871,7 +1110,7 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 			return CallGet(opt, info)
 		end, function(value)
 			CallSet(opt, info, value)
-		end, MakeTooltip(opt, info), opt.suiHelpIcon, opt.suiPreviewKey, opt.suiIndent)
+		end, MakeTooltip(opt, info), opt.suiHelpIcon, opt.suiPreviewKey, opt.suiIndent, opt.suiSoundIcon, opt.suiSeparateInlineIcons, type(opt.suiTooltip) == "function" and WrapTip(opt.suiTooltip) or nil)
 		-- toggles stay readable full-row
 		compactW = nil
 	elseif t == "color" then
@@ -886,7 +1125,7 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 			return CallGet(opt, info)
 		end, function(value)
 			CallSet(opt, info, value)
-		end, opt.suiPreviewKey, MakeTooltip(opt, info), opt.suiLiveApply)
+		end, opt.suiPreviewKey, MakeTooltip(opt, info), opt.suiLiveApply, opt.suiRange)
 	elseif t == "select" then
 		local flagPathFn = nil
 		if type(opt.suiFlagPathFn) == "function" then
@@ -992,7 +1231,32 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 			end
 		end
 	elseif t == "description" then
-		if opt.suiStickyBottom and SUI.OptionsWindow and SUI.OptionsWindow.SetContentBottomNote then
+		if type(opt.suiTextColumns) == "function" then
+            widget = W:TextColumns(parent, Safe(opt.suiTextColumns, info))
+            widget._suiValueWidget = true
+            widget.Refresh = function(self) self:SetColumns(Safe(opt.suiTextColumns, info)) end
+            compactW = nil
+		elseif opt.suiEditableList then
+			widget = W:EditableList(parent, opt.suiEditableList, function(editor)
+				local container = editor:GetParent()
+				-- The initial refresh happens before the surrounding panel is laid out.
+				if not container._relayoutInline then return end
+				while container and container:GetObjectType() ~= "ScrollFrame" do
+					if container._relayoutInline then
+						container:_relayoutInline()
+					elseif container._onContentHeightChanged then
+						container:_onContentHeightChanged()
+						return
+					else
+						local pad = T.sizes.contentPad or 4
+						local bottom = RemeasureWrappedChildren(container, pad)
+						container:SetHeight(math.max(pad * 2, bottom + pad))
+					end
+					container = container:GetParent()
+				end
+			end)
+			compactW = nil
+		elseif opt.suiStickyBottom and SUI.OptionsWindow and SUI.OptionsWindow.SetContentBottomNote then
 			local text = name
 			if text == "" and type(opt.name) == "function" then
 				text = tostring(Safe(opt.name, info) or "")
@@ -1001,8 +1265,13 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 			if type(text) == "string" then
 				text = text:gsub("^[%s\r\n]+", ""):gsub("[%s\r\n]+$", "")
 			end
-			SUI.OptionsWindow:SetContentBottomNote(text)
+			SUI.OptionsWindow:SetContentBottomNote(text, opt.suiBorderless)
 			return y
+		elseif opt.suiInformationNote then
+			widget = W:InformationNote(parent, name, opt.suiNoteColor, opt.suiInformationNoteIcon)
+			widget.label:SetAlpha(opt.suiNoteTextAlpha or 1)
+			BindDynamicName(widget, opt, info)
+			compactW = nil
 		elseif opt.suiRightIcon and W.DescriptionRightIcon then
 			local function ResolveRightIcon()
 				if type(opt.suiRightIcon) == "function" then
@@ -1071,23 +1340,55 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 			if opt.image then
 				local iw = opt.imageWidth or 64
 				local ih = opt.imageHeight or 64
+				if opt.suiImageCorner == "BOTTOMCENTER" or opt.suiImageCorner == "BOTTOMLEFT" then
+					local OW = SUI._activeOptionsWindow or SUI.OptionsWindow
+					if OW and OW.content then
+						local image = OW._pageBottomImage
+						if not image or image:GetParent() ~= OW.content then
+							image = CreateFrame("Frame", nil, OW.content, nil, "renderer:2")
+							image:EnableMouse(false)
+							image.texture = image:CreateTexture(nil, "ARTWORK")
+							image.texture:SetAllPoints()
+							OW._pageBottomImage = image
+						end
+						image:SetSize(iw, ih)
+						image.texture:SetTexture(opt.image)
+						image:ClearAllPoints()
+						if opt.suiImageCorner == "BOTTOMLEFT" then
+							image:SetPoint("BOTTOMLEFT", OW.content, "BOTTOMLEFT",
+								16 + (tonumber(opt.suiImageCornerOffsetX) or 0),
+								16 + (tonumber(opt.suiImageCornerOffsetY) or 0))
+						else
+							image:SetPoint("BOTTOM", OW.content, "BOTTOM", 0,
+								tonumber(opt.suiImageCornerOffsetY) or 16)
+						end
+						image:SetFrameLevel(OW.content:GetFrameLevel())
+						image:Show()
+					end
+					return y
+				end
 				if opt.suiImageCorner == "BOTTOMRIGHT" or opt.suiImageCorner == "TOPRIGHT" then
 					local OW = SUI._activeOptionsWindow or SUI.OptionsWindow
 					if OW and OW.content then
 						local image = OW._pageCornerImage
-						if not image or image:GetParent() ~= OW.content or image._suiPath ~= opt.image then
-							if image then image:Hide() end
+						if not image or image:GetParent() ~= OW.content then
 							image = CreateFrame("Frame", nil, OW.content, nil, "renderer:2")
 							OW._pageCornerImage = image
-							image._suiPath = opt.image
+						end
+					if image._suiPath ~= opt.image or image._suiWidth ~= iw
+						or image._suiHeight ~= ih or image._suiFade ~= opt.suiImageFade then
 							image:SetSize(iw, ih)
-							PaintFadedIllustration(image, opt.image, iw, ih)
+							PaintFadedIllustration(image, opt.image, iw, ih, opt.suiImageFade)
+							image._suiPath, image._suiWidth, image._suiHeight, image._suiFade =
+								opt.image, iw, ih, opt.suiImageFade
 						end
 						image:ClearAllPoints()
 						if opt.suiImageCorner == "TOPRIGHT" then
-							image:SetPoint("TOPRIGHT", OW.content, "TOPRIGHT", 16, 0)
+							image:SetPoint("TOPRIGHT", OW.content, "TOPRIGHT",
+								16 + (tonumber(opt.suiImageCornerOffsetX) or 0), 0)
 						else
-							image:SetPoint("BOTTOMRIGHT", OW.content, "BOTTOMRIGHT", -16, 16)
+							image:SetPoint("BOTTOMRIGHT", OW.content, "BOTTOMRIGHT",
+								-16 + (tonumber(opt.suiImageCornerOffsetX) or 0), 16)
 						end
 						image:SetFrameLevel(OW.content:GetFrameLevel()
 							+ ((opt.suiImageCorner == "TOPRIGHT" or opt.suiImageBackground) and 0 or 2))
@@ -1140,10 +1441,10 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 					return -hostH
 				end
 				y = self:LayoutChild(parent, imgFrame, y, padX)
-				return y
+				return y + (tonumber(opt.suiImageBottomGap) or 0)
 			end
 			if opt.suiSpinner then
-				widget = W:SpinnerLabel(parent, text)
+				widget = W:SpinnerLabel(parent, text, T.fonts[opt.suiSpinnerFont or "title"])
 			else
 				widget = W:Description(parent, text)
 			end
@@ -1162,7 +1463,56 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 				return TTip(src)
 			end
 		end
-		widget = W:Header(parent, name, tipFn)
+		widget = W:Header(parent, name, tipFn, nil, nil, opt.suiTitleAccent, opt.suiHeaderNote, opt.suiHeaderNoteClick)
+		BindHeaderState(widget, opt, info)
+		local action = opt.suiHeaderAction
+		if action and action.type == "execute" then
+			local actionInfo = MakeInfo(path, action, handler)
+			local button = BuildHeaderAction(widget, action, actionInfo)
+			if opt.suiHeaderActionAdjacent then
+				button:SetPoint("LEFT", widget.label, "RIGHT", 10, tonumber(action.suiOffsetY) or 0)
+			else
+				button:SetPoint("RIGHT", widget, "RIGHT", 0, 0)
+				widget.label:SetPoint("RIGHT", button, "LEFT", -10, 0)
+			end
+			widget.label:SetJustifyH("LEFT")
+			widget:SetHeight(math.max(widget:GetHeight(), button:GetHeight()))
+			BindDisabled(button, action, actionInfo)
+			if type(action.suiResetDefaults) == "function" then
+				local reset = W:Button(widget, TUI(action.suiResetName or "ui.options_469631cb16"), function()
+					ApplyConfirm({confirm=action.suiResetConfirm}, actionInfo, function()
+						Safe(action.suiResetDefaults, actionInfo)
+					end)
+				end)
+				reset:SetWidth(math.ceil(reset.label:GetStringWidth() + 18))
+				if action.suiResetAlignRight then
+					reset:SetPoint("RIGHT", widget, "RIGHT", 0, 0)
+				elseif opt.suiHeaderActionAdjacent then
+					reset:SetPoint("LEFT", button, "RIGHT", 8, 0)
+				else
+					reset:SetPoint("RIGHT", widget, "RIGHT", 0, 0)
+					button:ClearAllPoints()
+					button:SetPoint("RIGHT", reset, "LEFT", -8, 0)
+				end
+				BindDisabled(reset, action, actionInfo)
+			end
+		elseif action and action.type == "toggle" then
+			local actionInfo = MakeInfo(path, action, handler)
+			local createToggle = action.suiSwitch and W.Switch or W.Checkbox
+			local toggle = createToggle(W, widget, ResolveName(action, actionInfo),
+				function() return CallGet(action, actionInfo) end,
+				function(value) CallSet(action, actionInfo, value) end, MakeTooltip(action, actionInfo), action.suiSwitch)
+			if not action.suiSwitch then
+				toggle:SetWidth(math.max(80, toggle.label:GetStringWidth() + 28))
+				toggle:SetHeight(math.max(toggle:GetHeight(), toggle.label:GetStringHeight()))
+				if action.suiBorder then W:BorderCheckbox(toggle) end
+			end
+			toggle:SetPoint("RIGHT", widget, "RIGHT", 0, 0)
+			widget.label:SetPoint("RIGHT", toggle, "LEFT", -10, 0)
+			widget:SetHeight(math.max(widget:GetHeight(), toggle:GetHeight()))
+			BindDisabled(toggle, action, actionInfo)
+
+		end
 		BindDynamicName(widget, opt, info)
 		compactW = nil
 	elseif t == "group" then
@@ -1249,6 +1599,7 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 					buttonText = false
 				end
 				widget = W:CompactListRow(parent, labelText, buttonText, onClick, iconTexture)
+				BindDisabled(widget, opt, info)
 				y = self:LayoutChild(parent, widget, y, padX)
 				return y
 			end
@@ -1260,6 +1611,24 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 			if typeOpt and idOpt and W.SelectInputButton then
 				if name and name ~= "" then
 					local header = W:Header(parent, name)
+					BindHeaderState(header, opt, info)
+					local toggleKey=opt.suiHeaderToggleKey
+					local toggleOpt=toggleKey and opt.args and opt.args[toggleKey]
+					if toggleOpt and toggleOpt.type=="toggle" then
+						local togglePath={};for i=1,#path do togglePath[i]=path[i] end
+						tinsert(togglePath,toggleKey)
+						local toggleInfo=MakeInfo(togglePath,toggleOpt,childHandler)
+						if not IsHidden(toggleOpt,toggleInfo) then
+							local toggle=W:Checkbox(header,ResolveName(toggleOpt,toggleInfo),
+								function() return CallGet(toggleOpt,toggleInfo) end,
+								function(value) CallSet(toggleOpt,toggleInfo,value) end,MakeTooltip(toggleOpt,toggleInfo))
+							toggle:SetWidth(math.ceil((toggle.label and toggle.label:GetStringWidth() or 60)+26))
+							toggle:SetPoint("RIGHT",header,"RIGHT",0,0)
+							header.label:SetPoint("RIGHT",toggle,"LEFT",-10,0)
+							header:SetHeight(math.max(header:GetHeight(),toggle:GetHeight()))
+							BindDisabled(toggle,toggleOpt,toggleInfo)
+						end
+					end
 					y = self:LayoutChild(parent, header, y, padX)
 				end
 				local typePath, idPath = {}, {}
@@ -1298,6 +1667,13 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 		if isInline then
 			local showHeader = type(name) == "string" and name:gsub("%s+", "") ~= ""
 			local sorted = SortedKeys(opt.args)
+			if opt.suiHeaderToggleKey then
+				for i = #sorted, 1, -1 do
+					if sorted[i].key == opt.suiHeaderToggleKey then
+						table.remove(sorted, i)
+					end
+				end
+			end
 			local childHandler = opt.handler or handler
 			local decorSplit = opt.suiDecorRightHalf and opt.suiPanelDecorIcon and true or false
 
@@ -1315,15 +1691,58 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 				end
 				-- Decorated split: title goes inside the left checkbox panel, not above the outer frame.
 				if not decorSplit then
-					local header = W:Header(parent, name, headerTipFn, opt.suiHeaderIcon, opt.suiHelpIcon)
+					local header = W:Header(parent, name, headerTipFn, opt.suiHeaderIcon, opt.suiHelpIcon, opt.suiTitleAccent, opt.suiHeaderNote, opt.suiHeaderNoteClick)
+					local trailing = opt.suiHeaderTrailingIcon
+					local iconPath = type(trailing) == "table" and trailing.path or trailing
+					if type(iconPath) == "string" and iconPath ~= "" then
+						local icon = header:CreateTexture(nil, "ARTWORK")
+						local size = type(trailing) == "table" and tonumber(trailing.size) or 18
+						icon:SetSize(size or 18, size or 18)
+						icon:SetPoint("LEFT", header.label, "LEFT", header.label:GetStringWidth() + 6, 0)
+						icon:SetTexture(iconPath)
+						local color = type(trailing) == "table" and trailing.color
+						if type(color) == "table" then
+							icon:SetVertexColor(color[1] or 1, color[2] or 1, color[3] or 1, color[4] or 1)
+						end
+						header.trailingIcon = icon
+					end
+					BindHeaderState(header, opt, info)
+					if opt.suiHeaderTextColor then T:SetTextColor(header.label, opt.suiHeaderTextColor) end
+					local toggleKey = opt.suiHeaderToggleKey
+					local toggleOpt = toggleKey and opt.args and opt.args[toggleKey]
+					local headerToggle
+					if toggleOpt and toggleOpt.type == "toggle" then
+						local togglePath = {}
+						for i = 1, #path do togglePath[i] = path[i] end
+						tinsert(togglePath, toggleKey)
+						local toggleInfo = MakeInfo(togglePath, toggleOpt, childHandler)
+						local toggle = W:Checkbox(header, ResolveName(toggleOpt, toggleInfo),
+							function() return CallGet(toggleOpt, toggleInfo) end,
+							function(value) CallSet(toggleOpt, toggleInfo, value) end,
+							MakeTooltip(toggleOpt, toggleInfo), nil, nil, nil, nil, nil,
+							type(toggleOpt.suiTooltip) == "function" and WrapTip(toggleOpt.suiTooltip) or nil)
+						toggle:SetWidth(math.ceil((toggle.label and toggle.label:GetStringWidth() or 60) + 26))
+						toggle:SetPoint("RIGHT", header, "RIGHT", 0, 0)
+						header:SetHeight(math.max(header:GetHeight(), toggle:GetHeight()))
+						if header.note then
+							header.note:ClearAllPoints()
+							header.note:SetPoint("LEFT", header.label, "RIGHT", 10, 0)
+							header.note:SetPoint("RIGHT", toggle, "LEFT", -10, 0)
+						else
+							header.label:SetPoint("RIGHT", toggle, "LEFT", -10, 0)
+						end
+						BindDisabled(toggle, toggleOpt, toggleInfo)
+						headerToggle = toggle
+					end
 					local action = opt.suiHeaderAction
 					if action and action.type == "execute" then
 						local actionInfo = MakeInfo(path, action, childHandler)
-						local button = W:Button(header, ResolveName(action, actionInfo), function()
-							ApplyConfirm(action, actionInfo, function() CallFunc(action, actionInfo) end)
-						end, nil, function() return ResolveName(action, actionInfo) end)
-						button:SetWidth(math.max(60, button.label:GetStringWidth() + 20))
-						if opt.suiHeaderActionAdjacent then
+						local button = BuildHeaderAction(header, action, actionInfo)
+						if headerToggle then
+							button:SetPoint("RIGHT", headerToggle, "LEFT", -8, 0)
+							local label = header.note or header.label
+							label:SetPoint("RIGHT", button, "LEFT", -10, 0)
+						elseif opt.suiHeaderActionAdjacent then
 							button:SetPoint("LEFT", header.label, "RIGHT", 10, 0)
 						else
 							button:SetPoint("RIGHT", header, "RIGHT", 0, 0)
@@ -1337,6 +1756,8 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 				end
 			end
 
+			-- A header-only feature needs no empty panel below its enable switch.
+			if #sorted == 0 and opt.suiHeaderToggleKey then return y end
 			-- Outer frame: decor icon on the left; title + checkbox panel on the right.
 			if decorSplit then
 				local pad = (T and T.sizes and T.sizes.panelPad) or 8
@@ -1353,6 +1774,7 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 				local titleH = 0
 				if showHeader then
 					title = W:Header(outer, name, headerTipFn, opt.suiHeaderIcon, opt.suiHelpIcon)
+					BindHeaderState(title, opt, info)
 					title._suiSkipRelayout = true
 					titleH = title:GetHeight() or 22
 				end
@@ -1444,7 +1866,7 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 							return CallGet(eOpt, eInfo)
 						end, function(value)
 							CallSet(eOpt, eInfo, value)
-						end, tipFn, eOpt.suiHelpIcon, eOpt.suiPreviewKey, eOpt.suiIndent)
+						end, tipFn, eOpt.suiHelpIcon, eOpt.suiPreviewKey, eOpt.suiIndent, eOpt.suiSoundIcon, eOpt.suiSeparateInlineIcons, type(eOpt.suiTooltip) == "function" and WrapTip(eOpt.suiTooltip) or nil)
 					elseif eOpt.type == "execute" then
 						widget = W:Button(leftPanel, eName, function()
 							ApplyConfirm(eOpt, eInfo, function()
@@ -1509,7 +1931,11 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 				return y
 			end
 
-			local panel = W:Panel(parent)
+			local panel = W:Panel(parent, opt.suiPanelTexture, opt.suiPanelTexCoord, opt.suiPanelDesaturated)
+			if opt.suiBorderless then panel:SetBackdrop(nil) end
+			if type(opt.suiBodyDisabled) == "function" then
+				BindBodyState(panel, opt, function() return IsDisabled(opt, info) or opt.suiBodyDisabled() end)
+			end
 			panel:SetHeight(10)
 			panel._suiTwoCol = opt.suiTwoCol and true or false
 			panel._suiThreeCol = opt.suiThreeCol and true or false
@@ -1522,6 +1948,46 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 				panel:SetWidth(parentW)
 			end
 			local innerY = -pad
+			if opt.suiToggleColor then
+				local spec = opt.suiToggleColor
+				local toggleOpt, colorOpt = opt.args[spec.toggle], opt.args[spec.color]
+				local togglePath, colorPath = {}, {}
+				for i, key in ipairs(path) do togglePath[i], colorPath[i] = key, key end
+				tinsert(togglePath, spec.toggle); tinsert(colorPath, spec.color)
+				local toggleInfo = MakeInfo(togglePath, toggleOpt, childHandler)
+				local colorInfo = MakeInfo(colorPath, colorOpt, childHandler)
+				local toggle = W:Checkbox(panel, ResolveName(toggleOpt, toggleInfo),
+					function() return CallGet(toggleOpt, toggleInfo) end,
+					function(value) CallSet(toggleOpt, toggleInfo, value) end,
+					MakeTooltip(toggleOpt, toggleInfo), toggleOpt.suiHelpIcon, toggleOpt.suiPreviewKey)
+				local color = W:ColorPicker(panel, ResolveName(colorOpt, colorInfo),
+					function() return CallGetColor(colorOpt, colorInfo) end,
+					function(r, g, b, a) CallSetColor(colorOpt, colorInfo, r, g, b, a) end,
+					colorOpt.hasAlpha, MakeTooltip(colorOpt, colorInfo), colorOpt.suiPreviewKey)
+				BindDisabled(toggle, toggleOpt, toggleInfo)
+				BindDisabled(color, colorOpt, colorInfo)
+				panel.toggle, panel.color = toggle, color
+				toggle:SetPoint("TOPLEFT", panel, "TOPLEFT", pad, -pad)
+				color:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -pad, -pad)
+				toggle.label:SetWordWrap(true)
+				panel.MeasureHeight = function(self, width)
+					if self._layoutLock then return self:GetHeight() end
+					self._layoutLock = true
+					local colorWidth = math.ceil(color.label:GetStringWidth()) + 8 + color.swatch:GetWidth()
+					local toggleWidth = math.max(60, (width or self:GetWidth()) - pad * 2 - colorWidth - colGap)
+					color:SetWidth(colorWidth)
+					toggle:SetWidth(toggleWidth)
+					toggle.label:SetWidth(math.max(30, toggleWidth - 22))
+					local height = math.max(T.sizes.rowH or 22, toggle.label:GetStringHeight() + 4)
+					toggle:SetHeight(height); color:SetHeight(height)
+					self:SetHeight(height + pad * 2)
+					self._layoutLock = nil
+					return self:GetHeight()
+				end
+				panel._relayoutInline = function(self) self:MeasureHeight(self:GetWidth()) end
+				panel:SetScript("OnSizeChanged", panel._relayoutInline)
+				return self:LayoutChild(parent, panel, y, padX)
+			end
 			local rendered = 0
 			local pendingRow = {}
 			local panelInnerW = math.max(80, (panel:GetWidth() or parentW or 400) - pad * 2)
@@ -1613,7 +2079,8 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 						local w = ratioTotal and ((contentW - colGap) * widget._suiWidthRatio / ratioTotal)
 							or ((rowCols > 1) and colW or nil)
 						widget._suiHalf = nil
-						widget._suiThird = nil
+						widget._suiThird = canThreeCol and not ratioTotal or nil
+						if widget._suiThird then widget._suiKeepRow = nil end
 						if w then
 							widget._fixedWidth = w
 							widget:ClearAllPoints()
@@ -1690,13 +2157,19 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 						end)
 					end
 				elseif eOpt.type == "execute" then
-					widget = W:Button(panel, eName, function()
-						ApplyConfirm(eOpt, eInfo, function()
+					if type(eOpt.suiTestActive) == "function" then
+						widget = W:TestControls(panel, eName, eOpt.suiTestActive, function()
 							CallFunc(eOpt, eInfo)
 						end)
-					end, tipFn, function()
-						return ResolveName(eOpt, eInfo)
-					end)
+					else
+						widget = W:Button(panel, eName, function()
+							ApplyConfirm(eOpt, eInfo, function()
+								CallFunc(eOpt, eInfo)
+							end)
+						end, tipFn, function()
+							return ResolveName(eOpt, eInfo)
+						end)
+					end
 					if eOpt.suiFitText and widget then
 						widget._suiFitText = true
 						local function MeasureFitWidth(btn)
@@ -1704,7 +2177,7 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 							if btn.label and btn.label.GetStringWidth then
 								tw = btn.label:GetStringWidth() or 0
 							end
-							return math.max(24, math.ceil(tw + 20))
+							return math.max(24, math.ceil(tw + (btn.play and 28 or 20)))
 						end
 						widget.FitToText = function(self)
 							local w = MeasureFitWidth(self)
@@ -1746,7 +2219,7 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 						return CallGet(eOpt, eInfo)
 					end, function(value)
 						CallSet(eOpt, eInfo, value)
-					end, tipFn, eOpt.suiHelpIcon, eOpt.suiPreviewKey, eOpt.suiIndent)
+					end, tipFn, eOpt.suiHelpIcon, eOpt.suiPreviewKey, eOpt.suiIndent, eOpt.suiSoundIcon, eOpt.suiSeparateInlineIcons, type(eOpt.suiTooltip) == "function" and WrapTip(eOpt.suiTooltip) or nil)
 					if widget and eOpt.suiRowHeight then
 						widget:SetHeight(eOpt.suiRowHeight)
 					end
@@ -1796,7 +2269,8 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 						buttonTooltipFn,
 						function()
 							return IsHidden(buttonOpt, buttonInfo)
-						end
+						end,
+						buttonOpt.suiButtonStyle
 					)
 					if selectOpt.suiCompact then
 						rowWidget._fixedWidth = (T and T.sizes and T.sizes.controlMaxW) or 320
@@ -1843,7 +2317,9 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 					else
 						panel:SetHeight(pad * 2)
 					end
-					AttachPanelDecorIcon(panel, opt.suiPanelDecorIcon, pad)
+						AttachPanelDecorIcon(panel, opt.suiPanelDecorIcon, pad,
+							opt.suiPanelDecorIconWidth, opt.suiPanelDecorIconHeight,
+							opt.suiPanelDecorIconOffsetX)
 					panel:SetScript("OnSizeChanged", function(self)
 						self:_relayoutInline()
 					end)
@@ -1945,7 +2421,9 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 					else
 						panel:SetHeight(pad * 2)
 					end
-					AttachPanelDecorIcon(panel, opt.suiPanelDecorIcon, pad)
+					AttachPanelDecorIcon(panel, opt.suiPanelDecorIcon, pad,
+						opt.suiPanelDecorIconWidth, opt.suiPanelDecorIconHeight,
+						opt.suiPanelDecorIconOffsetX)
 					panel:SetScript("OnSizeChanged", function(self)
 						self:_relayoutInline()
 					end)
@@ -2021,6 +2499,11 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 				end
 			end
 			FlushPendingRow()
+			-- A header toggle may leave only class/mode-hidden controls in the body.
+			if rendered == 0 and (opt.suiHideEmptyPanel or opt.suiHeaderToggleKey) then
+				panel:Hide()
+				return y
+			end
 			-- After width settles (anchors / OnSizeChanged), remeasure wrapped text
 			-- and grow the bordered panel to fit.
 			panel._relayoutInline = function(self)
@@ -2048,7 +2531,9 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 			end
 
 			-- Decorative icon centered in the empty right half/third (e.g. Profiles / Transfer).
-			AttachPanelDecorIcon(panel, opt.suiPanelDecorIcon, pad)
+			AttachPanelDecorIcon(panel, opt.suiPanelDecorIcon, pad,
+				opt.suiPanelDecorIconWidth, opt.suiPanelDecorIconHeight,
+				opt.suiPanelDecorIconOffsetX)
 
 			panel:SetScript("OnSizeChanged", function(self)
 				self:_relayoutInline()
@@ -2059,6 +2544,7 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 		else
 			-- Non-inline nested group: show as header + children in content
 			local header = W:Header(parent, name)
+			BindHeaderState(header, opt, info)
 			y = self:LayoutChild(parent, header, y)
 			local pad = (T and T.sizes and T.sizes.contentPad) or 4
 			local sorted = SortedKeys(opt.args)
@@ -2140,13 +2626,18 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 
 	if widget then
 		widget._suiExternalSyncKey = opt.suiExternalSyncKey
+		if SUI.OptionsSearch then SUI.OptionsSearch:Track(widget, path) end
 		if compactW then
 			widget._fixedWidth = compactW
 		end
 		if opt.suiAlign == "CENTER" or opt.suiAlign == "center" then
 			widget._alignCenter = true
 			-- Center label + control inside the fixed-width row.
-			if widget.label then
+			if t == "toggle" then
+				-- Keep the checkbox, inline icons and label together on one line.
+				widget._fixedWidth = (tonumber(opt.suiIndent) or 0) + widget.box:GetWidth()
+					+ 6 + widget.label:GetStringWidth() + (widget.help and widget.help:GetWidth() + 4 or 0)
+			elseif widget.label then
 				widget.label:ClearAllPoints()
 				widget.label:SetJustifyH("CENTER")
 				widget.label:SetPoint("TOP", widget, "TOP", 0, 0)
@@ -2166,6 +2657,9 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 				end
 			end
 		end
+		if t == "toggle" and opt.suiBorder then
+			W:BorderCheckbox(widget, opt.suiIndent, opt.suiHelpIcon)
+		end
 		BindDisabled(widget, opt, info)
 		y = self:LayoutChild(parent, widget, y, padX)
 	end
@@ -2174,6 +2668,7 @@ end
 
 function R:RenderSection(parent, sectionOpt, path)
 	if not parent then return end
+	if SUI.OptionsSearch then SUI.OptionsSearch:Track(parent, path) end
 
 	local contentPad = (T and T.sizes and T.sizes.contentPad) or 4
 	local y = -contentPad
@@ -2184,23 +2679,125 @@ function R:RenderSection(parent, sectionOpt, path)
 		parent:SetHeight(40)
 		return
 	end
-	if sectionOpt.suiPageBackground then
-		local window = SUI.OptionsWindow
-		local anchor = window and window.tabBar
-		if anchor then
-			local art = window._pageBackgroundArt
-			if not art then
-				art = CreateFrame("Frame", nil, window.root, nil, "renderer:9")
-				window._pageBackgroundArt = art
-				art:SetSize(256, 128)
-				PaintFadedIllustration(art, sectionOpt.suiPageBackground, 256, 128)
+	y = y - ShowPageIllustration(sectionOpt)
+	local previewWindow = SUI._activeOptionsWindow or SUI.OptionsWindow
+	local previewModel = previewWindow and previewWindow._sharedPreviewId and SUI[previewWindow._sharedPreviewId]
+	if sectionOpt.suiPreviewGroup and previewModel and previewModel.SetSelectedGroup then
+		previewModel:SetSelectedGroup(sectionOpt.suiPreviewGroup, sectionOpt.suiPreviewSelectedSpell)
+	end
+	if sectionOpt.suiInlineTabs then
+		local core = SUI.OptionsCore
+		local window = SUI._activeOptionsWindow or SUI.OptionsWindow
+		local tabs = core:GetTabGroups(sectionOpt)
+		core._inlineTabState = core._inlineTabState or {}
+		local stateKey = table.concat(path or {}, "/")
+		local selected = core._inlineTabState[stateKey]
+		local found
+		for _, tab in ipairs(tabs) do if tab.key == selected then found = tab end end
+		found = found or tabs[1]
+		if not found then parent:SetHeight(40); return end
+		core._inlineTabState[stateKey] = found.key
+		local child, tabBar
+		local function RenderTab(tab)
+			if sectionOpt.suiPreviewSelectedSpell and previewModel and previewModel.SetSelectedSpell then
+				previewModel:SetSelectedSpell(nil)
 			end
-			art:ClearAllPoints()
-			art:SetPoint("TOP", anchor, "TOP", 0, 0)
-			art:SetFrameLevel(math.max(0, anchor:GetFrameLevel() - 1))
-			art:Show()
+			local add = tab.opt.args and tab.opt.args.addSpell
+			if add and add._syncSpellType then add._syncSpellType(tab.key) end
+			if child then
+				W:CloseOpenDropdown({ fromClearContent = true })
+				if W.HideCooltip then W.HideCooltip() end
+				SUI._optionsTextEditing = nil
+				child:Hide()
+				child:SetParent(nil)
+				if SUI.OptionsPool then SUI.OptionsPool:Release(child) end
+			end
+			child = CreateFrame("Frame", nil, parent, nil, "renderer:inlineTabBody")
+			child:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y)
+			child:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, y)
+			child:SetWidth(parent:GetWidth())
+			local childPath = {}
+			for i, key in ipairs(path or {}) do childPath[i] = key end
+			tinsert(childPath, tab.key)
+			self:RenderSection(child, tab.opt, childPath)
+			parent:SetHeight(math.max(40, -y + child:GetHeight()))
 		end
-		y = y - 96
+		if #tabs > 1 then
+			local barH
+			barH, tabBar = window:RenderInlineSubTabs(parent, y, tabs, found.key, function(key)
+				if core._inlineTabState[stateKey] == key then return end
+				for _, tab in ipairs(tabs) do
+					if tab.key == key then
+						core._inlineTabState[stateKey] = key
+						tabBar:SetActiveKey(key)
+						core:RenderInlineBranch(path, function() RenderTab(tab) end)
+						return
+					end
+				end
+			end)
+			y = y - barH - T.sizes.tabContentGap
+		end
+		RenderTab(found)
+		return
+	end
+	if sectionOpt.suiTwoPane then
+		self:RenderTwoPaneAddonList(parent, sectionOpt, path)
+		return
+	end
+	if sectionOpt.suiSidePreview then
+		-- Same proportions as a detail pane and its navigation column, with
+		-- the wide settings body on the left and artwork at the top right.
+		local split = CreateFrame("Frame", nil, parent, nil, "renderer:sidePreview")
+		local left = CreateFrame("Frame", nil, split, nil, "renderer:sidePreviewControls")
+		T:ApplyFlat(left, T.colors.panelBg, T.colors.borderSoft)
+		local body = CreateFrame("Frame", nil, left, nil, "renderer:sidePreviewBody")
+		local inset = T.sizes.pageInset or 12
+		body:SetPoint("TOPLEFT", left, "TOPLEFT", inset, -inset)
+		local right = CreateFrame("Frame", nil, split, nil, "renderer:sidePreviewArt")
+		local gap = 10
+		split:SetWidth(math.max(300, (parent:GetWidth() or ResolveContentWidth()) - contentPad * 2))
+		local artWidth = tonumber(sectionOpt.suiSidePreviewWidth) or T.sizes.addonListW or 200
+		local function SetWidths()
+			local width = split:GetWidth()
+			local rightW = math.min(artWidth, width / 3)
+			left:SetWidth(width - rightW - gap)
+			body:SetWidth(math.max(1, left:GetWidth() - inset * 2))
+			right:SetWidth(rightW)
+			left:ClearAllPoints(); left:SetPoint("TOPLEFT", split, "TOPLEFT", 0, 0)
+			right:ClearAllPoints(); right:SetPoint("TOPRIGHT", split, "TOPRIGHT", 0, 0)
+		end
+		SetWidths()
+		local bodyOpt = {}
+		for key, value in pairs(sectionOpt) do bodyOpt[key] = value end
+		bodyOpt.suiSidePreview = nil
+		self:RenderSection(body, bodyOpt, path)
+		local preview = SUI.OptionsPreviews:Create(right, {
+			suiPreview = sectionOpt.suiSidePreview, suiPreviewDecoration = true,
+			suiPreviewVariant = sectionOpt.suiPreviewVariant,
+		})
+		local previewW, previewH = preview:GetWidth(), preview:GetHeight()
+		preview:SetPoint("TOP", right, "TOP", 0, 0)
+		preview:SetAlpha(1)
+		split._sidePreviewControls, split._sidePreviewArt = left, right
+		local function Layout()
+			if split._layoutLock then return end
+			split._layoutLock = true
+			SetWidths()
+			local scale = math.min(1, right:GetWidth() / math.max(1, previewW))
+			preview:SetScale(scale)
+			right:SetHeight(previewH * scale)
+			local bottom = RemeasureWrappedChildren(body, contentPad)
+			body:SetHeight(math.max(contentPad * 2, bottom + contentPad))
+			left:SetHeight(math.max(body:GetHeight() + inset * 2, right:GetHeight()))
+			split:SetHeight(math.max(left:GetHeight(), right:GetHeight()))
+			parent:SetHeight(math.max(contentPad * 2, -y + split:GetHeight() + contentPad))
+			split._layoutLock = nil
+		end
+		split:SetScript("OnSizeChanged", Layout)
+		body._onContentHeightChanged = Layout
+		self:LayoutChild(parent, split, y, contentPad)
+		Layout()
+		return
 	end
 	if sectionOpt.suiGroupFramesSettings then
 		local args = sectionOpt.args or {}
@@ -2214,7 +2811,8 @@ function R:RenderSection(parent, sectionOpt, path)
 		local gap = 10
 		local mainOpt = args.mainBlock
 		if mainOpt then
-			local header = W:Header(parent, ResolveName(mainOpt, MakeInfo(ChildPath("mainBlock"), mainOpt, sectionHandler)))
+			local header = W:Header(parent, ResolveName(mainOpt, MakeInfo(ChildPath("mainBlock"), mainOpt, sectionHandler)),
+				nil, nil, nil, mainOpt.suiTitleAccent)
 			header:SetWidth(totalW)
 			local toggleOpt = mainOpt.args and mainOpt.args.raidStyleParty
 			if toggleOpt then
@@ -2257,21 +2855,20 @@ function R:RenderSection(parent, sectionOpt, path)
 			ChildPath("autoBlock"), 0, 0, sectionHandler)
 		rightY = self:RenderControl(right, "resetPosition", args.resetPosition,
 			ChildPath("resetPosition"), rightY, 0, sectionHandler)
-		left:SetHeight(math.max(1, -leftY))
-		right:SetHeight(math.max(1, -rightY))
-		row:SetHeight(math.max(left:GetHeight(), right:GetHeight()))
-		y = self:LayoutChild(parent, row, y, contentPad)
-        if args.cooldowns then
-            y = self:RenderControl(parent, "cooldowns", args.cooldowns,
-                ChildPath("cooldowns"), y, contentPad, sectionHandler)
+        local compactColumns = type(sectionOpt.suiCompactColumns) == "function" and sectionOpt.suiCompactColumns()
+        if compactColumns then
+            for _,key in ipairs({"classicScale","cooldowns","auraBlacklist","castbars"}) do
+                if args[key] then leftY=self:RenderControl(left,key,args[key],ChildPath(key),leftY,0,sectionHandler) end
+            end
         end
-        if args.auraBlacklist then
-            y = self:RenderControl(parent, "auraBlacklist", args.auraBlacklist,
-                ChildPath("auraBlacklist"), y, contentPad, sectionHandler)
-        end
-        if args.castbars then
-            y = self:RenderControl(parent, "castbars", args.castbars,
-                ChildPath("castbars"), y, contentPad, sectionHandler)
+        left:SetHeight(math.max(1,-leftY))
+        right:SetHeight(math.max(1,-rightY))
+        row:SetHeight(math.max(left:GetHeight(),right:GetHeight()))
+        y=self:LayoutChild(parent,row,y,contentPad)
+        if not compactColumns then
+            for _,key in ipairs({"cooldowns","auraBlacklist","castbars"}) do
+                if args[key] then y=self:RenderControl(parent,key,args[key],ChildPath(key),y,contentPad,sectionHandler) end
+            end
         end
 		local bottom = RemeasureWrappedChildren(parent, contentPad)
 		parent:SetHeight(math.max(contentPad * 2, bottom + contentPad))
@@ -2379,7 +2976,7 @@ function R:RenderSection(parent, sectionOpt, path)
 	-- (they are shown as tabs). Render only leaf controls + inline groups.
 	local sorted = SortedKeys(sectionOpt.args)
     local sectionParent
-    local needsBlock = #sorted > 0
+    local needsBlock = #sorted > 0 and not sectionOpt.suiBorderless
     for _, entry in ipairs(sorted) do
         local option = entry.opt
         if option.type == "group" or option.image or SUI.OptionsPreviews:Resolve(option) then
@@ -2481,8 +3078,10 @@ local function CollectTwoPaneEntries(groupOpt)
 					key = k,
 					order = tonumber(v.order) or 100,
 					opt = v,
-					label = ResolveName(v, info),
+					label = type(v.suiListName) == "function" and Safe(v.suiListName, info)
+						or ResolveName(v, info),
 					icon = icon,
+					iconTexCoord = v.suiListIconTexCoord,
 					listGroup = v.suiListGroup,
 					listGroupRank = tonumber(v.suiListGroupRank),
 					listGroupOrder = tonumber(v.suiListGroupOrder),
@@ -2520,6 +3119,11 @@ local function CollectTwoPaneEntries(groupOpt)
 				return oa < ob
 			end
 		end
+		-- Settings navigation can keep an explicit sequence; extension lists
+		-- retain their alphabetical ordering by default.
+		if groupOpt.suiListSort == "order" and a.order ~= b.order then
+			return a.order < b.order
+		end
 		local la = tostring(a.label or a.key):lower()
 		local lb = tostring(b.label or b.key):lower()
 		if la == lb then
@@ -2536,15 +3140,39 @@ local function CollectTwoPaneEntries(groupOpt)
 	return list, shared
 end
 
+-- The same selection artwork is used by list entries and opt-in detail headers.
+local function PaintSelection(texture, disabled, alpha)
+	texture:SetTexCoord(0, 1, 0, 1)
+	texture:SetBlendMode("ADD")
+	texture:SetVertexColor(1, 1, 1, alpha)
+	texture:SetTexture(disabled and "Interface\\BUTTONS\\UI-Listbox-Highlight2.blp"
+		or "Interface\\BUTTONS\\UI-Listbox-Highlight.blp")
+end
+
 local function StyleAddonListButton(btn, active)
 	btn._active = active and true or false
+	btn:SetBackdrop(nil)
+	local highlight = btn._listSelection
+	if not highlight then
+		highlight = btn:CreateTexture(nil, "BACKGROUND")
+		highlight:SetAllPoints(btn)
+		highlight:SetTexCoord(0, 1, 0, 1)
+		highlight:SetBlendMode("ADD")
+		btn._listSelection = highlight
+	end
 	if active then
-		T:ApplyFlat(btn, T.colors.navActive, T.colors.accent)
-		T:SetTextColor(btn.label, btn._componentDisabled and "disabled" or "title")
+		PaintSelection(highlight, btn._componentDisabled, btn._componentDisabled and 0.25 or 0.45)
+		highlight:Show()
+		T:SetTextColor(btn.label, btn._componentDisabled and "disabled" or "accentTitle")
 	else
-		btn:SetBackdrop(nil)
+		highlight:Hide()
 		T:SetTextColor(btn.label, btn._componentDisabled and "disabled" or "text")
 	end
+	local colors = btn.entry and btn.entry.opt and btn.entry.opt.suiListTextColors
+	local color = colors and (btn._componentDisabled and colors.disabled or colors.enabled)
+	if color then btn.label:SetTextColor(unpack(color)) end
+	if btn.icon then btn.icon:SetAlpha(btn._componentDisabled and 0.45 or 1) end
+	if btn.entry and btn.entry.opt.suiMuted then btn:SetAlpha(btn._muted and 0.45 or 1) end
 end
 
 local function GetNestedTabGroups(opt)
@@ -2576,19 +3204,13 @@ local function GetNestedTabGroups(opt)
 end
 
 local function StyleLocalTab(btn, active)
-	btn._active = active and true or false
-	if active then
-		T:ApplyFlat(btn, T.colors.tabActive, T.colors.accent)
-		T:SetTextColor(btn.label, "title")
-	else
-		T:ApplyFlat(btn, T.colors.tabBg, T.colors.borderSoft)
-		T:SetTextColor(btn.label, "textDim")
-	end
+	T:StyleTabButton(btn, active)
 end
 
 -- Two-pane detail redraws on its own (left-list click, nested tabs), so it keeps
 -- a separate hidden snapshot instead of piggybacking on the page one.
 function R:RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
+	if SUI.OptionsSearch then SUI.OptionsSearch:CancelReveal() end
 	local core = SUI._activeOptionsCore or SUI.OptionsCore
 	local token = core and core.BeginHiddenCapture and core:BeginHiddenCapture()
 	local ok, err = pcall(self._RenderAddonDetail, self, detailHost, addonOpt, addonPath, addonKey)
@@ -2601,6 +3223,7 @@ function R:RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 end
 
 function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
+	if SUI.OptionsSearch then SUI.OptionsSearch:Track(detailHost, addonPath) end
 	W:CloseOpenDropdown({ fromClearContent = true })
 	-- Return the previous detail subtree before acquiring its replacement.
 	local old = detailHost._body
@@ -2615,6 +3238,15 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 	local right = detailHost:GetParent()
 	while right and not right._enableHost and not right._addonListSyncHeights do
 		right = right:GetParent()
+	end
+	if SUI.OptionsSearch then SUI.OptionsSearch:TrackPane(right, addonPath) end
+	if right and right._layoutDetailHeader then right._layoutDetailHeader(addonOpt) end
+	if right and right._disabledFooter then
+		local footer = right._disabledFooter
+		footer:Hide()
+		footer:SetParent(nil)
+		if SarychUI.OptionsPool then SarychUI.OptionsPool:Release(footer) end
+		right._disabledFooter = nil
 	end
 	local shell = right and right:GetParent()
 	local rightW = ResolveTwoPaneRightWidth(shell or right)
@@ -2634,7 +3266,7 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 	local titleParent = titleLabel and titleLabel:GetParent()
 	local function RefreshTitleLayout()
 		if right and right._setTitleIcon then
-			local icon = addonOpt and addonOpt.icon
+			local icon = addonOpt and not addonOpt.suiListIconOnly and addonOpt.icon
 			if type(icon) == "function" then
 				icon = Safe(icon)
 			end
@@ -2665,6 +3297,14 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 		RefreshTitleLayout()
 	end
 	local enableOpt = addonOpt and addonOpt.args and addonOpt.args.enabled
+	local function MasterIsOff()
+		if not enableOpt or enableOpt.type ~= "toggle" then return false end
+		local enablePath = {}
+		for i = 1, #(addonPath or {}) do enablePath[i] = addonPath[i] end
+		tinsert(enablePath, "enabled")
+		local value = CallGet(enableOpt, MakeInfo(enablePath, enableOpt, addonOpt.handler))
+		return value == false or value == 0
+	end
 	if enableOpt and enableOpt.type == "toggle" and enableHost then
 		local enablePath = {}
 		for i = 1, #(addonPath or {}) do
@@ -2687,27 +3327,32 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 					return TTip(src)
 				end
 			end
-			local widget = W:Checkbox(enableHost, enableName or TUI("ui.enable_a54eaf37"), function()
+			local createToggle = enableOpt.suiSwitch and W.Switch or W.Checkbox
+			local widget = createToggle(W, enableHost, enableName or TUI("ui.enable_a54eaf37"), function()
 				return CallGet(enableOpt, enableInfo)
 			end, function(value)
 				CallSet(enableOpt, enableInfo, value)
-			end, tooltipFn)
+			end, tooltipFn, enableOpt.suiSwitch)
 			BindDisabled(widget, enableOpt, enableInfo)
 			local needW = 16 + 6 + ((widget.label and widget.label:GetStringWidth()) or 60) + 4
-			needW = math.max(80, needW)
+			needW = enableOpt.suiSwitch and widget:GetWidth() or math.max(80, needW)
 			enableHost:SetWidth(needW)
 			widget:ClearAllPoints()
-			widget:SetPoint("TOPLEFT", enableHost, "TOPLEFT", 0, 0)
-			widget:SetPoint("BOTTOMRIGHT", enableHost, "BOTTOMRIGHT", 0, 0)
+			if enableOpt.suiSwitch then
+				widget:SetPoint("RIGHT", enableHost, "RIGHT", 0, 0)
+			else
+				widget:SetPoint("TOPLEFT", enableHost, "TOPLEFT", 0, 0)
+				widget:SetPoint("BOTTOMRIGHT", enableHost, "BOTTOMRIGHT", 0, 0)
+			end
 			enableHost._widget = widget
 			enableHost:Show()
 			RefreshTitleLayout()
 		end
 	end
 	local titleExtraShown = false
-	local titleToggleWidth = enableHost and enableHost:GetWidth()
+	local titleToggleWidth = enableHost and enableHost._widget and enableHost:GetWidth() or 0
 	local function RefreshTitleExtra(extra)
-		if not (enableHost and enableHost._widget) then return end
+		if not enableHost then return end
 		if enableHost._extra then
 			enableHost._extra:Hide()
 			enableHost._extra:SetParent(nil); if SarychUI.OptionsPool then SarychUI.OptionsPool:Release(enableHost._extra) end
@@ -2715,26 +3360,45 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 		end
 		titleExtraShown = false
 		local toggle = enableHost._widget
-		toggle:ClearAllPoints()
-		toggle:SetWidth(titleToggleWidth)
-		toggle:SetPoint("RIGHT", enableHost, "RIGHT", 0, 0)
+		local extraGap = toggle and 8 or 0
+		if toggle then
+			toggle:ClearAllPoints()
+			toggle:SetWidth(titleToggleWidth)
+			toggle:SetPoint("RIGHT", enableHost, "RIGHT", 0, 0)
+		end
 		enableHost:SetWidth(titleToggleWidth)
 		if type(extra) == "table" and extra.type == "execute" then
 			local extraInfo = MakeInfo(addonPath, extra, addonOpt.handler)
 			if not IsHidden(extra, extraInfo) then
 				local button
-				button = W:Button(enableHost, ResolveName(extra, extraInfo), function()
+				local function Activate()
 					ApplyConfirm(extra, extraInfo, function() CallFunc(extra, extraInfo) end)
 					if button.Refresh then button:Refresh() end
-				end, MakeTooltip(extra, extraInfo), function() return ResolveName(extra, extraInfo) end)
-				button:SetWidth(110)
+				end
+				if type(extra.suiTestActive) == "function" then
+					button = W:TestControls(enableHost, ResolveName(extra, extraInfo), extra.suiTestActive, Activate)
+				else
+					local style = extra.suiButtonStyle
+					button = W:Button(enableHost, ResolveName(extra, extraInfo), Activate,
+						MakeTooltip(extra, extraInfo), function() return ResolveName(extra, extraInfo) end, style)
+					if style and (style.fitText or style.fitTextWidth or style.iconButton) then
+						button:SetScript("OnSizeChanged", function()
+							if enableHost._extra ~= button then return end
+							enableHost:SetWidth(titleToggleWidth + button:GetWidth() + extraGap)
+							RefreshTitleLayout()
+						end)
+					else
+						button:SetWidth(110)
+					end
+				end
 				button:SetPoint("LEFT", enableHost, "LEFT", 0, 0)
 				BindDisabled(button, extra, extraInfo)
-				enableHost:SetWidth(titleToggleWidth + 118)
+				enableHost:SetWidth(titleToggleWidth + button:GetWidth() + extraGap)
 				enableHost._extra = button
 				titleExtraShown = true
 			end
 		end
+		if toggle or titleExtraShown then enableHost:Show() else enableHost:Hide() end
 		RefreshTitleLayout()
 	end
 	RefreshTitleExtra(addonOpt and addonOpt.suiTabBarExtra)
@@ -2758,12 +3422,89 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 	body:SetPoint("TOPRIGHT", 0, 0)
 	body:SetWidth(hostW)
 	local bodyDisabled = type(bodyOpt.suiBodyDisabled) == "function" and bodyOpt.suiBodyDisabled()
-	local titleOnly = bodyOpt.args and not next(bodyOpt.args)
-	if titleLabel then
-		titleLabel:SetAlpha(titleOnly and bodyDisabled and 0.45 or 1)
+	if addonPath and addonPath[1] == "addons" and MasterIsOff() then
+		bodyDisabled = true
 	end
-	if bodyDisabled then body:SetAlpha(0.45) end
+	local hideDisabledBody = bodyOpt.suiHideBodyWhenDisabled
+	if type(hideDisabledBody) == "function" then hideDisabledBody = Safe(hideDisabledBody) end
+	if bodyDisabled and hideDisabledBody then
+		bodyOpt.args = {}
+	end
+	local titleOnly = bodyOpt.args and not next(bodyOpt.args)
+	local function RefreshTitleState()
+		local disabled = (type(addonOpt.suiBodyDisabled) == "function" and addonOpt.suiBodyDisabled())
+			or MasterIsOff()
+		local alpha = disabled and 0.45 or 1
+		if titleLabel then titleLabel:SetAlpha(alpha) end
+		if right and right._titleHighlight then PaintSelection(right._titleHighlight, disabled, 0.2) end
+		if right and right._titleIcon then right._titleIcon:SetAlpha(alpha) end
+		if right and right._titleMeta then right._titleMeta:SetAlpha(alpha) end
+		if right and right._titleAccent then right._titleAccent:SetAlpha(alpha) end
+	end
+	-- Keep headings in sync on value-only refreshes as well as full renders.
+	if titleParent then titleParent.Refresh = RefreshTitleState end
+	RefreshTitleState()
+	if bodyDisabled and not bodyOpt.suiDisableBodyAlpha then body:SetAlpha(0.45) end
 	detailHost._body = body
+	local function ModeFooterText()
+		-- A mixed page can name the particular feature requiring extended mode.
+		local heading = addonOpt.suiClientModeFeature and TUI(addonOpt.suiClientModeFeature)
+			or ResolveName(addonOpt, addonPath)
+		heading = heading:gsub("|T.-|t", ""):match("^%s*(.-)%s*$")
+		return string.format(TUI("ui.system.extended.required_for"), heading)
+	end
+	local footerText = bodyOpt.suiClientModeNote and ModeFooterText()
+		or bodyOpt.suiDetailFooter or (bodyDisabled and bodyOpt.suiDisabledFooter)
+	if type(footerText) == "function" then footerText = Safe(footerText) end
+	if right and type(footerText) == "string" and footerText ~= "" then
+		-- Sibling of the scroll area: stays pinned and does not inherit body dimming.
+		local footer = W:InformationNote(right, TUI(footerText), "accent")
+		footer:SetFrameLevel(right:GetFrameLevel() + 120)
+		footer:EnableMouse(false)
+		local action = bodyOpt.suiDetailFooterAction
+		local detailStatus = bodyOpt.suiDetailStatus
+		if bodyOpt.suiClientModeNote then
+			action = {
+				name = "ui.common.go_to",
+				func = function()
+					SUI.OptionsCore:SelectSection("sui:system")
+					SUI.OptionsCore:SelectTab("general")
+				end,
+			}
+			detailStatus = function() return SUI.ClientMode and SUI.ClientMode:GetStatusText() end
+		end
+		if action then
+			W:InformationNoteAction(footer, TUI(action.name), function() Safe(action.func) end)
+		end
+		if detailStatus then
+			local status = W:Description(footer, "")
+			status:SetPoint("TOPLEFT", footer, "TOPLEFT", 0, 0)
+			footer.status = status
+			local measureNote = footer.MeasureHeight
+			footer.MeasureHeight = function(self, width)
+				status:SetWidth(width)
+				local top = status:MeasureHeight(width) + 6
+				self.label:ClearAllPoints()
+				self.label:SetPoint("TOPLEFT", self, "TOPLEFT", 16, -top)
+				self.icon:ClearAllPoints()
+				self.icon:SetPoint("TOPLEFT", self, "TOPLEFT", 0, -top)
+				local height = measureNote(self, width) + top
+				self:SetHeight(height)
+				return height
+			end
+			footer._suiValueWidget = true
+			footer.Refresh = function()
+				local text = detailStatus
+				if type(text) == "function" then text = Safe(text, info) end
+				status.label:SetText(TUI(text or ""))
+				if bodyOpt.suiClientModeNote then footer.label:SetText(ModeFooterText()) end
+				if right._layoutDisabledFooter then right._layoutDisabledFooter() end
+			end
+			footer:Refresh()
+		end
+		right._disabledFooter = footer
+	end
+	if right and right._layoutDisabledFooter then right._layoutDisabledFooter() end
 
 	local function RefreshDetailHeights()
 		if not body or not body:IsShown() then return end
@@ -2814,6 +3555,13 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 				intro:SetWidth(math.max(80, hostW))
 				introH = intro:MeasureHeight(math.max(80, hostW)) + 8
 			end
+			local shared = body._tabShared
+			if shared then
+				shared:SetWidth(hostW)
+				local bottom = RemeasureWrappedChildren(shared, contentPad)
+				shared:SetHeight(math.max(contentPad * 2, bottom + contentPad))
+				introH = introH + shared:GetHeight() + T.sizes.tabContentGap
+			end
 			local inner = contentFrame._inner
 			inner:SetWidth(hostW)
 			contentFrame:SetWidth(hostW)
@@ -2849,6 +3597,13 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 	body._onContentHeightChanged = RefreshDetailHeights
 	detailHost._onContentHeightChanged = RefreshDetailHeights
 	local function FinishDisabledBody()
+		if bodyOpt.suiLiveBodyDisabled then
+			BindBodyState(body, bodyOpt, function()
+				return (type(bodyOpt.suiBodyDisabled) == "function" and bodyOpt.suiBodyDisabled())
+					or (addonPath and addonPath[1] == "addons" and MasterIsOff())
+			end)
+			return
+		end
 		if not bodyDisabled then return end
 		local function DisableChildren(parent)
 			for _, child in ipairs({ parent:GetChildren() }) do
@@ -2861,6 +3616,7 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 		end
 		DisableChildren(body)
 		local blocker = CreateFrame("Button", nil, body, nil, "renderer:17")
+		blocker._suiSkipRelayout = true
 		blocker:SetAllPoints(body)
 		blocker:SetFrameLevel(body:GetFrameLevel() + 100)
 		blocker:EnableMouse(true)
@@ -2872,6 +3628,14 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 		RefreshDetailHeights()
 	end)
 
+	-- A detail page can itself contain a compact list, without an extra tab row.
+	if bodyOpt.suiTwoPane then
+		local bottomPad = (T and T.sizes and T.sizes.contentPad) or 4
+		self:RenderTwoPaneAddonList(body, bodyOpt, addonPath, detailHost:GetParent(), bottomPad)
+		RefreshDetailHeights()
+		FinishDisabledBody()
+		return
+	end
 	local tabs = GetNestedTabGroups(bodyOpt)
 
 	if #tabs > 0 then
@@ -2899,8 +3663,30 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 			body._tabIntro = intro
 		end
 
+		-- Shared controls belong to the detail page, outside the replaceable
+		-- tab body. Reuse the normal renderer and original option paths.
+		local _, sharedEntries = CollectTwoPaneEntries(bodyOpt)
+		local shared
+		if #sharedEntries > 0 then
+			shared = CreateFrame("Frame", nil, body, nil, "renderer:tabShared")
+			shared:SetWidth(hostW)
+			if intro then
+				shared:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -8)
+				shared:SetPoint("TOPRIGHT", intro, "BOTTOMRIGHT", 0, -8)
+			else
+				shared:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
+				shared:SetPoint("TOPRIGHT", body, "TOPRIGHT", 0, 0)
+			end
+			local common = { type = "group", args = {}, handler = bodyOpt.handler }
+			for _, entry in ipairs(sharedEntries) do common.args[entry.key] = entry.opt end
+			self:RenderSection(shared, common, addonPath)
+			body._tabShared = shared
+		end
 		local tabBar = CreateFrame("Frame", nil, body, nil, "renderer:18")
-		if intro then
+		if shared then
+			tabBar:SetPoint("TOPLEFT", shared, "BOTTOMLEFT", 0, -T.sizes.tabContentGap)
+			tabBar:SetPoint("TOPRIGHT", shared, "BOTTOMRIGHT", 0, -T.sizes.tabContentGap)
+		elseif intro then
 			tabBar:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -8)
 			tabBar:SetPoint("TOPRIGHT", intro, "BOTTOMRIGHT", 0, -8)
 		else
@@ -2936,6 +3722,23 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 		contentFrame:SetPoint("TOPRIGHT", tabBar, "BOTTOMRIGHT", 0, -T.sizes.tabContentGap)
 		contentFrame:SetWidth(hostW)
 		body._contentFrame = contentFrame
+
+		-- Live detail pages keep their tabs and content when the master changes.
+		-- Match the regular tab bar's muted state, including the selected tab.
+		local function BindDetailTab(button, tabOpt, path)
+			local tabInfo = MakeInfo(path, tabOpt)
+			button.Refresh = function(self)
+				local disabled = bodyOpt.suiLiveBodyDisabled
+					and type(bodyOpt.suiBodyDisabled) == "function" and bodyOpt.suiBodyDisabled()
+					or (not bodyOpt.suiLiveBodyDisabled and bodyDisabled)
+				disabled = disabled or IsDisabled(tabOpt, tabInfo)
+				local muted = tabOpt.suiMuted
+				if type(muted) == "function" then muted = Safe(muted, tabInfo) end
+				if disabled then self:Disable() else self:Enable() end
+				self:SetAlpha((disabled or muted) and 0.45 or 1)
+			end
+			button:Refresh()
+		end
 
 		local function ShowTab(tab)
 			if not tab then return end
@@ -3045,8 +3848,14 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 						button.label = label
 						button.tabKey = subtab.key
 						button._preferredWidth = math.max(70, (label:GetStringWidth() or 40) + 20)
-						if bodyDisabled then button:Disable() end
-						button:SetScript("OnClick", function() ShowSubtab(subtab) end)
+						local buttonPath = {}
+						for i, key in ipairs(tabPath) do buttonPath[i] = key end
+						tinsert(buttonPath, subtab.key)
+						BindDetailTab(button, subtab.opt, buttonPath)
+						button:SetScript("OnClick", function()
+							if SUI.OptionsSearch then SUI.OptionsSearch:Dismiss() end
+							ShowSubtab(subtab)
+						end)
 						tinsert(buttons, button)
 					end
 					LayoutSubtabs(hostW)
@@ -3078,7 +3887,10 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 			btn._preferredWidth = w
 			btn:SetPoint("TOPLEFT", tabBar, "TOPLEFT", x, 0)
 			StyleLocalTab(btn, tabKey == active.key)
-			if bodyDisabled then btn:Disable() end
+			local buttonPath = {}
+			for i, key in ipairs(addonPath or {}) do buttonPath[i] = key end
+			tinsert(buttonPath, tabKey)
+			BindDetailTab(btn, tab.opt, buttonPath)
 			btn:SetScript("OnEnter", function(self)
 				if self._active then return end
 				T:ApplyFlat(self, T.colors.navHover, T.colors.borderSoft)
@@ -3088,6 +3900,7 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 			end)
 			btn:SetScript("OnClick", function(self)
 				local key = self.tabKey
+				if SUI.OptionsSearch then SUI.OptionsSearch:Dismiss() end
 				if not key then return end
 				local chosen
 				for i = 1, #tabs do
@@ -3153,22 +3966,27 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 	FinishDisabledBody()
 end
 
-function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
+function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport, nestedInset)
 	if not parent then return end
 	local OC = SUI.OptionsCore
 	local OW = SUI._activeOptionsWindow or SUI.OptionsWindow
-	local listW = (T and T.sizes and T.sizes.addonListW) or 200
+	local listW = tonumber(groupOpt.suiListWidth) or (T and T.sizes and T.sizes.addonListW) or 200
 	local itemH = (T and T.sizes and T.sizes.navItemH) or 22
 	local contentPad = (T and T.sizes and T.sizes.contentPad) or 4
 	local pathKey = PathKey(path)
 	local initialDetailScroll = OC._twoPaneDetailScroll and OC._twoPaneDetailScroll[pathKey] or 0
 	local initialListScroll = OC._twoPaneScroll and OC._twoPaneScroll[pathKey] or 0
-	local isAddonPorted = pathKey == "src/vendor/addons/ported"
+	local isAddonPorted = pathKey == "addons/ported" or pathKey == "src/vendor/addons/ported"
 
 	local entries, shared = CollectTwoPaneEntries(groupOpt)
+	-- A single detail page can reuse the title/actions/status footer without
+	-- presenting a redundant one-item navigation column.
+	local singleDetail = groupOpt.suiSingleDetail == true and #entries == 1
+	if singleDetail then listW = 0 end
+	local navigationDisabled = type(groupOpt.suiBodyDisabled) == "function" and groupOpt.suiBodyDisabled()
 
 	-- Shared controls (refresh, toggles...) above the two-pane split.
-	local yTop = -contentPad
+	local yTop = -contentPad - ShowPageIllustration(groupOpt)
 	if #shared > 0 then
 		for _, entry in ipairs(shared) do
 			local childPath = {}
@@ -3180,6 +3998,10 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 	end
 
 	if #entries == 0 and not groupOpt.suiKeepEmptyTwoPane then
+		if groupOpt.suiHideEmptyTwoPane then
+			parent:SetHeight(math.max(contentPad * 2, -yTop + contentPad))
+			return
+		end
 		local d = W:Description(parent, TUI("ui.options_f94668d82f"))
 		self:LayoutChild(parent, d, yTop, contentPad)
 		parent:SetHeight(math.max(40, -yTop + 40))
@@ -3211,6 +4033,8 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 	end
 
 	local shell = CreateFrame("Frame", nil, parent, nil, "renderer:27")
+	shell._suiListWidth = listW
+	shell._suiListGap = singleDetail and 0 or 4
 	shell:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, yTop)
 	shell:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, yTop)
 	-- Force a known width before children measure wrapped text.
@@ -3229,6 +4053,7 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 	left:SetWidth(listW)
 	left:EnableMouse(true)
 	T:ApplyFlat(left, T.colors.navBg, T.colors.borderSoft)
+	if singleDetail then left:Hide() end
 
 	local listScroll = CreateFrame("ScrollFrame", nil, left, nil, "renderer:29")
 	listScroll:SetPoint("TOPLEFT", 2, -2)
@@ -3242,12 +4067,23 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 	listScroll:SetScrollChild(listChild)
 
 	local listContentH = #entries * itemH + 4
+	local buttons = {}
 
 
 	local function GetViewportH()
 		local viewportH = 200
 		if nestedViewport then
-			local vis = (nestedViewport:GetHeight() or 0) - ((T.sizes and T.sizes.tabH) or 24) - 6
+			-- Tabless detail pages only reserve their bottom padding.
+			local inset = nestedInset or (((T.sizes and T.sizes.tabH) or 24) + 6)
+			-- A nested tab can follow shared controls or an intro. Reserve its
+			-- actual offset, not just one tab row, so its footer remains visible.
+			local viewportTop = nestedViewport:GetTop()
+			local parentTop = parent:GetTop()
+			if viewportTop and parentTop then
+				local scroll = nestedViewport.GetVerticalScroll and nestedViewport:GetVerticalScroll() or 0
+				inset = math.max(0, viewportTop - parentTop + scroll) + (nestedInset or 0)
+			end
+			local vis = (nestedViewport:GetHeight() or 0) - inset
 			if vis > 40 then viewportH = vis end
 		elseif OW and OW.contentScroll then
 			local vis = OW.contentScroll:GetHeight() or 0
@@ -3257,6 +4093,9 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 		end
 		-- Space already used above this two-pane (add-spell row, inline type tabs,
 		-- or shared controls rendered inside the two-pane parent).
+		-- Wrapped shared text may have moved the shell during remeasurement.
+		local _, _, _, _, shellY = shell:GetPoint(1)
+		if type(shellY) == "number" then yTop = shellY end
 		local usedAbove = math.abs(yTop or 0)
 		if not nestedViewport and parent and OW and OW.contentChild and parent ~= OW.contentChild then
 			local top = parent:GetTop()
@@ -3293,16 +4132,41 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 		return viewH, contentH, overflow
 	end
 
+	-- On 3.3.5 the ScrollFrame clips artwork, but its offscreen buttons can
+	-- still intercept clicks on the tabs above it. Clip their hit areas too.
+	local function UpdateListHitRects()
+		local viewH = ListMetrics()
+		local offset = listScroll:GetVerticalScroll() or 0
+		for _, button in ipairs(buttons) do
+			local top = button._listRowTop - offset
+			local bottom = top + itemH
+			local visible = bottom > 0 and top < viewH
+			button._listRowVisible = visible
+			button:EnableMouse(visible and not navigationDisabled)
+			button:EnableMouseWheel(visible)
+			button:SetHitRectInsets(0, 0, math.min(itemH, math.max(0, -top)),
+				math.min(itemH, math.max(0, bottom-viewH)))
+		end
+	end
+	listScroll:HookScript("OnVerticalScroll", UpdateListHitRects)
+
     local sbTrack, UpdateListBar = W:Scrollbar(left, listScroll, ListMetrics, function(value)
         OC._twoPaneScroll[pathKey] = value
         if isAddonPorted then OC._addonListScroll = value end
+        UpdateListHitRects()
     end)
+    local lastListInset
     local function UpdateScrollbarThumb()
         local _, _, overflow = ListMetrics()
         local inset = 2 + (overflow > 0 and (scrollW + T.sizes.scrollbarGap) or 0)
-        listScroll:SetPoint("RIGHT", left, "RIGHT", -inset, 0)
-        listChild:SetWidth(math.max(40, (left:GetWidth() or listW) - inset - 2))
+        if lastListInset ~= inset then
+            lastListInset = inset
+            listScroll:SetPoint("RIGHT", left, "RIGHT", -inset, 0)
+        end
+        local width = math.max(40, (left:GetWidth() or listW) - inset - 2)
+        if math.abs(listChild:GetWidth() - width) > 0.01 then listChild:SetWidth(width) end
         UpdateListBar()
+        UpdateListHitRects()
     end
 
 	local function SetAddonListScroll(offset, syncThumb)
@@ -3310,6 +4174,7 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 		if offset < 0 then offset = 0 end
 		if offset > max then offset = max end
 		listScroll:SetVerticalScroll(offset)
+		UpdateListHitRects()
 		OC._twoPaneScroll[pathKey] = offset
 		if isAddonPorted then
 			OC._addonListScroll = offset
@@ -3353,7 +4218,7 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 
 	local right = CreateFrame("Frame", nil, shell, nil, "renderer:31")
 	local rightW = ResolveTwoPaneRightWidth(shell)
-	right:SetPoint("TOPLEFT", shell, "TOPLEFT", listW + 4, 0)
+	right:SetPoint("TOPLEFT", shell, "TOPLEFT", listW + shell._suiListGap, 0)
 	right:SetPoint("TOPRIGHT", shell, "TOPRIGHT", 0, 0)
 	right:SetWidth(rightW)
 	right:EnableMouse(true)
@@ -3363,21 +4228,40 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 	local detailPad = T.sizes.pageInset
 	local titleRow = CreateFrame("Frame", nil, right, nil, "renderer:32")
 	titleRow:SetPoint("TOPLEFT", detailPad, -detailPad)
-	titleRow:SetPoint("TOPRIGHT", -(scrollW + detailPad), -detailPad)
+	titleRow:SetPoint("TOPRIGHT", -detailPad, -detailPad)
 	titleRow:SetHeight(titleRowH)
+
+	local accent, accentInset = W:HeaderAccent(titleRow)
+	right._titleAccent = accent
+	local titleInset = 0
 
 	local titleIconSize = math.max(14, titleRowH - 4)
 	local titleIcon = titleRow:CreateTexture(nil, "ARTWORK")
 	titleIcon:SetSize(titleIconSize, titleIconSize)
-	titleIcon:SetPoint("LEFT", titleRow, "LEFT", 0, 0)
+	titleIcon:SetPoint("LEFT", titleRow, "LEFT", titleInset, 0)
 	titleIcon:Hide()
 
 	local title = titleRow:CreateFontString(nil, "OVERLAY", T.fonts.title)
-	title:SetPoint("LEFT", titleRow, "LEFT", 0, 0)
+	title:SetPoint("LEFT", titleRow, "LEFT", titleInset, 0)
 	title:SetPoint("RIGHT", titleRow, "RIGHT", -120, 0)
 	title:SetJustifyH("LEFT")
 	T:SetTextColor(title, "title")
-	title:SetText(found.label or found.key)
+	local function DetailTitle(entry)
+		local text = entry.opt and entry.opt.suiDetailTitle
+		text = text and TUI(text) or entry.label or entry.key
+		local suffix = entry.opt and entry.opt.suiDetailTitleSuffix
+		if type(suffix) == "string" and suffix ~= "" then text = text .. " " .. suffix end
+		local note = entry.opt and entry.opt.suiHeaderNote
+		if type(note) == "function" then note = Safe(note) end
+		if type(note) == "string" and note ~= "" then text = text .. "  |cff999999" .. TUI(note) .. "|r" end
+		return text
+	end
+	title:SetText(DetailTitle(found))
+	local titleMeta = titleRow:CreateFontString(nil, "OVERLAY", T.fonts.nav)
+	titleMeta:SetJustifyH("LEFT")
+	T:SetTextColor(titleMeta, "textDim")
+	titleMeta:Hide()
+	right._titleMeta = titleMeta
 
 	local enableHost = CreateFrame("Frame", nil, titleRow, nil, "renderer:33")
 	enableHost:SetPoint("RIGHT", titleRow, "RIGHT", 0, 0)
@@ -3389,6 +4273,13 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 	right._titleIconSize = titleIconSize
 
 	local function SetTitleIcon(tex)
+		local enabled = found.opt and found.opt.args and found.opt.args.enabled
+		local extensionTitle = path and path[1] == "extensions" and enabled and enabled.type == "toggle"
+		local hasAccent = DetailTitle(found) ~= "" and (extensionTitle or groupOpt.suiTitleAccent or (found.opt and found.opt.suiTitleAccent))
+		accent:SetVertexColor(unpack(extensionTitle and T.colors.accentTitle or T.colors.accent))
+		titleInset = hasAccent and accentInset or 0
+		if hasAccent then accent:Show() else accent:Hide() end
+		titleIcon:SetPoint("LEFT", titleRow, "LEFT", titleInset, 0)
 		local icon = right._titleIcon
 		local label = right._titleLabel
 		if not icon or not label then return end
@@ -3402,7 +4293,7 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 			end
 			icon:Show()
 			label:ClearAllPoints()
-			label:SetPoint("LEFT", parent, "LEFT", size + 6, 0)
+			label:SetPoint("LEFT", parent, "LEFT", titleInset + size + 6, 0)
 			if enableHost:IsShown() then
 				label:SetPoint("RIGHT", enableHost, "LEFT", -8, 0)
 			else
@@ -3411,16 +4302,63 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 		else
 			icon:Hide()
 			label:ClearAllPoints()
-			label:SetPoint("LEFT", parent, "LEFT", 0, 0)
+			label:SetPoint("LEFT", parent, "LEFT", titleInset, 0)
 			if enableHost:IsShown() then
 				label:SetPoint("RIGHT", enableHost, "LEFT", -8, 0)
 			else
 				label:SetPoint("RIGHT", parent, "RIGHT", 0, 0)
 			end
 		end
+		local meta = found.opt and found.opt.suiDetailTitleMeta
+		if type(meta) == "function" then meta = Safe(meta) end
+		if type(meta) == "string" and meta ~= "" then
+			titleMeta:SetText(meta)
+			local metaW = titleMeta:GetStringWidth()
+			local leftInset = titleInset + (tex and (size + 6) or 0)
+			local available = math.max(1, titleRow:GetWidth() - leftInset
+				- (enableHost:IsShown() and (enableHost:GetWidth() + 8) or 0) - metaW - 8)
+			label:ClearAllPoints()
+			label:SetPoint("LEFT", parent, "LEFT", leftInset, 0)
+			label:SetWidth(math.min(label:GetStringWidth(), available))
+			titleMeta:ClearAllPoints()
+			titleMeta:SetPoint("LEFT", label, "RIGHT", 8, 0)
+			titleMeta:SetWidth(metaW)
+			titleMeta:Show()
+		else
+			titleMeta:Hide()
+		end
 	end
+	titleRow:HookScript("OnSizeChanged", function()
+		local icon = found.icon
+		if found.opt and found.opt.suiListIconOnly then icon = nil end
+		SetTitleIcon(icon)
+	end)
 	right._setTitleIcon = SetTitleIcon
 	SetTitleIcon(found.icon)
+	local titleHighlight = titleRow:CreateTexture(nil, "BACKGROUND")
+	titleHighlight:SetAllPoints(titleRow)
+	PaintSelection(titleHighlight, false, 0.2)
+	right._titleHighlight = titleHighlight
+	local titleDivider = right:CreateTexture(nil, "ARTWORK")
+	titleDivider:SetTexture(T.textures.flat)
+	titleDivider:SetVertexColor(unpack(T.colors.borderSoft))
+	titleDivider:SetHeight(1)
+	titleDivider:SetPoint("TOPLEFT", titleRow, "BOTTOMLEFT", 0, -4)
+	titleDivider:SetPoint("TOPRIGHT", titleRow, "BOTTOMRIGHT", 0, -4)
+	right._titleDivider = titleDivider
+	local function UpdateTitleDecoration(entry)
+		if entry.opt and entry.opt.suiDetailTitleHighlight then
+			titleHighlight:Show()
+		else
+			titleHighlight:Hide()
+		end
+		if entry.opt and entry.opt.suiDetailTitleDivider then
+			titleDivider:Show()
+		else
+			titleDivider:Hide()
+		end
+	end
+	UpdateTitleDecoration(found)
 
 	-- Right detail: own scroll + scrollbar (same style as left spell list).
 	local rightScroll = CreateFrame("ScrollFrame", nil, right, nil, "renderer:34")
@@ -3428,18 +4366,42 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 	rightScroll:SetPoint("BOTTOMLEFT", detailPad, detailPad)
 	rightScroll:SetPoint("RIGHT", right, "RIGHT", -(scrollW + detailPad), 0)
 	rightScroll:EnableMouse(true)
+	local detailHeaderH = titleRowH + detailPad
+	right._layoutDetailHeader = function(opt)
+		local hidden = opt and opt.suiHideDetailTitle
+		local height = hidden and 0 or titleRowH + detailPad
+		if hidden then titleRow:Hide(); titleDivider:Hide() else titleRow:Show() end
+		if detailHeaderH ~= height then
+			detailHeaderH = height
+			rightScroll:SetPoint("TOPLEFT", detailPad, -(detailHeaderH + detailPad))
+		end
+	end
 
 	local detailHost = CreateFrame("Frame", nil, rightScroll, nil, "renderer:35")
 	detailHost:SetWidth(math.max(160, rightW - scrollW - T.sizes.scrollbarGap - T.sizes.pageInset * 2))
 	detailHost:SetHeight(1)
 	rightScroll:SetScrollChild(detailHost)
+	local function LayoutDisabledFooter()
+		local footer = right._disabledFooter
+		local inset = 0
+		if footer then
+			local width = math.max(80, right:GetWidth() - detailPad * 2)
+			footer:ClearAllPoints()
+			footer:SetPoint("BOTTOMLEFT", right, "BOTTOMLEFT", detailPad, detailPad)
+			footer:SetWidth(width)
+			inset = footer:MeasureHeight(width) + 8
+		end
+		right._disabledFooterInset = inset
+		rightScroll:SetPoint("BOTTOMLEFT", right, "BOTTOMLEFT", detailPad, detailPad + inset)
+	end
+	right._layoutDisabledFooter = LayoutDisabledFooter
 
 
 	OC._twoPaneDetailScroll = OC._twoPaneDetailScroll or {}
 	local detailContentH = 1
 
 	local function RightMetrics()
-		local chrome = titleRowH + detailPad * 3
+		local chrome = detailHeaderH + detailPad * 2 + (right._disabledFooterInset or 0)
 		local paneH = right:GetHeight() or 0
 		local viewH = paneH > 1 and (paneH - chrome) or (rightScroll:GetHeight() or 0)
 		if viewH < 1 then
@@ -3457,11 +4419,18 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
     local rightSbTrack, UpdateDetailBar = W:Scrollbar(right, rightScroll, RightMetrics, function(value)
         OC._twoPaneDetailScroll[pathKey] = value
     end)
+    local lastDetailInset
     local function UpdateRightScrollbarThumb()
         local _, _, overflow = RightMetrics()
-        local inset = detailPad + (overflow > 0 and (scrollW + T.sizes.scrollbarGap) or 0)
-        rightScroll:SetPoint("RIGHT", right, "RIGHT", -inset, 0)
-        titleRow:SetPoint("TOPRIGHT", -inset, -detailPad)
+        -- Single-detail pages (including PRD advanced settings) own a nested
+        -- viewport. Keep its gutter stable while height/wrapping settles; the
+        -- scrollbar itself still hides when the content fits.
+        local inset = detailPad + ((singleDetail or overflow > 0) and (scrollW + T.sizes.scrollbarGap) or 0)
+        if lastDetailInset ~= inset then
+            lastDetailInset = inset
+            rightScroll:SetPoint("RIGHT", right, "RIGHT", -inset, 0)
+            -- The scrollbar belongs to the body; keep the title/master fixed.
+        end
         UpdateDetailBar()
     end
 
@@ -3508,14 +4477,19 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 		end)
 	end
 
-	local buttons = {}
-
 	local function LayoutRightPane()
-		local viewportH = GetViewportH()
+		LayoutDisabledFooter()
 		right:ClearAllPoints()
-		right:SetPoint("TOPLEFT", shell, "TOPLEFT", listW + 4, 0)
-		right:SetPoint("BOTTOMRIGHT", shell, "BOTTOMRIGHT", 0, 0)
-		right:SetHeight(viewportH)
+		-- Share both vertical edges with the list, including fractional UI scales.
+		if singleDetail then
+			right:SetPoint("TOPLEFT", shell, "TOPLEFT", 0, 0)
+			right:SetPoint("BOTTOMLEFT", shell, "BOTTOMLEFT", 0, 0)
+		else
+			right:SetPoint("TOPLEFT", left, "TOPRIGHT", 4, 0)
+			right:SetPoint("BOTTOMLEFT", left, "BOTTOMRIGHT", 4, 0)
+		end
+		right:SetPoint("RIGHT", shell, "RIGHT", 0, 0)
+		right:SetHeight(left:GetHeight())
 		right:SetFrameLevel((shell:GetFrameLevel() or 1) + 5)
 		UpdateRightScrollbarThumb()
 	end
@@ -3577,7 +4551,8 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
             end
         end
 		local detailWidth = rightScroll:GetWidth()
-		if detailWidth and detailWidth > 80 and self._lastDetailWidth ~= detailWidth then
+		if detailWidth and detailWidth > 80 and (not self._lastDetailWidth
+			or math.abs(self._lastDetailWidth - detailWidth) > 0.5) then
 			self._lastDetailWidth = detailWidth
 			-- A scrollbar changes the viewport width on any detail page. Tab
 			-- wrapping is optional and must not gate the body/child width sync.
@@ -3586,7 +4561,9 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 			end
 		end
 		local viewportH = GetViewportH()
-		if self._lastViewportH ~= viewportH then
+		-- Native anchor coordinates can vary below a pixel at fractional UI
+		-- scales. Exact comparisons keep rebuilding an otherwise idle page.
+		if not self._lastViewportH or math.abs(self._lastViewportH - viewportH) > 0.5 then
 			self._lastViewportH = viewportH
 			shell:SetHeight(viewportH)
 			parent:SetHeight(math.max(40, -yTop + viewportH))
@@ -3605,6 +4582,7 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 	end)
 
 	local function SelectAddon(entry, force)
+		if not force and SUI.OptionsSearch then SUI.OptionsSearch:Dismiss() end
 		if not entry then return end
 		if not force and selected == entry.key and detailHost._body then
 			return
@@ -3618,9 +4596,12 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 		end
 		selected = entry.key
 		found = entry
-		title:SetText(entry.label or entry.key)
+		title:SetText(DetailTitle(entry))
+		UpdateTitleDecoration(entry)
 		if right._setTitleIcon then
-			right._setTitleIcon(entry.icon)
+			local titleIcon = entry.icon
+			if entry.opt and entry.opt.suiListIconOnly then titleIcon = nil end
+			right._setTitleIcon(titleIcon)
 		end
 		for _, btn in ipairs(buttons) do
 			StyleAddonListButton(btn, btn.addonKey == entry.key)
@@ -3669,16 +4650,19 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 			if y > 0 then
 				y = y + 6
 			end
-			local hdr = listChild:CreateFontString(nil, "OVERLAY", T.fonts.small)
-			hdr:SetHeight(math.max(16, itemH - 4))
-			hdr:SetPoint("TOPLEFT", listChild, "TOPLEFT", 6, -y)
-			hdr:SetPoint("TOPRIGHT", listChild, "TOPRIGHT", -4, -y)
-			hdr:SetJustifyH("LEFT")
-			hdr:SetText(TUI(entry.listGroup))
-			T:SetTextColor(hdr, "title")
-			y = y + (itemH - 2)
+			if not entry.opt.suiHideListGroupHeader then
+				local hdr = listChild:CreateFontString(nil, "OVERLAY", T.fonts.small)
+				hdr:SetHeight(math.max(16, itemH - 4))
+				hdr:SetPoint("TOPLEFT", listChild, "TOPLEFT", 6, -y)
+				hdr:SetPoint("TOPRIGHT", listChild, "TOPRIGHT", -4, -y)
+				hdr:SetJustifyH("LEFT")
+				hdr:SetText(TUI(entry.listGroup))
+				T:SetTextColor(hdr, "title")
+				y = y + (itemH - 2)
+			end
 		end
 		local btn = CreateFrame("Button", nil, listChild, nil, "renderer:36")
+		btn._listRowTop = y
 		btn:SetHeight(itemH)
 		btn:SetPoint("TOPLEFT", listChild, "TOPLEFT", 0, -y)
 		btn:SetPoint("TOPRIGHT", listChild, "TOPRIGHT", 0, -y)
@@ -3695,6 +4679,9 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 			else
 				icon:SetTexture(tostring(tex))
 			end
+			if type(entry.iconTexCoord) == "table" then
+				icon:SetTexCoord(unpack(entry.iconTexCoord))
+			end
 			btn.icon = icon
 			iconPad = 4 + iconSize + 4
 		end
@@ -3707,18 +4694,22 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
 		btn.label = fs
 		btn.addonKey = entry.key
 		btn.entry = entry
-        if path and (path[1] == "extensions" or path[1] == "addons") then
+        if groupOpt.suiShowEnabledState or (path and (path[1] == "extensions" or path[1] == "addons")) then
             local enabled = entry.opt.args and entry.opt.args.enabled
             if enabled and enabled.type == "toggle" then
                 local enablePath = {}
-                for i = 1, #path do enablePath[i] = path[i] end
+                for i = 1, #(path or {}) do enablePath[i] = path[i] end
                 tinsert(enablePath, entry.key)
                 tinsert(enablePath, "enabled")
                 local info = MakeInfo(enablePath, enabled, entry.opt.handler)
                 btn.RefreshComponentState = function(self)
                     local value = CallGet(enabled, info)
                     local disabled = value == false or value == 0
-                    if self._componentDisabled ~= disabled then
+                    local muted = self.entry.opt.suiMuted
+                    if type(muted) == "function" then muted = Safe(muted, info) end
+                    muted = muted and true or false
+                    if self._componentDisabled ~= disabled or self._muted ~= muted then
+                        self._muted = muted
                         self._componentDisabled = disabled
                         StyleAddonListButton(self, self._active)
                     end
@@ -3728,15 +4719,19 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport)
             end
         end
 		btn:RegisterForClicks("LeftButtonDown")
+		if navigationDisabled then btn:Disable(); btn:SetAlpha(0.45) end
 		StyleAddonListButton(btn, entry.key == selected)
 		btn:SetScript("OnEnter", function(self)
-			if self._active then return end
-			T:ApplyFlat(self, T.colors.navHover, T.colors.borderSoft)
+			if navigationDisabled then return end
+			if self._active and not self._componentDisabled then return end
+			T:SetTextColor(self.label, self._componentDisabled and "textDim" or "accentTitle")
 		end)
 		btn:SetScript("OnLeave", function(self)
 			StyleAddonListButton(self, self._active)
 		end)
 		btn:SetScript("OnClick", function(self)
+			if navigationDisabled then return end
+			if not self._listRowVisible then return end
 			SelectAddon(self.entry, false)
 		end)
 		btn:EnableMouseWheel(true)

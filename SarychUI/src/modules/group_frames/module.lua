@@ -131,7 +131,15 @@ function module:UpdateFullHealthMuted(frame)
         end
         full = maximum and maximum > 0 and health >= maximum * 0.99 or false
     end
-    SarychUI.UnitFrameLayers:SetFullHealthMuted(frame, full)
+    SarychUI.UnitFrameLayers:SetFullHealthMuted(frame, full, db and db.fullHealthDimming)
+end
+
+function module:RefreshFullHealthMuted()
+    self:RefreshRange()
+    if self.ApplyClassicHealthColor then
+        for i = 1, 4 do self:ApplyClassicHealthColor(_G["PartyMemberFrame" .. i]) end
+    end
+    if self.RefreshTest then self:RefreshTest() end
 end
 
 function module:ApplyDistanceToFrame(frame)
@@ -161,14 +169,96 @@ function module:RefreshRange()
     range:Refresh()
 end
 
+-- Combat freezes the flow layout, not raid-token identity. A native secure
+-- header follows the player's current token; its child drives these guards
+-- without insecure Hide/SetAttribute calls during combat.
+local playerVisibilityCheck = [[
+    local unit = self:GetAttribute("unit")
+    local hidden = owner:GetAttribute("enabled") and unit
+        and (unit == "player" or unit == owner:GetFrameRef("player"):GetAttribute("unit"))
+    if hidden then
+        self:SetAttribute("sui-hidden-player", true)
+        self:Hide(true)
+        return false
+    elseif self:GetAttribute("sui-hidden-player") then
+        self:SetAttribute("sui-hidden-player", nil)
+        if unit and UnitExists(unit) then self:Show(true) end
+    end
+]]
+local playerVisibilityRefresh = [[
+    for i = 1, owner:GetAttribute("count") or 0 do
+        control:RunFor(owner:GetFrameRef("frame" .. i), owner:GetAttribute("check"))
+    end
+]]
+
+function module:UpdatePlayerVisibilityGuard(frame)
+    if InCombatLockdown() then return end
+    local db = DB()
+    local enabled = db and db.enabled ~= false
+        and (db.sortOrder == "HIDE" or db.sortOrder == "MINIMAL_TOP") or false
+    local guard = self.playerVisibilityGuard
+    if not guard and enabled then
+        local playerName = UnitName("player")
+        if not playerName then return end
+        guard = CreateFrame("Frame", nil, UIParent, "SecureHandlerBaseTemplate")
+        guard.frames = {}
+        guard:SetAttribute("check", playerVisibilityCheck)
+        guard:SetAttribute("refresh", playerVisibilityRefresh)
+        guard:SetAttribute("count", 0)
+        local header = CreateFrame("Frame", "SarychUIHiddenPlayerIdentity", UIParent, "SecureGroupHeaderTemplate")
+        header:Hide()
+        header:SetPoint("TOPLEFT", UIParent, "TOPLEFT")
+        header:SetSize(1, 1)
+        header:SetAlpha(0)
+        header:EnableMouse(false)
+        -- Precreate the only child out of combat. The native header alone
+        -- assigns its unit, including raid index changes during combat.
+        local child = CreateFrame("Button", nil, header, "SecureHandlerBaseTemplate")
+        child:SetSize(1, 1)
+        child:EnableMouse(false)
+        header:SetAttribute("child1", child)
+        header:SetAttribute("nameList", playerName)
+        header:SetAttribute("showRaid", true)
+        header:SetAttribute("showParty", true)
+        header:SetAttribute("showPlayer", true)
+        header:SetAttribute("showSolo", true)
+        SecureHandlerSetFrameRef(guard, "player", child)
+        SecureHandlerWrapScript(child, "OnAttributeChanged", guard, [[
+            if name == "unit" then control:RunAttribute("refresh") end
+        ]])
+        guard.header = header
+        self.playerVisibilityGuard = guard
+        header:Show()
+    end
+    if not guard then return end
+    if guard:GetAttribute("enabled") ~= enabled then
+        guard:SetAttribute("enabled", enabled)
+        SecureHandlerExecute(guard, playerVisibilityRefresh)
+    end
+    if frame and not guard.frames[frame] then
+        guard.frames[frame] = true
+        local count = guard:GetAttribute("count") + 1
+        SecureHandlerSetFrameRef(guard, "frame" .. count, frame)
+        guard:SetAttribute("count", count)
+        SecureHandlerWrapScript(frame, "OnShow", guard, [[
+            return control:RunFor(self, owner:GetAttribute("check"))
+        ]])
+        SecureHandlerWrapScript(frame, "OnAttributeChanged", guard, [[
+            if name == "unit" then control:RunFor(self, owner:GetAttribute("check")) end
+        ]])
+    end
+end
+
 function module:ShouldDisplayUnit(unit)
     local db = DB()
     return not (db and (db.sortOrder == "HIDE" or db.sortOrder == "MINIMAL_TOP") and UnitIsUnit(unit, "player"))
 end
 
 function module:ApplySort()
+    if self.ApplyClassicParty then self:ApplyClassicParty() end
     if DB() and DB().enabled == false then return end
     if InCombatLockdown() then self.pending = true; return end
+    self:UpdatePlayerVisibilityGuard()
     local db = DB()
     local manager = CompactRaidFrameManager
     if not db or not manager or not manager.container then return end
@@ -193,6 +283,9 @@ function module:ApplyQuickControls()
     local db = DB()
     local manager = CompactRaidFrameManager
     if not db or not manager or not manager.displayFrame then return end
+    if manager.displayFrame.magnetismOptions then
+        CompactRaidFrameManager_UpdateMagnetismToggle(manager.displayFrame.magnetismOptions.toggle)
+    end
     local toggle = manager.toggleButton or CompactRaidFrameManagerToggleButton
     if db.showQuickControls == false then
         if not self.quickControlsHidden then
@@ -216,7 +309,11 @@ function module:ApplyQuickControls()
             end
         end
         if toggle then toggle:Show() end
-        if not manager.collapsed then manager.displayFrame:Show() end
+        if not manager.collapsed and manager:IsShown() then
+            manager.displayFrame:Show()
+        else
+            manager.displayFrame:Hide()
+        end
         self.quickControlsHidden = nil
         self.quickControlsRegions = nil
     end
@@ -245,7 +342,10 @@ function module:SetRaidStylePartyFrames(enabled)
     end
 end
 
-local presetFields = { "enabled", "showQuickControls", "castbarEnabled", "castbarHidePlayer", "muteFullHealth", "nameFontSize", "nameFontSizeEnabled",
+local presetFields = { "enabled", "showQuickControls", "snapToPanel", "castbarEnabled", "castbarHidePlayer", "muteFullHealth", "fullHealthDimming", "nameFontSize", "nameFontSizeEnabled",
+    "classicCastbarFree", "classicCastbarScale", "classicCastbarPositions", "classicCastbarScaleEnabled", "classicFrameSpacing",
+    "classicFrameScaleEnabled", "classicFrameScale",
+    "groupVisibility",
     "auraBlacklistEnabled", "groupBuffBlacklist", "groupDebuffBlacklist", "groupDispelExceptions" }
 local allyFields = { "enabled", "showPlayer", "displayMode", "contexts", "layouts" }
 local function AllySettingsDB()
@@ -280,6 +380,7 @@ function module:IsPresetDirty()
 end
 
 function module:RefreshPresetButtons()
+    self:AutoSaveActivePreset()
     if CompactUnitFrameProfiles_UpdateManagementButtons then CompactUnitFrameProfiles_UpdateManagementButtons() end
     if SarychUI.NotifySarychUIOptionsChange then SarychUI:NotifySarychUIOptionsChange() end
 end
@@ -305,15 +406,54 @@ function module:CapturePreset()
         sortOrder = db and db.sortOrder or "NONE" }
 end
 
+local function StorePreset(db, name, preset)
+    db.presets = db.presets or {}
+    local old = db.presets[name]
+    if old then preset.autoSize, preset.autoSpec = old.autoSize, old.autoSpec end
+    db.presets[name] = preset
+end
+
+function module:AutoSaveActivePreset()
+    local db = DB()
+    -- Do not capture another SUI profile's live frames or an intermediate apply.
+    if self._applyingPreset or not db or self._presetDB ~= db
+        or self._presetName ~= db.activePreset
+        or not db.presets or not db.presets[db.activePreset] then return false end
+    if not self:IsPresetDirty() then return false end
+    local preset = self:CapturePreset()
+    if not preset then return false end
+    StorePreset(db, db.activePreset, preset)
+    return true
+end
+
+function module:BindPresetAutoSaveOptions(root)
+    local seen = {}
+    local function Complete(...)
+        module:AutoSaveActivePreset()
+        return ...
+    end
+    local function Bind(option)
+        if seen[option] then return end
+        seen[option] = true
+        for _, key in ipairs({ "set", "func" }) do
+            local handler = option[key]
+            if type(handler) == "function" then
+                option[key] = function(...)
+                    return Complete(handler(...))
+                end
+            end
+        end
+        for _, child in pairs(option.args or {}) do Bind(child) end
+    end
+    Bind(root)
+end
+
 function module:SavePreset(name)
     local db = DB()
     if not db or type(name) ~= "string" or name == "" then return false end
     local preset = self:CapturePreset()
     if not preset then return false end
-    db.presets = db.presets or {}
-    local old = db.presets[name]
-    if old then preset.autoSize, preset.autoSpec = old.autoSize, old.autoSpec end
-    db.presets[name] = preset
+    StorePreset(db, name, preset)
     db.activePreset = name
     self._presetDB, self._presetName = db, name
     self:RefreshPresetButtons()
@@ -322,12 +462,11 @@ function module:SavePreset(name)
     return true
 end
 
-function module:SaveNameTextSettings()
+local function MigratePresetNameSettings()
     local db = DB()
     local preset = db and db.presets and db.presets[db.activePreset]
     if not preset then return end
-    -- Name controls apply immediately. Keep their active preset in sync without
-    -- implicitly saving unrelated edits to frame size, auras or ally abilities.
+    -- Compatibility for snapshots written before full preset autosaving.
     if not preset.moduleSettings then
         preset.moduleSettings = {}
         for _, key in ipairs(presetFields) do preset.moduleSettings[key] = Copy(db[key]) end
@@ -368,9 +507,9 @@ function module:ApplyPreset(name)
     local profile = GetActiveRaidProfile and GetActiveRaidProfile()
     if not profile then return false end
     self.pendingPreset = nil
-    if self._presetDB == db and self._presetName == db.activePreset and name ~= db.activePreset then
-        self:SavePreset(db.activePreset)
-    end
+    self:AutoSaveActivePreset()
+    preset = db.presets[name]
+    self._applyingPreset = true
     -- Old presets did not contain these fields; adopt the current values once.
     local current = self:CapturePreset()
     if preset.position == nil then preset.position = Copy(current.position) end
@@ -415,6 +554,7 @@ function module:ApplyPreset(name)
     if wasEnabled ~= (db.enabled ~= false) then
         if db.enabled ~= false then self:Enable() else self:Disable() end
     end
+    self._applyingPreset = nil
     self:RefreshPresetButtons()
     return true
 end
@@ -424,7 +564,7 @@ function module:RestoreActivePreset()
     if not db or self._presetDB == db or not db.presets or not db.presets[db.activePreset] then return end
     -- On login/profile activation the profile contains the latest saved controls.
     -- Older active snapshots can predate those edits; do not roll names back.
-    self:SaveNameTextSettings()
+    MigratePresetNameSettings()
     self:ApplyPreset(db.activePreset)
 end
 
@@ -549,6 +689,7 @@ function module:Disable()
     self:SetRuntimeEvents(false)
     self.pendingEnable = nil
     if InCombatLockdown() then self.pendingDisable = true; return end
+    self:UpdatePlayerVisibilityGuard()
     if self.HideTest then self:HideTest() end
     if SarychUI.UnitFrameRange then SarychUI.UnitFrameRange:UnregisterOwner("group_frames") end
     CompactRaidFrameEnabled = false
@@ -570,6 +711,7 @@ end
 local events = CreateFrame("Frame")
 function module:SetRuntimeEvents(enabled)
     events:UnregisterAllEvents()
+    events:RegisterEvent("PLAYER_LOGOUT")
     if enabled then
         for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "PARTY_MEMBERS_CHANGED",
             "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_REGEN_ENABLED" }) do events:RegisterEvent(event) end
@@ -579,9 +721,15 @@ function module:SetRuntimeEvents(enabled)
 end
 -- One startup reconciliation is needed even when the module starts disabled.
 events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("PLAYER_LOGOUT")
 events:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_LOGOUT" then module:AutoSaveActivePreset(); return end
     if event == "PLAYER_LOGIN" then events:UnregisterEvent("PLAYER_LOGIN") end
-    if event == "PLAYER_LOGIN" and DB() and DB().enabled == false then module:Disable(); return end
+    if event == "PLAYER_LOGIN" and DB() and DB().enabled == false then
+        module:RestoreActivePreset()
+        module:Disable()
+        return
+    end
     if event == "PLAYER_REGEN_ENABLED" then
         if module.pendingDisable then module.pendingDisable = nil; module:Disable() end
         if module.pendingEnable then module.pendingEnable = nil; module:Enable() end
@@ -596,7 +744,7 @@ events:SetScript("OnEvent", function(_, event)
             module:ApplyPreset(preset)
         end
         if module.pending then module.pending = nil; module:ApplySort(); module:ApplyQuickControls() end
-        if module.pendingTestHide then module.pendingTestHide = nil; module:HideTest() end
+        if module.pendingTestHide then module:HideTest() end
         if module.pendingTestCount then
             local count = module.pendingTestCount
             module.pendingTestCount = nil

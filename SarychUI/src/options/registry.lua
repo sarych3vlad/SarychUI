@@ -837,12 +837,11 @@ local function CloseAllEditModes()
 		local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules.player_resources
 		if db and prModule then
 			local panel = SarychUI.PositionDragPanel or SarychUI.CombatTextDragPanel
-			local subs = { "plate", "shield", "runes", "totems" }
+			local subs = { "plate", "shield", "runes" }
 			local dragIds = {
 				plate = "playerPlate",
 				shield = "playerShield",
 				runes = "playerRunes",
-				totems = "playerTotems",
 			}
 			for i = 1, #subs do
 				local sub = db[subs[i]]
@@ -1031,6 +1030,12 @@ local options = {
 								end
 							end,
 						},
+						languageBottomSpacer = {
+							type = "description",
+							name = "",
+							order = 2.5,
+							width = "full",
+						},
 						thanks = {
 							type = "description",
 							name = function()
@@ -1042,12 +1047,15 @@ local options = {
 							order = 3,
 							width = "full",
 						},
-						icecrownArt = {
+						boostySupporters = {
+							type = "description",
+							name = "ui.info.boosty_supporters",
+							order = 4,
+							width = "full",
+						},
+						sarychTarget = {
 							type = "description", name = "", order = 99, width = "full",
-							image = "Interface\\LFGFrame\\UI-LFG-BACKGROUND-IcecrownCitadel.blp",
-							imageWidth = 256, imageHeight = 128,
-							suiFadedImage = true, suiImageCorner = "BOTTOMRIGHT",
-							suiImageBackground = true,
+							suiPreview = "InfoTarget",
 						},
 					},
 				},
@@ -1068,6 +1076,7 @@ local options = {
 							imageWidth = 256,
 							imageHeight = 256,
 							imageAlign = "CENTER",
+							suiImageBottomGap = 4,
 							order = 2,
 						},
 						applyQuickSettings = {
@@ -1083,7 +1092,11 @@ local options = {
 									order = 1,
 									width = "full",
 									suiExpandDetails = {
-										name = function() return SarychUI._quickSettingsExpanded and "v" or ">" end,
+										name = function()
+											local arrow = SarychUI._quickSettingsExpanded and "v" or ">"
+											local _, color = SarychUI:GetQuickSettingsStatusText()
+											return color and ("|c" .. color .. arrow .. "|r") or arrow
+										end,
 										func = function()
 											SarychUI._quickSettingsExpanded = not SarychUI._quickSettingsExpanded
 											local core = SarychUI._activeOptionsCore or SarychUI.OptionsCore
@@ -1133,9 +1146,23 @@ local options = {
 								},
 							},
 						},
+						blizzardLogo = {
+							type = "description",
+							name = "",
+							image = [[Interface\GLUES\MainMenu\Glues-BlizzardLogo.blp]],
+							imageWidth = 92,
+							imageHeight = 92,
+							imageAlign = "CENTER",
+							suiImageCorner = "BOTTOMCENTER",
+							suiImageCornerOffsetY = 32,
+							order = 5,
+						},
 						warning = {
 							type = "description",
 							name = "ui.options_759983dd1e",
+							suiInformationNote = true,
+							suiInformationNoteIcon = false,
+							suiNoteTextAlpha = 0.7,
 							order = 4,
 							width = "full",
 						},
@@ -1164,7 +1191,7 @@ local options = {
 			type = "group",
 			name = function() return SarychUI.L["Extensions_Title"] end,
 			order = 2.5,
-			args = { registered = { type = "group", name = "", order = 1, args = {} } },
+			args = { registered = { type = "group", name = "", order = 1, suiListSort = "order", args = {} } },
 		},
 
 		addons = {
@@ -1182,236 +1209,9 @@ local options = {
 			},
 		},
 
-		system = {
-			type = "group",
-			name = function() return L["System"] or SarychUI:T("ui.options_3ac98f278c") end,
-			order = 4,
-			childGroups = "tab",
-			args = {
-				overview = {
-					type = "group",
-					name = function() return L["System_Overview"] or SarychUI:T("ui.options_39c6387206") end,
-					order = 0,
-					args = {
-						dllHeader = {
-							type = "description",
-							name = function() return (L["Dll_Detection_Header"] or SarychUI:T("ui.options_563cc7cb28")) end,
-							suiSpinner = true,
-							order = 1,
-							width = "full",
-							hidden = function()
-								local compat = SarychUI.Compatibility
-								-- Hide the searching header once DLL presence checks have a final answer.
-								return compat and compat.AreAllDllStatusesResolved and compat:AreAllDllStatusesResolved()
-							end,
-						},
-						dllStatus = {
-							type = "description",
-							name = function()
-								local compat = SarychUI.Compatibility
-								if not compat then
-									return SarychUI:T("ui.options_49222e8642")
-								end
-								return compat:GetDllStatusBlock()
-							end,
-							order = 2,
-							width = "full",
-						},
-						lockdownDebugBox = {
-							type = "group",
-							name = function() return L["Lockdown_Debug_Group"] or SarychUI:T("ui.options_1440a9e1cf") end,
-							order = 3,
-							inline = true,
-							args = {
-								lockdownErrorSearch = {
-									type = "toggle",
-									name = function() return L["Lockdown_Debug_Enable"] or SarychUI:T("ui.enable_a54eaf37") end,
-									desc = function() return L["Lockdown_Debug_Desc"] or SarychUI:T("ui.options_11f75c40e1") end,
-									order = 1,
-									width = "full",
-									get = function()
-										if SarychUI.IsLockdownErrorSearchEnabled then
-											return SarychUI:IsLockdownErrorSearchEnabled()
-										end
-										local system = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.system
-										return system and (system.lockdownErrorSearch == true or system.lockdownErrorSearch == 1) or false
-									end,
-									set = function(_, value)
-										if SarychUI.SetLockdownErrorSearchEnabled then
-											SarychUI:SetLockdownErrorSearchEnabled(value)
-										else
-											SarychUI.db.profile.system = SarychUI.db.profile.system or {}
-											SarychUI.db.profile.system.lockdownErrorSearch = value and true or false
-										end
-									end,
-								},
-								lockdownDebugNote = {
-									type = "description",
-									name = function() return L["Lockdown_Debug_Note"] or SarychUI:T("ui.options_4e476f60d3") end,
-									order = 2,
-									width = "full",
-								},
-							},
-						},
-						combatOpenBox = {
-							type = "group",
-							name = function() return L["Options_InCombat_Group"] or SarychUI:T("ui.options_e079664747") end,
-							order = 4,
-							inline = true,
-							args = {
-								allowOptionsInCombat = {
-									type = "toggle",
-									name = function() return L["Options_InCombat_Enable"] or SarychUI:T("ui.options_616bb19d6c") end,
-									desc = function() return L["Options_InCombat_Desc"] or SarychUI:T("ui.options_817e2d8feb") end,
-									order = 1,
-									width = "full",
-									get = function()
-										if SarychUI.AllowOptionsInCombat then
-											return SarychUI:AllowOptionsInCombat()
-										end
-										local system = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.system
-										return system and (system.allowOptionsInCombat == true or system.allowOptionsInCombat == 1) or false
-									end,
-									set = function(_, value)
-										SarychUI.db.profile.system = SarychUI.db.profile.system or {}
-										SarychUI.db.profile.system.allowOptionsInCombat = value and true or false
-									end,
-								},
-								allowOptionsInCombatNote = {
-									type = "description",
-									name = function() return L["Options_InCombat_Note"] or SarychUI:T("ui.options_c1016ef34b") end,
-									order = 2,
-									width = "full",
-								},
-							},
-						},
-					},
-				},
-			},
-		},
+		system = SarychUI:BuildSystemOptions(),
 	},
 }
-
-local function IsAwesomeWotlkDetected()
-	local compat = SarychUI and SarychUI.Compatibility
-	if not compat then
-		return false
-	end
-	if compat.GetDllDetectionState then
-		return compat:GetDllDetectionState("awesome_wotlk") == "detected"
-	end
-	if compat.DetectAwesomeWotlkDll then
-		return compat:DetectAwesomeWotlkDll()
-	end
-	return false
-end
-
--- System has a single page; render its controls directly without an Overview tab.
-options.args.system.args = options.args.system.args.overview.args
-options.args.system.childGroups = nil
-options.args.system.args.optionsKeybindBox = {
-	type = "group",
-	name = function() return L["Options_Keybind_Group"] end,
-	order = 6,
-	inline = true,
-	args = {
-		enabled = {
-			type = "toggle",
-			name = function() return L["Options_Keybind_Enable"] end,
-			order = 1,
-			width = "full",
-			get = function()
-				local system = SarychUI.db.profile.system
-				return system.optionsKeybindEnabled == true or system.optionsKeybindEnabled == 1
-			end,
-			set = function(_, value)
-				SarychUI.db.profile.system.optionsKeybindEnabled = value and true or false
-				SarychUI:ApplyOptionsKeybinding()
-			end,
-		},
-		key = {
-			type = "keybinding",
-			name = function() return L["Options_Keybind_Key"] end,
-			desc = function() return L["Options_Keybind_Desc"] end,
-			order = 2,
-			width = "full",
-			disabled = function()
-				local system = SarychUI.db.profile.system
-				return system.optionsKeybindEnabled ~= true and system.optionsKeybindEnabled ~= 1
-			end,
-			get = function() return SarychUI.db.profile.system.optionsKeybind end,
-			set = function(_, value)
-				SarychUI.db.profile.system.optionsKeybind = value or ""
-				SarychUI:ApplyOptionsKeybinding()
-			end,
-		},
-	},
-}
-options.args.system.args.useAwesomeWotlk = {
-	type = "group",
-	name = "ui.use_awesomewotlk_0cb182c4",
-	order = 5,
-	inline = true,
-	args = {
-		notDetectedNotice = {
-			type = "description",
-			name = "ui.cffff4444awesomewotlk_not_detected_r_cff808080st_3db2ae3e",
-			order = 0,
-			width = "full",
-			hidden = function()
-				return IsAwesomeWotlkDetected()
-			end,
-		},
-		enabled = {
-			type = "toggle",
-			name = "ui.enable_awesomewotlk_support_682ef994",
-			desc = "ui.bypasses_client_api_limits_more_stable_accurate__38c7c541",
-			order = 1,
-			width = "full",
-			disabled = function()
-				return not IsAwesomeWotlkDetected()
-			end,
-			get = function()
-				return SarychUI.db.profile.modules.plates_auras.useAwesomeWotlk == true
-			end,
-			set = function(info, value)
-				if not IsAwesomeWotlkDetected() then
-					return
-				end
-				local db = SarychUI.db.profile.modules.plates_auras
-				local previous = db.useAwesomeWotlk and true or false
-				value = value and true or false
-				if previous == value then
-					return
-				end
-				db.useAwesomeWotlk = value
-				if value then
-					if _G.sarPlatesAuras_SetNameplateDistance and _G.sarPlatesAuras_SetNameplateDistance(42) then
-						print(SarychUI:T("ui.options_03beab3cbc"))
-					else
-						print(SarychUI:T("ui.options_da0e32bf22"))
-					end
-				end
-				SarychUI:ShowReloadPopup(SarychUI:T("ui.options_63eefdecf4"), function()
-					db.useAwesomeWotlk = previous
-					local owner = SarychUI:GetModule("plates_auras")
-					if owner and owner.ApplySettings then owner:ApplySettings() end
-					local core = SarychUI._activeOptionsCore or SarychUI.OptionsCore
-					if core and core.Refresh then core:Refresh() end
-				end)
-			end,
-		},
-		modeHint = {
-			type = "description",
-			name = "ui.cffffd700note_r_applying_this_requires_a_ui_relo_a728615e",
-			order = 4,
-			width = "full",
-			hidden = function() return not SarychUI.db.profile.modules.plates_auras.enabled end,
-		},
-
-	},
-}
-
 
 -- Initialize options
 function SarychUI:InitializeOptions()
@@ -1700,59 +1500,6 @@ function SarychUI:BuildOptionsTable()
 	return options
 end
 
--- Build the options tree and hidden window after login so the first /sui
--- is already laid out. Not a delayed show - Open() still works if this
--- has not finished yet.
-function SarychUI:WarmupOptionsUI()
-	if self._optionsWarmed then
-		return
-	end
-	if self.IsPlayerInCombat and self:IsPlayerInCombat() then
-		self._optionsWarmupPending = true
-		return
-	end
-	self._optionsWarmed = true
-	self._optionsWarmupPending = nil
-	if self.InitializeOptions and not self._optionsTableRegistered then
-		self:InitializeOptions()
-	end
-	if self.BuildOptionsTable then
-		self:BuildOptionsTable()
-	end
-	if self.EnsureAddOnOptions then
-		self:EnsureAddOnOptions()
-	end
-	local OW = self.OptionsWindow
-	if OW and OW.CreateRoot then
-		OW:CreateRoot()
-	end
-	local OC = self.OptionsCore
-	if OC and OC.EnsureStructure then
-		OC:EnsureStructure()
-	end
-end
-
-local function ScheduleOptionsWarmup()
-	if SarychUI._optionsWarmupScheduled then
-		return
-	end
-	SarychUI._optionsWarmupScheduled = true
-	local f = CreateFrame("Frame")
-	local elapsed = 0
-	f:SetScript("OnUpdate", function(self, dt)
-		elapsed = elapsed + (dt or 0)
-		-- Wait until the world is up so login hitch is gone, then build once.
-		if elapsed < 1.2 then
-			return
-		end
-		self:SetScript("OnUpdate", nil)
-		self:Hide()
-		if SarychUI.WarmupOptionsUI then
-			SarychUI:WarmupOptionsUI()
-		end
-	end)
-end
-
 -- Add module options to the options table
 function SarychUI:AddModuleOptions()
 
@@ -1796,6 +1543,39 @@ function SarychUI:_AddModuleOptionsImpl()
 end
 
 -- Addon options cache: structure is built once and reused until marked dirty.
+-- Keep the original option keys/paths: some component callbacks use info[#info].
+function SarychUI:PrepareExtensionOptions(group, path, handler)
+	if not group or group.type ~= "group" then return end
+	path = path or {}
+	handler = group.handler or handler
+	local inline = group.inline or group.dialogInline or group.guiInline
+	if inline and group.suiHeaderToggleKey ~= false and not (group.suiToggleSelect or group.suiToggleColor) then
+		local key = group.suiHeaderToggleKey or "enabled"
+		local toggle = group.args and group.args[key]
+		if toggle and toggle.type == "toggle" and group.name and group.name ~= "" then
+			group.suiHeaderToggleKey = key
+			toggle.name = "ui.enable_a54eaf37"
+			if not group.suiBodyDisabled and type(toggle.get) == "function" then
+				local info = { handler = handler, option = toggle }
+				for i, part in ipairs(path) do info[i] = part end
+				info[#info + 1] = key
+				group.suiBodyDisabled = function()
+					local value = toggle.get(info)
+					return value == false or value == 0 or value == nil
+				end
+			end
+		end
+	end
+	for key, child in pairs(group.args or {}) do
+		if child.type == "group" then
+			local childPath = {}
+			for i, part in ipairs(path) do childPath[i] = part end
+			childPath[#childPath + 1] = key
+			self:PrepareExtensionOptions(child, childPath, handler)
+		end
+	end
+end
+
 function SarychUI:AddExtensionOptions()
 	local target = options.args.extensions and options.args.extensions.args.registered.args
 	if not target then return end
@@ -1831,12 +1611,19 @@ function SarychUI:AddExtensionOptions()
 				group.suiBodyDisabled = function() return not enable.get() end
 				end
 			end
+			self:PrepareExtensionOptions(group, { "extensions", "registered", key })
 			local label = group.name
 			if type(label) == "function" then label = label() end
 			entries[#entries + 1] = { key = key, group = group, label = label or key }
 		end
 	end
-	table.sort(entries, function(a, b) return a.label < b.label end)
+    -- Pin tracking first and outlines last independently of translated titles.
+    local priority = { aura_tracking = 1, party_abilities = 2, unit_outlines = 4 }
+    table.sort(entries, function(a, b)
+        local ap, bp = priority[a.key] or 3, priority[b.key] or 3
+        if ap ~= bp then return ap < bp end
+        return a.label < b.label
+    end)
 	for index, entry in ipairs(entries) do
 		entry.group.order = index * 10
 		target[entry.key] = entry.group
@@ -1964,7 +1751,6 @@ local addonPurpose = {
     Auctionator = "ui.addon_purpose.auctionator",
     BASpammer = "ui.addon_purpose.baspammer",
     Postal = "ui.addon_purpose.postal",
-    Purgeatory = "ui.addon_purpose.purgeatory",
     RaidRoll = "ui.addon_purpose.raidroll",
     SnowfallKeyPress = "ui.addon_purpose.snowfall",
     TrufiGCD = "ui.addon_purpose.trufigcd",
@@ -2265,6 +2051,7 @@ local QUICK_SETTING_CVARS = {
 	{ "ui.options_5466437179", "equipmentManager", "1" },
 	{ "ui.options_e7691c3322", "nameplateShowEnemies", "1" },
 	{ "ui.options_aceb0a24a3", "showTargetOfTarget", "1" },
+	{ "ui.quick_settings.click_deselect", "deselectOnClick", "1" },
 	{ "ui.options_437c969a95", "scriptErrors", "1" },
 	{ "ui.options_03dc50b062", "screenEdgeFlash", "0" },
 	{ "ui.options_ae2c4d3893", "showLootSpam", "1" },
@@ -2282,7 +2069,7 @@ local QUICK_SETTING_CVARS = {
 	{ "ui.options_fc8fff203b", "showRaidRange", "1" },
 	{ "ui.options_be0dfc507f", "maxFPS", "0" },
 	{ "ui.options_c9b7fd7316", "playerStatusText", "1" },
-	{ "ui.options_3759560c0d", "targetStatusText", "0" },
+	{ "ui.options_3759560c0d", "targetStatusText", "1" },
 	{ "ui.options_d96efa4549", "petStatusText", "1" },
 	{ "ui.options_957cb35039", "previewTalents", "1" },
 	{ "ui.options_eea338ccfd", "wholeChatWindowClickable", "0" },
@@ -2305,7 +2092,6 @@ local QUICK_SETTING_CVARS = {
 	{ "ui.options_5bd76a7cbe", "CombatLogPeriodicSpells", "1" },
 	{ "ui.options_d346c578c1", "PetMeleeDamage", "1" },
 	{ "ui.options_94cac84450", "CombatHealing", "1" },
-	{ "ui.options_8e08756016", "fctHonorGains", "1" },
 	{ "ui.options_23ab9970cd", "fctLowManaHealth", "0" },
 	{ "ui.options_a8c641c9b5", "fctDodgeParryMiss", "0" },
 	{ "ui.options_5a4746491c", "fctDamageReduction", "0" },
@@ -2496,24 +2282,22 @@ local function CVarDiffers(name, desired)
 	return NormalizeQuickValue(current) ~= NormalizeQuickValue(desired)
 end
 
+local function QuickBarsPending()
+    local visibility = SarychUI.NativeActionBarVisibility
+    if not visibility:NeedsReload() then return false end
+    local a, b, c, d = visibility:Get()
+    return a and b and not c and not d
+end
+
 local function GetActionBarDiffLine()
-	local want1, want2, want3, want4 = 1, 1, 0, 0
-	local cur1 = (SHOW_MULTI_ACTIONBAR_1 and 1) or 0
-	local cur2 = (SHOW_MULTI_ACTIONBAR_2 and 1) or 0
-	local cur3 = (SHOW_MULTI_ACTIONBAR_3 and 1) or 0
-	local cur4 = (SHOW_MULTI_ACTIONBAR_4 and 1) or 0
-	if GetActionBarToggles then
-		local a, b, c, d = GetActionBarToggles()
-		if a ~= nil then cur1 = a and 1 or 0 end
-		if b ~= nil then cur2 = b and 1 or 0 end
-		if c ~= nil then cur3 = c and 1 or 0 end
-		if d ~= nil then cur4 = d and 1 or 0 end
-	end
+    if QuickBarsPending() then return nil end
+	local want1, want2, want3, want4 = true, true, false, false
+	local cur1, cur2, cur3, cur4 = SarychUI.NativeActionBarVisibility:GetCurrent()
 	if cur1 == want1 and cur2 == want2 and cur3 == want3 and cur4 == want4 then
 		return nil
 	end
 	local function bar(v)
-		return (v == 1) and SarychUI:T("ui.options_a60b4b83b2") or SarychUI:T("ui.options_622574d516")
+		return v and SarychUI:T("ui.options_a60b4b83b2") or SarychUI:T("ui.options_622574d516")
 	end
 	return SarychUI:T(
 		"ui.options_c1a3f165f3",
@@ -2558,6 +2342,7 @@ function SarychUI:GetQuickSettingsTooltipLines()
 	if bars then
 		diffs[#diffs + 1] = bars
 	end
+    if QuickBarsPending() then waiting[#waiting + 1] = self:T("ui.action_bars.native_settings") end
 
 	if #diffs == 0 and #waiting == 0 then
 		lines[#lines + 1] = { self:T("ui.options_c010fba212"), ORANGE[1], ORANGE[2], ORANGE[3] }
@@ -2588,11 +2373,12 @@ function SarychUI:GetQuickSettingsTooltipLines()
 end
 
 function SarychUI:QuickSettingsHasPendingReload()
-	return next(self._quickSettingsPendingReload or {}) ~= nil
+	return next(self._quickSettingsPendingReload or {}) ~= nil or QuickBarsPending()
 end
 
 function SarychUI:GetQuickSettingsStatusText()
 	local lines = {}
+	local warningColor, needsChanges = "ffff6666", false
 	local pending = self._quickSettingsPendingReload or {}
 	for _, entry in ipairs(QUICK_SETTING_CVARS) do
 		local label, cvar, desired = entry[1], entry[2], entry[3]
@@ -2608,9 +2394,11 @@ function SarychUI:GetQuickSettingsStatusText()
 		if pending[cvar] == desired then
 			status, color = SarychUI:T("ui.options_4ec12ac1a0"), "ffffd200"
 		elseif not ok or current == nil then
-			status, color = SarychUI:T("ui.options_949ac1f255"), "ffff6666"
+			status, color = SarychUI:T("ui.options_949ac1f255"), warningColor
+			needsChanges = true
 		elseif NormalizeQuickValue(current) ~= NormalizeQuickValue(desired) then
-			status, color = SarychUI:T("ui.options_1411ab93fb"), "ffff6666"
+			status, color = SarychUI:T("ui.options_1411ab93fb"), warningColor
+			needsChanges = true
 		else
 			status = nil
 		end
@@ -2622,16 +2410,22 @@ function SarychUI:GetQuickSettingsStatusText()
 	local petOk, petCurrent = pcall(GetCVar, "PetSpellDamage")
 	if petOk and petCurrent ~= nil and NormalizeQuickValue(petCurrent) ~= "1" then
 		lines[#lines + 1] = string.format(SarychUI:T("ui.options_13105eecba"), FormatQuickValue(petCurrent))
+		needsChanges = true
 	end
 
 	local bars = GetActionBarDiffLine()
 	if bars then
 		lines[#lines + 1] = SarychUI:T("ui.options_7a30889e28") .. bars
+		needsChanges = true
 	end
+    if QuickBarsPending() then
+        lines[#lines + 1] = "|cffffd200" .. self:T("ui.options_4ec12ac1a0") .. "|r  "
+            .. self:T("ui.action_bars.native_settings")
+    end
 	if #lines == 0 then
 		return SarychUI:T("ui.options_f35b81bdbf")
 	end
-	return table.concat(lines, "\n")
+	return table.concat(lines, "\n"), needsChanges and warningColor or nil
 end
 
 function SarychUI:GetQuickGraphicsTooltipLines()
@@ -2683,6 +2477,7 @@ end
 
 -- Apply quick settings (from sarsettings.default)
 function SarychUI:ApplyQuickSettings()
+    if InCombatLockdown() then return end
 	local pending = self._quickSettingsPendingReload or {}
 	self._quickSettingsPendingReload = pending
 	for _, entry in ipairs(QUICK_SETTING_CVARS) do
@@ -2706,18 +2501,10 @@ function SarychUI:ApplyQuickSettings()
 	-- Optional on some 3.3.5 builds; grouped with pet damage if present.
 	SafeSetCVar("PetSpellDamage", "1")
 
-	-- Action bars (persisted toggles on 3.3.5)
-	if SetActionBarToggles then
-		SetActionBarToggles(1, 1, 0, 0)
-	else
-		SHOW_MULTI_ACTIONBAR_1 = 1
-		SHOW_MULTI_ACTIONBAR_2 = 1
-		SHOW_MULTI_ACTIONBAR_3 = 0
-		SHOW_MULTI_ACTIONBAR_4 = 0
-	end
-	if not InCombatLockdown() and MultiActionBar_Update then
-		MultiActionBar_Update()
-	end
+    -- Apply through Blizzard's persisted API. Rewriting live FrameXML globals
+    -- here would poison the next combat vehicle transition. The existing reload
+    -- button/status now includes pending action-bar visibility changes.
+    self.NativeActionBarVisibility:Save(true, true, false, false)
 
 	-- Camera follow: max zoom-out once (CVars already applied above).
 	if MoveViewOutStart and not InCombatLockdown() then
@@ -3143,20 +2930,27 @@ quickChatWatch:SetScript("OnEvent", function()
     SarychUI:RestoreQuickChatTabNames()
 end)
 
+-- Optional explicit warmup. Ordinary login leaves settings construction to the
+-- first options request, through OptionsCore:Open/EnsureDataReady.
+function SarychUI:WarmupOptionsUI()
+	if self._optionsWarmed then return true end
+	if not self.enabled then return false end
+	if self:IsPlayerInCombat() then return false end
+	if self.OptionsCore:Warmup() then
+		self._optionsWarmed = true
+		return true
+	end
+	return false
+end
+
 -- Initialize options when AddOn is ready
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("PLAYER_LOGIN")
-frame:RegisterEvent("PLAYER_REGEN_ENABLED")
 frame:SetScript("OnEvent", function(self, event)
 	if event == "PLAYER_LOGIN" and AceConfig and AceConfigDialog then
 		SarychUI:InitializeOptions()
 		-- Create ESC menu button
 		CreateSarychUIButton()
-		ScheduleOptionsWarmup()
 		self:UnregisterEvent("PLAYER_LOGIN")
-	elseif event == "PLAYER_REGEN_ENABLED" then
-		if SarychUI._optionsWarmupPending and SarychUI.WarmupOptionsUI then
-			SarychUI:WarmupOptionsUI()
-		end
 	end
 end)

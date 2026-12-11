@@ -59,6 +59,7 @@ local spellToItem = {
 	[71605] = 50360,			-- Phylactery of the Nameless Lich
 	
 	-- Heroic ICC trinkets
+	[71638] = 50364,			-- Sindragosa's Flawless Fang (Aegis of Dalaran)
 	[71636] = 50365,			-- Phylactery of the Nameless Lich
 	[71541] = 50343,			-- Whispering Fanged Skull
 	[71641] = 50366,			-- Althor's Abacus
@@ -203,6 +204,8 @@ local cooldowns = {
 	-- Phylactery of the Nameless Lich
 	[71636] = 100,
 	[71605] = 100,
+	-- Sindragosa's Flawless Fang (Heroic), item use cooldown
+	[71638] = 60,
 	
 	-- Deathbringer's Will
 	[71485] = 105,

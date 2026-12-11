@@ -36,6 +36,9 @@ local function LibEventCallback(self, event, ... )
 	if not IsEnabled() then
 		return;
 	end
+	-- RequestUpdate already ignores hidden consumers. Reject them before GUID
+	-- reads and multi-target HealComm payload scans as well.
+	if self.IsVisible and not self:IsVisible() then return end
 	if ( not self.unit ) then
 		return;
 	end
@@ -52,13 +55,13 @@ local function LibEventCallback(self, event, ... )
 	   event == "UnitUpdated" or event == "UnitCleared" or event == "AreaCreated" or
 	   event == "AreaUpdated" or event == "AreaCleared" ) then
 		if ( arg1 == guid or arg3 == guid ) then
-			UFL:Update(self);
+			UFL:RequestUpdate(self);
 		end
 		return;
 	end
 
 	if ( event == "COMPACT_UNIT_FRAME_UNIT_AURA" and arg1 == guid ) then
-		UFL:Update(self);
+		UFL:RequestUpdate(self);
 		return;
 	end
 
@@ -66,7 +69,7 @@ local function LibEventCallback(self, event, ... )
 		if ( event == "HealComm_HealUpdated" or event == "HealComm_HealStarted" or
 		   event == "HealComm_HealDelayed" or event == "HealComm_HealStopped" or
 		   event == "HealComm_ModifierChanged" or event == "HealComm_GUIDDisappeared" ) then
-			UFL:Update(self);
+			UFL:RequestUpdate(self);
 		end
 		return;
 	end
@@ -77,7 +80,7 @@ local function LibEventCallback(self, event, ... )
 				if ( event == "HealComm_HealUpdated" or event == "HealComm_HealStarted" or
 				   event == "HealComm_HealDelayed" or event == "HealComm_HealStopped" or
 				   event == "HealComm_ModifierChanged" or event == "HealComm_GUIDDisappeared" ) then
-					UFL:Update(self);
+					UFL:RequestUpdate(self);
 				end
 				break;
 			end
@@ -86,23 +89,34 @@ local function LibEventCallback(self, event, ... )
 end
 
 function UFL.RegisterLibraryCallbacks(self)
+	if self._suiLayerCallbacks then return end
+	local owner = self._suiLayerCallbackOwner or {}
+	self._suiLayerCallbackOwner, self._suiLayerCallbacks = owner, true
 	if ( LibAbsorb ) then
-		LibAbsorb.RegisterCallback(self, "EffectApplied", LibEventCallback, self);
-		LibAbsorb.RegisterCallback(self, "EffectUpdated", LibEventCallback, self);
-		LibAbsorb.RegisterCallback(self, "EffectRemoved", LibEventCallback, self);
-		LibAbsorb.RegisterCallback(self, "UnitUpdated", LibEventCallback, self);
-		LibAbsorb.RegisterCallback(self, "UnitCleared", LibEventCallback, self);
-		LibAbsorb.RegisterCallback(self, "AreaCreated", LibEventCallback, self);
-		LibAbsorb.RegisterCallback(self, "AreaUpdated", LibEventCallback, self);
-		LibAbsorb.RegisterCallback(self, "AreaCleared", LibEventCallback, self);
+		LibAbsorb.RegisterCallback(owner, "EffectApplied", LibEventCallback, self);
+		LibAbsorb.RegisterCallback(owner, "EffectUpdated", LibEventCallback, self);
+		LibAbsorb.RegisterCallback(owner, "EffectRemoved", LibEventCallback, self);
+		LibAbsorb.RegisterCallback(owner, "UnitUpdated", LibEventCallback, self);
+		LibAbsorb.RegisterCallback(owner, "UnitCleared", LibEventCallback, self);
+		LibAbsorb.RegisterCallback(owner, "AreaCreated", LibEventCallback, self);
+		LibAbsorb.RegisterCallback(owner, "AreaUpdated", LibEventCallback, self);
+		LibAbsorb.RegisterCallback(owner, "AreaCleared", LibEventCallback, self);
 	end
 
-	HealComm.RegisterCallback(self, "HealComm_HealStarted", LibEventCallback, self);
-	HealComm.RegisterCallback(self, "HealComm_HealUpdated", LibEventCallback, self);
-	HealComm.RegisterCallback(self, "HealComm_HealDelayed", LibEventCallback, self);
-	HealComm.RegisterCallback(self, "HealComm_HealStopped", LibEventCallback, self);
-	HealComm.RegisterCallback(self, "HealComm_ModifierChanged", LibEventCallback, self);
-	HealComm.RegisterCallback(self, "HealComm_GUIDDisappeared", LibEventCallback, self);
+	HealComm.RegisterCallback(owner, "HealComm_HealStarted", LibEventCallback, self);
+	HealComm.RegisterCallback(owner, "HealComm_HealUpdated", LibEventCallback, self);
+	HealComm.RegisterCallback(owner, "HealComm_HealDelayed", LibEventCallback, self);
+	HealComm.RegisterCallback(owner, "HealComm_HealStopped", LibEventCallback, self);
+	HealComm.RegisterCallback(owner, "HealComm_ModifierChanged", LibEventCallback, self);
+	HealComm.RegisterCallback(owner, "HealComm_GUIDDisappeared", LibEventCallback, self);
+end
+
+function UFL.UnregisterLibraryCallbacks(self)
+    local owner = self._suiLayerCallbackOwner
+    if not owner then return end
+    if LibAbsorb and LibAbsorb.UnregisterAllCallbacks then LibAbsorb.UnregisterAllCallbacks(owner) end
+    if HealComm and HealComm.UnregisterAllCallbacks then HealComm.UnregisterAllCallbacks(owner) end
+    self._suiLayerCallbacks = nil
 end
 
 
@@ -134,6 +148,29 @@ local layeredUnits = {"player", "target", "focus", "pet",
     "arena1", "arena2", "arena3", "arena4", "arena5"}
 local colorUnits = {"player", "target", "focus", "pet", "party1", "party2", "party3", "party4",
     "arena1", "arena2", "arena3", "arena4", "arena5"}
+local directUnits, eventGUIDs = {}, {}
+for _, unit in ipairs(colorUnits) do directUnits[unit] = true end
+for i = 1, 4 do directUnits["partypet"..i] = true end
+local eventIndexTime, eventIndexRevision
+local function RelevantUnit(unit)
+	if not unit or directUnits[unit] then return true end
+	local guid = UnitGUID(unit)
+	if not guid then return false end
+	local now = GetTime()
+	if eventIndexTime ~= now or eventIndexRevision ~= UFL._frameRevision then
+		wipe(eventGUIDs)
+		for candidate in pairs(directUnits) do
+			local key = UnitGUID(candidate)
+			if key then eventGUIDs[key] = true end
+		end
+		for _, candidate in pairs(UFL.frames) do
+			local key = UnitGUID(candidate)
+			if key then eventGUIDs[key] = true end
+		end
+		eventIndexTime, eventIndexRevision = now, UFL._frameRevision
+	end
+	return eventGUIDs[guid] == true
+end
 local arenaPredictionElapsed = 0
 local arenaTestLossElapsed = 0
 local arenaTestHealthSamples = { 82, 61, 44, 77, 0 }
@@ -153,11 +190,13 @@ frame:SetScript("OnUpdate", function(_, elapsed)
 					unitFrame._uflVisualSuspended = true
 					local health, power = unitFrame.healthbar, unitFrame.manabar
 					if health then
-						health._uflPrevHealth, health.currValue = nil, nil
+						health._uflPrevHealth = nil
+						UFL:ResetBarValues(health)
 						if health.AnimatedLossBar then health.AnimatedLossBar:CancelAnimation() end
 					end
 					if power then
-						power._uflPrev, power.currValue = nil, nil
+						power._uflPrev = nil
+						UFL:ResetBarValues(power)
 						if power.FeedbackFrame then power.FeedbackFrame:StopFeedbackAnim() end
 					end
 				end
@@ -166,8 +205,8 @@ frame:SetScript("OnUpdate", function(_, elapsed)
 					unitFrame._uflVisualSuspended = nil
 					local health, power = unitFrame.healthbar, unitFrame.manabar
 					-- Events can update cached values while hidden; start fresh on reveal.
-					if health then health._uflPrevHealth, health.currValue = nil, nil end
-					if power then power._uflPrev, power.currValue = nil, nil end
+					if health then health._uflPrevHealth = nil; UFL:ResetBarValues(health) end
+					if power then power._uflPrev = nil; UFL:ResetBarValues(power) end
 					RefreshUnitFrameLayers(unitFrame, "UFL_VISUAL_RESUME", unit)
 				end
 				local testIndex = unit:match("^arena%d+$") and ArenaTestIndex(unitFrame)
@@ -238,10 +277,12 @@ frame:SetScript("OnEvent", function(self, event, unit)
 	if not IsEnabled() then
 		return
 	end
-	healthColorPending = true
 	local roster = event == "PLAYER_ENTERING_WORLD" or event == "PARTY_MEMBERS_CHANGED" or event == "GROUP_ROSTER_UPDATE"
 		or event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_FOCUS_CHANGED"
 		or event == "ARENA_OPPONENT_UPDATE" or event == "PLAYER_REGEN_ENABLED"
+	if roster then eventIndexTime = nil
+	elseif unit and not RelevantUnit(unit) then return end
+	healthColorPending = true
 	if roster or not unit then
 		healthColorAll = true
 	elseif not healthColorAll then
@@ -253,13 +294,14 @@ frame:SetScript("OnEvent", function(self, event, unit)
 		end
 	end
 	for registered, registeredUnit in pairs(UFL.frames) do
-		if roster or registeredUnit == unit then
+		if (roster or registeredUnit == unit or (unit and UnitIsUnit(registeredUnit, unit)))
+			and (not registered.IsVisible or registered:IsVisible()) then
 			if registered._suiLayerUpdater then
-				UFL:Update(registered)
+				UFL:RequestUpdate(registered)
 			elseif not registered.myHealPredictionBar and not (InCombatLockdown and InCombatLockdown()) then
 				UFL:Register(registered, registeredUnit)
 			else
-				UFL:Update(registered)
+				UFL:RequestUpdate(registered)
 			end
 		end
 	end
@@ -273,17 +315,19 @@ frame:SetScript("OnEvent", function(self, event, unit)
 		end
 		local pf = PlayerFrame
 		if pf and pf.manabar then
-			UnitFrameManaBar_Update(pf.manabar, "player")
+			UFL:RefreshPowerBar(pf.manabar, "player")
 		end
 	elseif unit then
-		local f = GetUnitFrameByUnit(unit)
-		if f then
-			RefreshUnitFrameLayers(f, event, unit)
+		for _, candidate in ipairs(colorUnits) do
+			if candidate == unit or UnitIsUnit(candidate, unit) then
+				local f = GetUnitFrameByUnit(candidate)
+				if f and (not f.IsVisible or f:IsVisible()) then RefreshUnitFrameLayers(f, event, candidate) end
+			end
 		end
-		if unit == "player" then
+		if unit == "player" or UnitIsUnit("player", unit) then
 			local pf = PlayerFrame
 			if pf and pf.manabar then
-				UnitFrameManaBar_Update(pf.manabar, "player")
+				UFL:RefreshPowerBar(pf.manabar, "player")
 			end
 		end
 	end

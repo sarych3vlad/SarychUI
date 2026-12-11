@@ -48,7 +48,12 @@ function Style:GetButtonBorderAlpha()
 		db and db.buttonBorderAlpha)
 end
 
--- Kept for artwork consumers; the extension now has one texture style.
+function Style:GetAppearance()
+	local db = self:GetDB()
+	return db and db.appearance == "dark" and "dark" or "blizzard"
+end
+
+-- Existing artwork consumers use enabled exclusively for the dark skin.
 function Style:GetTextureMode()
 	return "black"
 end
@@ -71,10 +76,6 @@ end
 function Style:RefreshOtherArtwork()
 	local frame = SarychUI.modules and SarychUI.modules.frame
 	if frame and frame.ApplyClassIcons then frame:ApplyClassIcons() end
-	local resources = SarychUI.modules and SarychUI.modules.player_resources
-	if resources and resources.ApplyTotemsInterfaceStyle then
-		resources:ApplyTotemsInterfaceStyle()
-	end
 	local arena = SarychUI.modules and SarychUI.modules.arena
 	if arena and arena.RefreshTrinketBorders then arena:RefreshTrinketBorders() end
 end
@@ -96,8 +97,11 @@ function Style:Apply()
 		self:Disable()
 		return
 	end
-	-- Retire the removed original-dark selection without losing appearance settings.
-	db.textureMode = nil
+	if self.ApplySystemMedia then self:ApplySystemMedia() end
+	if self:GetAppearance() ~= "dark" then
+		self:DisableDarkStyle()
+		return
+	end
 	self.enabled = true
 	self:InstallButtonHooks()
 	self:ApplyButtons()
@@ -112,9 +116,28 @@ function Style:Enable()
 	self:Apply()
 end
 
-function Style:Disable()
+local function RefreshLoadedArtwork()
+	if not Style.enabled then return end
+	Style:ApplyButtons()
+	Style:ApplyItemButtons()
+	if Style.ApplyFrames then Style:ApplyFrames() end
+	if Style.ApplyAuras then Style:ApplyAuras() end
+	if Style.ApplyCompactRaid then Style:ApplyCompactRaid() end
+end
+
+function Style:QueueLoadedArtwork()
+	if not self.enabled then return end
+	local scheduler = SarychUI.UpdateScheduler
+	if scheduler and scheduler.Queue then
+		scheduler:Queue(self, RefreshLoadedArtwork, nil, "src/extensions/interface_style/core.lua")
+	else RefreshLoadedArtwork() end
+end
+
+function Style:DisableDarkStyle()
 	if not self.enabled then return end
 	self.enabled = false
+	local scheduler = SarychUI.UpdateScheduler
+	if scheduler and scheduler.CancelQueued then scheduler:CancelQueued(self) end
 	self:RestoreButtons()
 	if self.RestoreAuras then self:RestoreAuras() end
 	if self.RestoreCompactRaid then self:RestoreCompactRaid() end
@@ -125,5 +148,12 @@ function Style:Disable()
 		and modules.mainmenubar.enabled then menu:ApplyButtonBorderAlpha() end
 	self:RefreshOtherArtwork()
 end
+
+function Style:Disable()
+	self:DisableDarkStyle()
+	if self.RestoreSystemMedia then self:RestoreSystemMedia() end
+end
+
+Style.RefreshConfig = Style.Apply
 
 SarychUI:RegisterExtension("interface_style", Style)

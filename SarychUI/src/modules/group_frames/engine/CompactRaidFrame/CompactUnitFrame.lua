@@ -1,4 +1,70 @@
 local UFL = SarychUI.UnitFrameLayers
+local UpdateMaxHealthValue
+local function RequestAuraSnapshot(frame)
+    if frame._suiTestData or not LibStub then return; end
+    local library = LibStub("LibCUFAuras-1.0", true);
+    if library and library.RequestUnitAuras then library:RequestUnitAuras(frame.displayedUnit or frame.unit); end
+end
+
+local function RememberRosterState(frame)
+    local unit = frame.displayedUnit or frame.unit;
+    frame._suiRosterUnit = unit;
+    frame._suiRosterGUID = unit and UnitGUID(unit) or nil;
+    frame._suiRosterVisible = not frame.IsVisible or not not frame:IsVisible();
+end
+
+local function CancelRosterUpdate(frame)
+    if frame._suiRosterUpdatePending then
+        SarychUI.UpdateScheduler:CancelQueued(frame._suiRosterUpdateKey);
+        frame._suiRosterUpdatePending = nil;
+    end
+end
+
+local function RefreshRosterFrame(frame)
+    CancelRosterUpdate(frame);
+    frame._suiRosterRefreshOnShow = nil;
+    CompactUnitFrame_UpdateAll(frame);
+    RememberRosterState(frame);
+end
+
+local function FlushRosterUpdate(frame)
+    frame._suiRosterUpdatePending = nil;
+    if CompactRaidFrameEnabled == false then return; end
+    if frame.IsVisible and not frame:IsVisible() then
+        frame._suiRosterRefreshOnShow = true;
+        return;
+    end
+    RefreshRosterFrame(frame);
+end
+
+local function RequestRosterUpdate(frame)
+    local unit = frame.displayedUnit or frame.unit;
+    local guid = unit and UnitGUID(unit);
+    local visible = not frame.IsVisible or not not frame:IsVisible();
+    -- A token can acquire another GUID without SetUnit being called. Bindings
+    -- and visibility must settle immediately; only stable roster repaint waits.
+    if not guid or unit ~= frame._suiRosterUnit or guid ~= frame._suiRosterGUID
+        or visible ~= frame._suiRosterVisible or not visible then
+        if guid and guid ~= frame._suiRosterGUID then RequestAuraSnapshot(frame); end
+        RefreshRosterFrame(frame);
+        return;
+    end
+    if not frame._suiRosterUpdateKey then frame._suiRosterUpdateKey = {}; end
+    frame._suiRosterUpdatePending = true;
+    SarychUI.UpdateScheduler:Queue(frame._suiRosterUpdateKey, FlushRosterUpdate, frame,
+        "src/modules/group_frames/engine/CompactRaidFrame/CompactUnitFrame.lua");
+end
+
+local function CompactUnitFrame_OnHide(frame)
+    if frame._suiRosterUpdatePending then frame._suiRosterRefreshOnShow = true; end
+    CancelRosterUpdate(frame);
+    frame._suiRosterVisible = false;
+end
+
+local function CompactUnitFrame_OnShow(frame)
+    if frame._suiRosterRefreshOnShow and CompactRaidFrameEnabled ~= false then RefreshRosterFrame(frame); end
+    RequestAuraSnapshot(frame);
+end
 --Widget Handlers
 local OPTION_TABLE_NONE = {};
 BOSS_DEBUFF_SIZE_INCREASE = 18;
@@ -46,17 +112,105 @@ function CompactUnitFrame_OnLoad(self)
     self.raidTargetIcon:Hide();
     CompactUnitFrame_SetOptionTable(self, OPTION_TABLE_NONE);
     CompactUnitFrame_RegisterCallback(self);
+    if self.HookScript then
+        self:HookScript("OnShow", CompactUnitFrame_OnShow);
+        self:HookScript("OnHide", CompactUnitFrame_OnHide);
+    end
 
     if not self.disableMouse then
         CompactUnitFrame_SetUpClicks(self);
     end
 end
 
-function CompactUnitFrame_OnEvent(self, event, ...)
+local function UnitMatches(frame, unit)
+    if not unit then return false; end
+    if unit == frame.unit or unit == frame.displayedUnit then return true; end
+    if frame.unit and UnitIsUnit(unit, frame.unit) then return true; end
+    return frame.displayedUnit and frame.displayedUnit ~= frame.unit and UnitIsUnit(unit, frame.displayedUnit);
+end
+
+-- This is the single unit-gated dispatch definition. The recorder uses the
+-- same table to reject irrelevant events before creating timing/context data.
+local UnitEventHandlers = {
+    UNIT_MAXHEALTH = function(frame)
+        UpdateMaxHealthValue(frame);
+        CompactUnitFrame_UpdateHealth(frame);
+        CompactUnitFrame_UpdateHealPrediction(frame);
+    end,
+    UNIT_HEALTH = function(frame)
+        CompactUnitFrame_UpdateHealth(frame);
+        CompactUnitFrame_UpdateStatusText(frame);
+        CompactUnitFrame_UpdateHealPrediction(frame);
+        CompactUnitFrame_UpdateCenterStatusIcon(frame);
+    end,
+    UNIT_MANA = function(frame)
+        CompactUnitFrame_UpdateMaxPower(frame);
+        CompactUnitFrame_UpdatePower(frame);
+    end,
+    UNIT_MAXMANA = function(frame)
+        CompactUnitFrame_UpdateMaxPower(frame);
+        CompactUnitFrame_UpdatePower(frame);
+        CompactUnitFrame_UpdatePowerColor(frame);
+        CompactUnitFrame_UpdateHealthColor(frame);
+        CompactUnitFrame_UpdateStatusText(frame);
+    end,
+    UNIT_DISPLAYPOWER = function(frame)
+        CompactUnitFrame_UpdateMaxPower(frame);
+        CompactUnitFrame_UpdatePower(frame);
+        CompactUnitFrame_UpdatePowerColor(frame);
+    end,
+    UNIT_NAME_UPDATE = function(frame)
+        CompactUnitFrame_UpdateName(frame);
+        -- A new pet/name-cache entry can change health or class information.
+        CompactUnitFrame_UpdateHealth(frame);
+        CompactUnitFrame_UpdateHealthColor(frame);
+    end,
+    COMPACT_UNIT_FRAME_UNIT_AURA = function(frame)
+        CompactUnitFrame_UpdateAuras(frame);
+    end,
+    UNIT_THREAT_SITUATION_UPDATE = function(frame)
+        CompactUnitFrame_UpdateAggroHighlight(frame);
+        CompactUnitFrame_UpdateHealthBorder(frame);
+    end,
+    UNIT_THREAT_LIST_UPDATE = function(frame)
+        if frame.optionTable.considerSelectionInCombatAsHostile then
+            CompactUnitFrame_UpdateHealthColor(frame);
+            CompactUnitFrame_UpdateName(frame);
+        end
+        CompactUnitFrame_UpdateHealthBorder(frame);
+    end,
+    UNIT_HEAL_PREDICTION = function(frame)
+        CompactUnitFrame_UpdateHealPrediction(frame);
+    end,
+    READY_CHECK_CONFIRM = function(frame)
+        CompactUnitFrame_UpdateReadyCheck(frame);
+    end,
+    INCOMING_RESURRECT_CHANGED = function(frame)
+        CompactUnitFrame_UpdateCenterStatusIcon(frame);
+    end,
+    PLAYER_FLAGS_CHANGED = function(frame)
+        CompactUnitFrame_UpdateStatusText(frame);
+    end,
+};
+UnitEventHandlers.UNIT_RAGE = UnitEventHandlers.UNIT_MANA;
+UnitEventHandlers.UNIT_RUNIC_POWER = UnitEventHandlers.UNIT_MANA;
+UnitEventHandlers.UNIT_ENERGY = UnitEventHandlers.UNIT_MANA;
+UnitEventHandlers.UNIT_POWER_BAR_SHOW = UnitEventHandlers.UNIT_DISPLAYPOWER;
+UnitEventHandlers.UNIT_POWER_BAR_HIDE = UnitEventHandlers.UNIT_DISPLAYPOWER;
+UnitEventHandlers.UNIT_OTHER_PARTY_CHANGED = UnitEventHandlers.INCOMING_RESURRECT_CHANGED;
+UnitEventHandlers.UNIT_FLAGS = UnitEventHandlers.INCOMING_RESURRECT_CHANGED;
+UnitEventHandlers.UNIT_ABSORB_AMOUNT_CHANGED = UnitEventHandlers.UNIT_HEAL_PREDICTION;
+UnitEventHandlers.UNIT_HEAL_ABSORB_AMOUNT_CHANGED = UnitEventHandlers.UNIT_HEAL_PREDICTION;
+
+local function CompactUnitFrame_OnEventInternal(self, event, ...)
     if CompactRaidFrameEnabled == false then return end
     local arg1, arg2, arg3, arg4 = ...;
     if ( event == self.updateAllEvent and (not self.updateAllFilter or self.updateAllFilter(self, event, ...)) ) then
-        CompactUnitFrame_UpdateAll(self);
+        if event == "RAID_ROSTER_UPDATE" or event == "PARTY_MEMBERS_CHANGED" then
+            RequestRosterUpdate(self);
+        else
+            CompactUnitFrame_UpdateAll(self);
+        end
     elseif ( event == "PLAYER_ENTERING_WORLD" ) then
         CompactUnitFrame_UpdateAll(self);
     elseif ( event == "PLAYER_TARGET_CHANGED" ) then
@@ -76,7 +230,7 @@ function CompactUnitFrame_OnEvent(self, event, ...)
     elseif ( event == "READY_CHECK_FINISHED" ) then
         CompactUnitFrame_FinishReadyCheck(self);
     elseif ( event == "PARTY_MEMBERS_CHANGED" ) then
-        CompactUnitFrame_UpdateAll(self);
+        RequestRosterUpdate(self);
     elseif ( event == "PARTY_MEMBER_DISABLE" or event == "PARTY_MEMBER_ENABLE" ) then	--Alternate power info may now be available.
         CompactUnitFrame_UpdateMaxPower(self);
         CompactUnitFrame_UpdatePower(self);
@@ -85,63 +239,13 @@ function CompactUnitFrame_OnEvent(self, event, ...)
         CompactUnitFrame_UpdateStatusText(self);
     else
 
-        local unitMatches = arg1 == self.unit or arg1 == self.displayedUnit;
+        local unitMatches = UnitMatches(self, arg1);
         if ( unitMatches ) then
-            if ( event == "UNIT_MAXHEALTH" ) then
-                CompactUnitFrame_UpdateMaxHealth(self);
-                CompactUnitFrame_UpdateHealth(self);
-                CompactUnitFrame_UpdateHealPrediction(self);
-            elseif ( event == "UNIT_HEALTH" ) then
-                CompactUnitFrame_UpdateHealth(self);
-                CompactUnitFrame_UpdateStatusText(self);
-                CompactUnitFrame_UpdateHealPrediction(self);
-                CompactUnitFrame_UpdateCenterStatusIcon(self);
-            elseif ( event == "UNIT_RAGE" or event == "UNIT_MANA" or event == "UNIT_RUNIC_POWER" or event == "UNIT_ENERGY" ) then
-                CompactUnitFrame_UpdateMaxPower(self);
-                CompactUnitFrame_UpdatePower(self);
-            elseif ( event == "UNIT_MAXMANA" ) then --Might want to set the health/mana to max as well so it's easily visible? This happens unless the player is out of AOI.
-                CompactUnitFrame_UpdateMaxPower(self);
-                CompactUnitFrame_UpdatePower(self);
-                CompactUnitFrame_UpdatePowerColor(self);
-                CompactUnitFrame_UpdateHealthColor(self);
-                CompactUnitFrame_UpdateStatusText(self);
-            elseif ( event == "UNIT_DISPLAYPOWER" or event == "UNIT_POWER_BAR_SHOW" or event == "UNIT_POWER_BAR_HIDE" ) then
-                CompactUnitFrame_UpdateMaxPower(self);
-                CompactUnitFrame_UpdatePower(self);
-                CompactUnitFrame_UpdatePowerColor(self);
-            elseif ( event == "UNIT_NAME_UPDATE" ) then
-                CompactUnitFrame_UpdateName(self);
-                CompactUnitFrame_UpdateHealth(self);        --This may signify that the unit is a new pet who replaced an old pet, and needs a health update
-                CompactUnitFrame_UpdateHealthColor(self);   --This may signify that we now have the unit's class (the name cache entry has been received).
-            elseif ( event == "COMPACT_UNIT_FRAME_UNIT_AURA" ) then
-                CompactUnitFrame_UpdateAuras(self);
-            elseif ( event == "UNIT_THREAT_SITUATION_UPDATE" ) then
-                CompactUnitFrame_UpdateAggroHighlight(self);
-                CompactUnitFrame_UpdateHealthBorder(self);
-            elseif ( event == "UNIT_THREAT_LIST_UPDATE" ) then
-                if ( self.optionTable.considerSelectionInCombatAsHostile ) then
-                    CompactUnitFrame_UpdateHealthColor(self);
-                    CompactUnitFrame_UpdateName(self);
-                end
-                CompactUnitFrame_UpdateHealthBorder(self);
-            elseif ( event == "UNIT_HEAL_PREDICTION" ) then
-                CompactUnitFrame_UpdateHealPrediction(self);
+            local handler = UnitEventHandlers[event];
+            if handler then
+                handler(self);
             elseif ( event == "UNIT_PET" ) then
                 CompactUnitFrame_UpdateAll(self);
-            elseif ( event == "READY_CHECK_CONFIRM" ) then
-                CompactUnitFrame_UpdateReadyCheck(self);
-            elseif ( event == "INCOMING_RESURRECT_CHANGED" ) then
-                CompactUnitFrame_UpdateCenterStatusIcon(self);
-            elseif ( event == "UNIT_OTHER_PARTY_CHANGED" ) then
-                CompactUnitFrame_UpdateCenterStatusIcon(self);
-            elseif ( event == "UNIT_ABSORB_AMOUNT_CHANGED" ) then
-                CompactUnitFrame_UpdateHealPrediction(self);
-            elseif ( event == "UNIT_HEAL_ABSORB_AMOUNT_CHANGED" ) then
-                CompactUnitFrame_UpdateHealPrediction(self);
-            elseif ( event == "PLAYER_FLAGS_CHANGED" ) then
-                CompactUnitFrame_UpdateStatusText(self);
-            elseif ( event == "UNIT_FLAGS" ) then
-                CompactUnitFrame_UpdateCenterStatusIcon(self);
             end
         end
         if ( unitMatches or arg1 == "player" ) then
@@ -152,20 +256,36 @@ function CompactUnitFrame_OnEvent(self, event, ...)
     end
 end
 
+CompactUnitFrame_OnEvent = CompactUnitFrame_OnEventInternal
+
 -- Distance icons and ready-check decay still use the compact frame's ticker.
 -- Range brightness is updated by UnitFrameRange's single shared ticker.
 function CompactUnitFrame_OnUpdate(self, elapsed)
     if CompactRaidFrameEnabled == false then return end
-    CompactUnitFrame_UpdateDistance(self);
+    -- Match the shared range cadence. Map position is only a phase-icon hint;
+    -- ready-check decay still receives every frame's elapsed time below.
+    self._suiDistanceElapsed = (self._suiDistanceElapsed or 0.1) + elapsed;
+    if self._suiDistanceElapsed >= 0.1 then
+        self._suiDistanceElapsed = 0;
+        CompactUnitFrame_UpdateDistance(self);
+    end
     CompactUnitFrame_CheckReadyCheckDecay(self, elapsed);
 end
 
 --Externally accessed functions
 function CompactUnitFrame_SetUnit(frame, unit)
+    local groupModule = SarychUI.modules and SarychUI.modules.group_frames;
+    if groupModule and groupModule.UpdatePlayerVisibilityGuard then
+        groupModule:UpdatePlayerVisibilityGuard(frame);
+    end
     if ( unit ~= frame.unit or frame.hideCastbar ~= frame.optionTable.hideCastbar ) then
+        CancelRosterUpdate(frame);
+        frame._suiRosterRefreshOnShow = nil;
         frame.unit = unit;
         frame.displayedUnit = unit; --May differ from unit if unit is in a vehicle.
         frame.inVehicle = false;
+        frame._suiDistanceElapsed = nil;
+        RequestAuraSnapshot(frame);
         frame.readyCheckStatus = nil
         frame.readyCheckDecay = nil;
         frame.isTanking = nil;
@@ -189,6 +309,7 @@ function CompactUnitFrame_SetUnit(frame, unit)
             end
         end
         CompactUnitFrame_UpdateAll(frame);
+        RememberRosterState(frame);
     end
 end
 --PLEEEEEASE FIX ME. This makes me very very sad. (Unfortunately, there isn't a great way to deal with the lack of "raid1targettarget" events though)
@@ -196,8 +317,18 @@ function CompactUnitFrame_SetUpdateAllOnUpdate(self, doUpdate)
     if ( doUpdate ) then
         if ( not self.onUpdateFrame ) then
             self.onUpdateFrame = CreateFrame("Frame")   --Need to use this so UpdateAll is called even when the frame is hidden.
-            self.onUpdateFrame.func = function(updateFrame, elapsed) if ( self.displayedUnit ) then CompactUnitFrame_UpdateAll(self) end end;
+            self.onUpdateFrame.func = function(updateFrame, elapsed)
+                if not self.displayedUnit then return; end
+                local guid = UnitGUID(self.displayedUnit);
+                updateFrame.elapsed = (updateFrame.elapsed or 0.1) + elapsed;
+                if guid ~= updateFrame.guid or updateFrame.elapsed >= 0.1 then
+                    if guid ~= updateFrame.guid then RequestAuraSnapshot(self); end
+                    updateFrame.guid, updateFrame.elapsed = guid, 0;
+                    CompactUnitFrame_UpdateAll(self);
+                end
+            end;
         end
+        self.onUpdateFrame.elapsed = 0.1;
         self.onUpdateFrame:SetScript("OnUpdate", self.onUpdateFrame.func);
     else
         if ( self.onUpdateFrame ) then
@@ -250,6 +381,9 @@ function CompactUnitFrame_UpdateUnitEvents(frame)
 end
 
 function CompactUnitFrame_UnregisterEvents(frame)
+    CancelRosterUpdate(frame);
+    frame._suiRosterRefreshOnShow = nil;
+    frame._suiRosterUnit, frame._suiRosterGUID, frame._suiRosterVisible = nil, nil, nil;
     frame:SetScript("OnEvent", nil);
     frame:SetScript("OnUpdate", nil);
 end
@@ -262,15 +396,10 @@ function CompactUnitFrame_SetUpClicks(frame)
     CompactUnitFrame_SetMenuFunc(frame, CompactUnitFrameDropDown_Initialize);
 end
 
-local AttachSecureFocusMenuButton
-
 function CompactUnitFrame_SetMenuFunc(frame, menuFunc)
     UIDropDownMenu_Initialize(frame.dropDown, menuFunc, "MENU");
     frame.menu = function()
         ToggleDropDownMenu(1, nil, frame.dropDown, frame:GetName(), 0, 0);
-        if AttachSecureFocusMenuButton then
-            AttachSecureFocusMenuButton(frame.unit);
-        end
     end
 end
 
@@ -298,7 +427,7 @@ function CompactUnitFrame_UpdateAll(frame)
     CompactUnitFrame_UpdateVisible(frame);
     CompactUnitFrame_UpdateRaidTargetIcon(frame);
     if ( UnitExists(frame.displayedUnit) ) then
-        CompactUnitFrame_UpdateMaxHealth(frame);
+        UpdateMaxHealthValue(frame);
         CompactUnitFrame_UpdateHealth(frame);
         CompactUnitFrame_UpdateHealthColor(frame);
         CompactUnitFrame_UpdateMaxPower(frame);
@@ -461,7 +590,7 @@ function CompactUnitFrame_UpdateHealthColor(frame)
     frame.healthBar.r, frame.healthBar.g, frame.healthBar.b = r, g, b;
 end
 
-function CompactUnitFrame_UpdateMaxHealth(frame)
+UpdateMaxHealthValue = function(frame)
     local groups = SarychUI.modules and SarychUI.modules.group_frames;
     if groups and groups.UpdateFullHealthMuted then groups:UpdateFullHealthMuted(frame); end
     local maxHealth = UnitIsConnected(frame.unit) and UnitHealthMax(frame.displayedUnit) or 1;
@@ -470,6 +599,10 @@ function CompactUnitFrame_UpdateMaxHealth(frame)
     else
         frame.healthBar:SetMinMaxValues(0, maxHealth);
     end
+end
+
+function CompactUnitFrame_UpdateMaxHealth(frame)
+    UpdateMaxHealthValue(frame);
     CompactUnitFrame_UpdateHealPrediction(frame);
 end
 
@@ -700,6 +833,7 @@ function CompactUnitFrame_UpdateInRange(frame)
 end
 
 function CompactUnitFrame_UpdateDistance(frame)
+    if not frame.centerStatusIcon or not frame.optionTable.displayInOtherPhase then return; end
     local distance, checkedDistance = SarychUI.Compat.GetMapDistanceEstimate(frame.displayedUnit, true);
     if ( checkedDistance ) then
         local inDistance = distance < DISTANCE_THRESHOLD_SQUARED;
@@ -1040,6 +1174,34 @@ function CompactUnitFrame_ClearWidgetSet(frame)
         frame.WidgetContainer:UnregisterForWidgetSet();
     end
 end
+-- Only the hovered aura owns an update callback. A permanent XML OnUpdate on
+-- every visible buff/debuff otherwise dispatches hundreds of idle callbacks in a raid.
+function CompactUnitFrame_AuraTooltipOnLeave(self)
+    self:SetScript("OnUpdate", nil);
+    if GameTooltip:IsOwned(self) then GameTooltip:Hide(); end
+end
+
+function CompactUnitFrame_AuraTooltipOnUpdate(self)
+    if not GameTooltip:IsOwned(self) then self:SetScript("OnUpdate", nil); return; end
+    local unit = self:GetParent():GetParent().displayedUnit;
+    local index = self:GetID();
+    if not unit or not UnitExists(unit) or not index or index < 1 then
+        CompactUnitFrame_AuraTooltipOnLeave(self);
+        return;
+    end
+    if self._suiAuraTooltipBuff or self.isBossBuff then GameTooltip:SetUnitBuff(unit, index, self.filter);
+    else GameTooltip:SetUnitDebuff(unit, index, self.filter); end
+end
+
+function CompactUnitFrame_AuraTooltipOnEnter(self)
+    local unit = self:GetParent():GetParent().displayedUnit;
+    local index = self:GetID();
+    if not unit or not UnitExists(unit) or not index or index < 1 then return; end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT", 0, 0);
+    CompactUnitFrame_AuraTooltipOnUpdate(self);
+    self:SetScript("OnUpdate", CompactUnitFrame_AuraTooltipOnUpdate);
+end
+
 --Other internal functions
 do
     local function SetDebuffsHelper(debuffFrames, frameNum, maxDebuffs, filter, isBossAura, isBossBuff, auras)
@@ -1068,6 +1230,31 @@ do
         return arr and #arr or 0;
     end
 
+    local function PrepareAuraScratch(frame)
+        local scratch = frame._suiAuraScratch;
+        if not scratch then
+            scratch = {{}, {}, {}, {}, {}, {}, rows = {}, dispellable = {}, remaining = {}};
+            frame._suiAuraScratch = scratch;
+        end
+        for i = 1, 6 do
+            local list = scratch[i];
+            for j = #list, 1, -1 do list[j] = nil; end
+        end
+        scratch.count = 0;
+        return scratch;
+    end
+
+    local function AppendAura(scratch, list, ...)
+        scratch.count = scratch.count + 1;
+        local row = scratch.rows[scratch.count];
+        if not row then row = {}; scratch.rows[scratch.count] = row; end
+        -- Only these fields are consumed by SetDebuffsHelper. Overwrite nils
+        -- too: a reused slot can change caster, dispel type or expiration.
+        row[1] = select(13, ...);
+        row[2], row[3], row[4], row[5], row[6], row[7], row[8], row[9], row[10], row[11] = ...;
+        list[#list + 1] = row;
+    end
+
     -- Keep the normal buff and debuff display, without the separate dispel icons.
     local function CompactUnitFrame_UpdateAurasInternal(frame)
         local doneWithBuffs = not frame.buffFrames or not frame.optionTable.displayBuffs or frame.maxBuffs == 0;
@@ -1076,7 +1263,9 @@ do
         local numUsedDebuffs = 0;
         local displayOnlyDispellableDebuffs = frame.optionTable.displayOnlyDispellableDebuffs;
         -- The following is the priority order for debuffsSetAtlas
-        local bossDebuffs, bossBuffs, priorityDebuffs, exceptionDebuffs, nonBossDebuffs, nonBossRaidDebuffs;
+        local scratch = PrepareAuraScratch(frame);
+        local bossDebuffs, bossBuffs, priorityDebuffs, exceptionDebuffs, nonBossDebuffs, nonBossRaidDebuffs =
+            scratch[1], scratch[2], scratch[3], scratch[4], scratch[5], scratch[6];
         local index = 1;
         local batchCount = frame.maxDebuffs;
 
@@ -1085,28 +1274,18 @@ do
                 local owner = SarychUI.modules and SarychUI.modules.group_frames
                 if owner and owner:IsAuraBlacklisted(select(10, ...), "HARMFUL") then return false end
                 if CompactUnitFrame_Util_IsBossAura(...) then
-                    if not bossDebuffs then
-                        bossDebuffs = {};
-                    end
-                    tinsert(bossDebuffs, {select(13, ...), ...});
+                    AppendAura(scratch, bossDebuffs, ...);
                     numUsedDebuffs = numUsedDebuffs + 1;
                     if numUsedDebuffs == frame.maxDebuffs then
                         doneWithDebuffs = true;
                         return true;
                     end
                 elseif displayOnlyDispellableDebuffs and owner and owner:IsDispelFilterException(select(10, ...)) then
-                    exceptionDebuffs = exceptionDebuffs or {};
-                    tinsert(exceptionDebuffs, {select(13, ...), ...});
+                    AppendAura(scratch, exceptionDebuffs, ...);
                 elseif CompactUnitFrame_Util_IsPriorityDebuff(...) then
-                    if not priorityDebuffs then
-                        priorityDebuffs = {};
-                    end
-                    tinsert(priorityDebuffs, {select(13, ...), ...});
+                    AppendAura(scratch, priorityDebuffs, ...);
                 elseif not displayOnlyDispellableDebuffs and CompactUnitFrame_Util_ShouldDisplayDebuff(...) then
-                    if not nonBossDebuffs then
-                        nonBossDebuffs = {};
-                    end
-                    tinsert(nonBossDebuffs, {select(13, ...), ...});
+                    AppendAura(scratch, nonBossDebuffs, ...);
                 end
                 index = index + 1;
                 return false;
@@ -1121,10 +1300,7 @@ do
                 if CompactUnitFrame_Util_IsBossAura(...) then
                     -- Boss Auras are considered Debuffs for our purposes.
                     if not doneWithDebuffs then
-                        if not bossBuffs then
-                            bossBuffs = {};
-                        end
-                        tinsert(bossBuffs, {select(13, ...), ...});
+                        AppendAura(scratch, bossBuffs, ...);
                         numUsedDebuffs = numUsedDebuffs + 1;
                         if numUsedDebuffs == frame.maxDebuffs then
                             doneWithDebuffs = true;
@@ -1160,10 +1336,7 @@ do
                     if CompactUnitFrame_Util_ShouldDisplayDebuff(...) and not CompactUnitFrame_Util_IsBossAura(...)
                         and (not CompactUnitFrame_Util_IsPriorityDebuff(...)
                             or (owner and owner:IsDispelFilterException(select(10, ...)))) then
-                        if not nonBossRaidDebuffs then
-                            nonBossRaidDebuffs = {};
-                        end
-                        tinsert(nonBossRaidDebuffs, {select(13, ...), ...});
+                        AppendAura(scratch, nonBossRaidDebuffs, ...);
                         numUsedDebuffs = numUsedDebuffs + 1;
                         if numUsedDebuffs == frame.maxDebuffs then
                             doneWithDebuffs = true;
@@ -1205,10 +1378,11 @@ do
 
         -- Dispellable effects take the leftmost available slots. Exceptions
         -- only fill remaining slots, and must not repeat a dispellable effect.
-        if exceptionDebuffs then
-            local dispellable = {};
-            for _, aura in ipairs(nonBossRaidDebuffs or {}) do dispellable[aura[11]] = true; end
-            local remaining = {};
+        if #exceptionDebuffs > 0 then
+            local dispellable, remaining = scratch.dispellable, scratch.remaining;
+            for id in pairs(dispellable) do dispellable[id] = nil; end
+            for i = #remaining, 1, -1 do remaining[i] = nil; end
+            for _, aura in ipairs(nonBossRaidDebuffs) do dispellable[aura[11]] = true; end
             for _, aura in ipairs(exceptionDebuffs) do
                 if not dispellable[aura[11]] then tinsert(remaining, aura); end
             end
@@ -1229,6 +1403,9 @@ do
                 return;
             end
         end
+        -- A hidden group frame has nothing to paint. Its OnShow requests a
+        -- fresh shared snapshot, including after its previous GUID was evicted.
+        if frame.IsVisible and not frame:IsVisible() then return; end
         CompactUnitFrame_UpdateAurasInternal(frame);
     end
 end
@@ -1373,76 +1550,6 @@ function CompactUnitFrame_UtilSetDebuff(debuffFrame, unit, index, filter, isBoss
 end
 
 --Dropdown
-local compactFocusMenuButton
-AttachSecureFocusMenuButton = function(unit)
-    if not unit or (InCombatLockdown and InCombatLockdown()) then return end
-    local list = _G.DropDownList1
-    if not list or not list:IsShown() then return end
-    if compactFocusMenuButton then compactFocusMenuButton:Hide() end
-
-    local focusItem
-    for i = 1, list.numButtons or 0 do
-        local button = _G["DropDownList1Button" .. i]
-        if button and button.value == "SET_FOCUS" and button:IsShown() then
-            focusItem = button
-            break
-        end
-    end
-    if not focusItem then return end
-
-    if not compactFocusMenuButton then
-        -- No protected parent or anchor in the shared dropdown hierarchy.
-        compactFocusMenuButton = CreateFrame("Button", "SarychUICompactRaidSecureFocusMenuButton", UIParent, "SecureActionButtonTemplate")
-        compactFocusMenuButton:SetFrameStrata("FULLSCREEN_DIALOG")
-        compactFocusMenuButton:RegisterForClicks("AnyUp")
-        compactFocusMenuButton:SetAttribute("type1", "focus")
-        compactFocusMenuButton:EnableMouse(true)
-        RegisterStateDriver(compactFocusMenuButton, "visibility", "[combat] hide")
-
-        local hover = compactFocusMenuButton:CreateTexture(nil, "OVERLAY")
-        hover:SetAllPoints(compactFocusMenuButton)
-        hover:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-        hover:SetBlendMode("ADD")
-        hover:Hide()
-        compactFocusMenuButton.hover = hover
-
-        compactFocusMenuButton:SetScript("OnEnter", function(self)
-            if not self.focusItem or (InCombatLockdown and InCombatLockdown()) then return end
-            self.hover:Show()
-            UIDropDownMenu_StopCounting(list)
-        end)
-        compactFocusMenuButton:SetScript("OnLeave", function(self)
-            if InCombatLockdown and InCombatLockdown() then return end
-            self.hover:Hide()
-            UIDropDownMenu_StartCounting(list)
-            GameTooltip:Hide()
-        end)
-        compactFocusMenuButton:SetScript("OnUpdate", function(self)
-            if not list:IsShown() and not (InCombatLockdown and InCombatLockdown()) then
-                self:Hide()
-            end
-        end)
-        compactFocusMenuButton:HookScript("OnClick", function(self)
-            if self.focusItem and not self.focusItem.noClickSound then
-                PlaySound("UChatScrollButton")
-            end
-            CloseDropDownMenus()
-        end)
-    end
-
-    local left, top = focusItem:GetLeft(), focusItem:GetTop()
-    if not left or not top then return end
-    local scale = focusItem:GetEffectiveScale() / UIParent:GetEffectiveScale()
-    compactFocusMenuButton.focusItem = focusItem
-    compactFocusMenuButton:SetAttribute("unit", unit)
-    compactFocusMenuButton.hover:Hide()
-    compactFocusMenuButton:ClearAllPoints()
-    compactFocusMenuButton:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * scale, top * scale)
-    compactFocusMenuButton:SetSize(focusItem:GetWidth() * scale, focusItem:GetHeight() * scale)
-    compactFocusMenuButton:SetFrameLevel(focusItem:GetFrameLevel() + 1)
-    compactFocusMenuButton:Show()
-end
-
 function CompactUnitFrameDropDown_Initialize(self)
     local unit = self:GetParent().unit;
     if ( not unit ) then
@@ -1474,18 +1581,6 @@ function CompactUnitFrameDropDown_Initialize(self)
     end
     if ( menu ) then
         UnitPopup_ShowMenu(self, menu, unit, name, id);
-        if InCombatLockdown and InCombatLockdown() then
-            local list = _G.DropDownList1
-            if list then
-                for i = 1, list.numButtons or 0 do
-                    local button = _G["DropDownList1Button" .. i]
-                    if button and button.value == "SET_FOCUS" then
-                        button:Disable()
-                        break
-                    end
-                end
-            end
-        end
     end
 end
 ------The default setup function

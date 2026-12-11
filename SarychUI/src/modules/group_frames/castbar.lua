@@ -19,6 +19,8 @@ end
 
 local function HeaderAlpha(bar, alpha)
     local frame = bar.owner
+    local tracker = SarychUI.extensions and SarychUI.extensions.party_abilities
+    if tracker and tracker.SyncGroupHeaderAlpha then tracker:SyncGroupHeaderAlpha(frame, alpha) end
     if alpha < 1 and not bar.headerAlpha then
         bar.headerAlpha = {name = frame.name:GetAlpha(), role = frame.roleIcon:GetAlpha()}
     end

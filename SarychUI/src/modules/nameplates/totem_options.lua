@@ -3,6 +3,7 @@ local Totems = SarychUI.NameplateTotems
 local function DB() return SarychUI:GetModuleProfile("health_indicators") end
 local function Refresh()
     module:RefreshTotems()
+    if SarychUI.NameplateDistancePreview then SarychUI.NameplateDistancePreview:RefreshAll() end
     local auras = SarychUI:GetModuleProfile("plates_auras")
     if auras and auras.enabled ~= false and _G.sarPlatesAuras_Rerender then
         _G.sarPlatesAuras_Rerender()
@@ -80,6 +81,23 @@ function module:GetTotemOptions(mode, order)
                     local db=DB(); if not db then return end
                     db.tremorAnimation=value and true or false
                     module:RefreshTotems()
+                    if SarychUI.NameplateDistancePreview and SarychUI.NameplateDistancePreview.SetTotemSample then
+                        SarychUI.NameplateDistancePreview:SetTotemSample("e6")
+                    end
+                    if SarychUI.NameplateDistancePreview then SarychUI.NameplateDistancePreview:RefreshAll() end
+                end,
+            },
+            cleansingAnimation={
+                type="toggle", name="ui.nameplates.cleansing_animation", order=4, width="full",
+                hidden=function() return Totems:GetMode() ~= "icons" end,
+                get=function() local db=DB(); return not db or db.cleansingAnimation ~= false end,
+                set=function(_, value)
+                    local db=DB(); if not db then return end
+                    db.cleansingAnimation=value and true or false
+                    if SarychUI.NameplateDistancePreview and SarychUI.NameplateDistancePreview.SetTotemSample then
+                        SarychUI.NameplateDistancePreview:SetTotemSample("w1")
+                    end
+                    Refresh()
                 end,
             },
         },

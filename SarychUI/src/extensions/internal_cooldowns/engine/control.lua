@@ -40,6 +40,7 @@ function owner:GetInternalCooldownsOptions()
 	return {
 		type = "group",
 		name = "InternalCooldowns",
+		suiPurpose = "ui.addon_purpose.internal_cooldowns",
 		order = 3,
 		args = {
 			enabled = {

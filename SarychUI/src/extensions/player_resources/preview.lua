@@ -36,18 +36,10 @@ function preview:Create(parent)
 
 	local plate = CreateFrame("Frame", nil, host, nil, "player_resources.preview:2")
 	plate:SetPoint("CENTER", host, "CENTER", 0, 0)
-	plate:SetBackdrop({
-		bgFile = [[Interface\Buttons\WHITE8X8]],
-		edgeFile = [[Interface\Buttons\WHITE8X8]],
-		edgeSize = 1,
-		insets = { left = 1, right = 1, top = 1, bottom = 1 },
-	})
-	plate:SetBackdropColor(0, 0, 0, 0.55)
-	plate:SetBackdropBorderColor(0, 0, 0, 1)
 
 	local health = module:MakeBar(plate)
-	local power = module:MakeBar(plate)
-	local mana = module:MakeBar(plate)
+	local power = module:MakeBar(plate, true)
+	local mana = module:MakeBar(plate, true)
 	mana.text:Hide()
 
 	-- The live health background belongs to the plate so that prediction layers
@@ -56,16 +48,18 @@ function preview:Create(parent)
 	local healthBg = plate:CreateTexture(nil, "BACKGROUND")
 	healthBg:SetTexture([[Interface\Buttons\WHITE8X8]])
 	healthBg:SetAllPoints(health)
+	healthBg:SetVertexColor(0.2, 0.2, 0.2, 0.85)
 	health.bg:Hide()
 	health.bg = healthBg
 
 	function host:Refresh()
 		local cfg = Profile()
 		if not cfg then return end
-		local width = tonumber(cfg.width) or 150
-		local healthHeight = tonumber(cfg.healthHeight) or 14
-		local powerHeight = tonumber(cfg.powerHeight) or 6
-		local gap = tonumber(cfg.gap) or 0
+		for _, bar in ipairs({health, power, mana}) do module:ApplyBarTexture(bar) end
+		local width = tonumber(cfg.width) or 130
+		local healthHeight = tonumber(cfg.healthHeight) or 4.8
+		local powerHeight = tonumber(cfg.powerHeight) or 4.8
+		local gap = tonumber(cfg.gap) or 1
 		local showPower = IsOn(cfg.showPower)
 		local _, class = UnitClass("player")
 		local showMana = class == "DRUID" and IsOn(cfg.druidMana) and UnitPowerType("player") ~= 0
@@ -116,6 +110,10 @@ function preview:Create(parent)
 			module:SetFont(bar.text, tonumber(cfg.fontSize) or 10)
 			if IsOn(cfg.showText) then bar.text:Show() else bar.text:Hide() end
 		end
+		if module.PreviewPersonalAuras then module:PreviewPersonalAuras(plate,health) end
+		local auraScale = math.max(.5, math.min(3, tonumber(cfg.personalAuraScale) or 1.3))
+		local auraHeight = plate.personalAuraRow and plate.personalAuraRow:GetHeight() or 14
+		host:SetHeight(IsOn(cfg.showPersonalAuras) and math.max(108, plate:GetHeight()+2*(auraHeight+5)*auraScale+16) or 108)
 		health.text:SetText(cfg.healthText == "value" and "6500" or "65%")
 		power.text:SetText("70")
 	end

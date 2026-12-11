@@ -83,6 +83,17 @@ local function UpdateCastTimeText(castBar)
 	local elapsed = castBar.channeling and (maxValue - value) or value
 	local remaining = castBar.channeling and value or (maxValue - value)
 	local fmt = castBar.channeling and castBar.channelTimeFormat or castBar.castTimeFormat
+	local formatter = SarychUI.CooldownText
+	local primary = (fmt == "CURRENT" or fmt == "CURRENTMAX") and elapsed or remaining
+	local compact = formatter and formatter.CompactMinutes(primary)
+	local showMax = fmt == "CURRENTMAX" or fmt == "REMAININGMAX"
+	local maximum = showMax and formatter and formatter.CompactMinutes(maxValue)
+	if (compact or maximum) and (showMax or fmt == "CURRENT" or fmt == "REMAINING") then
+		local text = compact or string.format("%.1f", primary)
+		if showMax then text = text.." / "..(maximum or string.format("%.2f", maxValue)) end
+		castBar.Time:SetText(" "..text.." ")
+		return
+	end
 
 	if fmt == "CURRENT" then
 		castBar.Time:SetFormattedText(" %.1f ", elapsed)

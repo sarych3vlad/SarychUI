@@ -68,7 +68,17 @@ function OW:CreateRoot()
 	tinsert(UISpecialFrames, frameName)
 
 	local window = self
+	local hideRoot = root.Hide
+	root.Hide = function(frame, ...)
+		-- Includes close button, /sui toggle and ESC's direct frame:Hide().
+		if window == OW and frame:IsShown() and SUI.StopOptionsTests then
+			SUI:StopOptionsTests()
+		end
+		return hideRoot(frame, ...)
+	end
 	root:SetScript("OnHide", function()
+		-- Fallback for native parent/UI visibility changes that bypass Lua Hide.
+		if window == OW and SUI.StopOptionsTests then SUI:StopOptionsTests() end
 		if PlaySound then
 			PlaySound("UChatScrollButton")
 		end
@@ -77,6 +87,7 @@ function OW:CreateRoot()
 			core._open = false
 		end
 		if SUI.OptionsWidgets then
+			if SUI.OptionsWidgets.FinishActiveSlider then SUI.OptionsWidgets:FinishActiveSlider() end
 			if SUI.OptionsWidgets.CloseOpenDropdown then
 				SUI.OptionsWidgets:CloseOpenDropdown()
 			end
@@ -136,14 +147,10 @@ function OW:CreateHeader()
 	T:SetTextColor(subtitle, "textDim")
 	h.subtitle = subtitle
 
-	local close = CreateFrame("Button", nil, h, nil, "window:3")
-	close:SetSize(22, 22)
-	close:SetPoint("RIGHT", -10, 0)
-	T:ApplyFlat(close, T.colors.buttonBg, T.colors.borderSoft)
-	local x = close:CreateFontString(nil, "OVERLAY", T.fonts.normal)
-	x:SetPoint("CENTER", 1, 0)
-	x:SetText(SarychUI:T("ui.options_c032adc1ff"))
-	T:SetTextColor(x, "text")
+	-- Match Details' compact options title bar, including native hover/pressed art.
+	local close = CreateFrame("Button", nil, h, "UIPanelCloseButton", "window:3")
+	SUI.WindowChrome:ApplyCloseButton(close)
+	close:SetPoint("TOPRIGHT", h, "TOPRIGHT", 0, 0)
 	close:SetScript("OnClick", function()
 		local core = window:GetBoundCore()
 		if core and core.Close then
@@ -152,14 +159,8 @@ function OW:CreateHeader()
 			root:Hide()
 		end
 	end)
-	close:SetScript("OnEnter", function(btn)
-		T:ApplyFlat(btn, T.colors.buttonHover, T.colors.accent)
-	end)
-	close:SetScript("OnLeave", function(btn)
-		T:ApplyFlat(btn, T.colors.buttonBg, T.colors.borderSoft)
-	end)
-
 	self.header = h
+	if self == OW and SUI.OptionsSearch then SUI.OptionsSearch:Attach(self, h, close) end
 end
 
 function OW:CreateNav()
@@ -169,6 +170,15 @@ function OW:CreateNav()
 	nav:SetPoint("BOTTOMLEFT", root, "BOTTOMLEFT", 1, T.sizes.footerH + 1)
 	nav:SetWidth(T.sizes.navW)
 	T:ApplyFlat(nav, T.colors.navBg, T.colors.borderSoft)
+
+	-- Same subdued menu decoration as Details' plugin/tools panel.
+	-- Keep it on the fixed backdrop, below the scrolling navigation buttons.
+	local endCap = nav:CreateTexture(nil, "OVERLAY")
+	endCap:SetTexture([[Interface\MainMenuBar\UI-MainMenuBar-EndCap-Dwarf]])
+	endCap:SetSize(126, 140)
+	endCap:SetTexCoord(0, 1, 0, 1)
+	endCap:SetPoint("BOTTOMLEFT", nav, "BOTTOMLEFT", 0, 1)
+	endCap:SetAlpha(0.3)
 
 	local scroll = CreateFrame("ScrollFrame", nil, nav, nil, "window:5")
 	scroll:SetPoint("TOPLEFT", 4, -4)
@@ -324,7 +334,7 @@ function OW:EnableContentScrollbar()
     local bar, Update = SUI.OptionsWidgets:Scrollbar(self.content, scroll, function()
         local height = window.contentChild and window.contentChild:GetHeight() or 0
         local view = scroll:GetHeight() or 0
-        return view, height, window._contentScrollLocked and 0 or math.max(0, height - view)
+        return view, height, (window._contentScrollLocked or window._contentRendering) and 0 or math.max(0, height - view)
     end)
 	scroll:EnableMouseWheel(true)
 	scroll:SetScript("OnMouseWheel", function(_, delta)
@@ -356,14 +366,7 @@ function OW:SetContentScrollLocked(locked)
 end
 
 local function StyleTabButton(btn, active, isSub)
-	btn._active = active and true or false
-	if active then
-		T:ApplyFlat(btn, T.colors.tabActive, T.colors.accent)
-		T:SetTextColor(btn.label, "title")
-	else
-		T:ApplyFlat(btn, isSub and T.colors.panelBg or T.colors.tabBg, T.colors.borderSoft)
-		T:SetTextColor(btn.label, "textDim")
-	end
+	T:StyleTabButton(btn, active, isSub)
 end
 
 local function FillTabBar(bar, buttons, tabs, activeKey, onSelect, isSub, rightReserve)
@@ -435,6 +438,18 @@ local function FillTabBar(bar, buttons, tabs, activeKey, onSelect, isSub, rightR
 		btn:ClearAllPoints()
 		btn:SetPoint("TOPLEFT", bar, "TOPLEFT", x, -(row * (h + T.sizes.tabRowGap)))
 		btn.tabKey = tabKey
+		btn._tabOpt = tab.opt
+		-- Muted tabs remain navigable so unavailable features can be inspected.
+		btn.Refresh = function(self)
+			local muted = self._tabOpt and self._tabOpt.suiMuted
+			if type(muted) == "function" then
+				local ok, value = pcall(muted)
+				muted = ok and value
+			end
+			self._muted = muted and true or false
+			self:SetAlpha(self._muted and 0.45 or 1)
+		end
+		btn:Refresh()
 		StyleTabButton(btn, tabKey == activeKey, isSub)
 		btn:SetScript("OnEnter", function(self)
 			if self._active then return end
@@ -447,6 +462,7 @@ local function FillTabBar(bar, buttons, tabs, activeKey, onSelect, isSub, rightR
 		-- and MouseUp clicks were lost when layout hid/moved the button mid-press.
 		btn:SetScript("OnClick", function(self)
 			local key = self.tabKey
+			if SUI.OptionsSearch then SUI.OptionsSearch:Dismiss() end
 			if onSelect and key then
 				onSelect(key)
 			end
@@ -464,7 +480,17 @@ local function FillTabBar(bar, buttons, tabs, activeKey, onSelect, isSub, rightR
 	return #tabs, rows
 end
 
+function OW:RefreshTabStates()
+	for _, buttons in ipairs({self.tabButtons or {}, self.subTabButtons or {}}) do
+		for _, button in pairs(buttons) do
+			if button:IsShown() and button.Refresh then button:Refresh() end
+		end
+	end
+end
+
 function OW:ClearTabBarNotice()
+	self._tabBarNoticeAccented = nil
+	if self._tabBarNoticeAccent then self._tabBarNoticeAccent:Hide() end
 	local fs = self._tabBarNotice
 	if fs then
 		fs:SetText("")
@@ -473,7 +499,7 @@ function OW:ClearTabBarNotice()
 end
 
 -- Left-side notice on the tab bar (e.g. "Модуль выключен...") when tabs are hidden.
-function OW:SetTabBarNotice(text)
+function OW:SetTabBarNotice(text, accented)
 	local bar = self.tabBar
 	if not bar then return end
 	local fs = self._tabBarNotice
@@ -484,12 +510,21 @@ function OW:SetTabBarNotice(text)
 	text = tostring(text or "")
 	if SUI.T then text = SUI:T(text) end
 	if text == "" then
-		fs:SetText("")
-		fs:Hide()
+		self:ClearTabBarNotice()
 		return
 	end
 	fs:ClearAllPoints()
-	fs:SetPoint("LEFT", bar, "LEFT", 4, 0)
+	self._tabBarNoticeAccented = accented and true or false
+	local inset = 4
+	if accented then
+		if not self._tabBarNoticeAccent then
+			self._tabBarNoticeAccent = SUI.OptionsWidgets:HeaderAccent(bar)
+		end
+		self._tabBarNoticeAccent:SetPoint("LEFT", bar, "LEFT", 4, 0)
+		self._tabBarNoticeAccent:Show()
+		inset = inset + T.sizes.headerAccentW + T.sizes.headerAccentGap
+	elseif self._tabBarNoticeAccent then self._tabBarNoticeAccent:Hide() end
+	fs:SetPoint("LEFT", bar, "LEFT", inset, 0)
 	local reserve = self._tabBarExtraW or 0
 	if reserve > 0 then
 		fs:SetPoint("RIGHT", bar, "RIGHT", -(reserve + 8), 0)
@@ -498,13 +533,19 @@ function OW:SetTabBarNotice(text)
 	end
 	fs:SetJustifyH("LEFT")
 	fs:SetJustifyV("MIDDLE")
-	T:SetTextColor(fs, "textDim")
+	T:SetTextColor(fs, accented and "accentTitle" or "textDim")
 	fs:SetText(text)
 	fs:Show()
 end
 
+local function RefreshTabBarNotice(window)
+	local notice = window._tabBarNotice
+	if notice and notice:IsShown() then
+		window:SetTabBarNotice(notice:GetText(), window._tabBarNoticeAccented)
+	end
+end
+
 function OW:ClearTabBarExtra()
-	self:ClearTabBarNotice()
 	local extras = self._tabBarExtraWidgets
 	if extras then
 		for _, widget in ipairs(extras) do
@@ -520,6 +561,7 @@ function OW:ClearTabBarExtra()
 	self._tabBarExtraWidgets = nil
 	self._tabBarExtraWidget = nil
 	self._tabBarExtraW = 0
+	RefreshTabBarNotice(self)
 end
 
 local function NormalizeTabBarExtras(optOrList)
@@ -622,16 +664,21 @@ function OW:SetTabBarExtra(optOrList)
 			end
 		end
 		local widget
-		if opt.type == "execute" then
+		if opt.type == "execute" and type(opt.suiTestActive) == "function" then
+			widget = W:TestControls(self.tabBar, name, opt.suiTestActive, opt.func, function()
+				self:SetTabBarExtra(optOrList)
+			end)
+		elseif opt.type == "execute" then
 			widget = W:Button(self.tabBar, name, function(button)
 				if opt.func then opt.func(button) end
 				self:SetTabBarExtra(optOrList)
 			end, descFn, function()
 				local text = type(opt.name) == "function" and opt.name() or opt.name
 				return SarychUI:T(tostring(text or ""))
-			end)
+			end, opt.suiTabBarGlow and {borderGlow=opt.suiTabBarGlow} or nil)
 		else
-		widget = W:Checkbox(self.tabBar, name, function()
+		local createToggle = opt.suiModuleEnable and W.Switch or W.Checkbox
+		widget = createToggle(W, self.tabBar, name, function()
 			if type(get) == "function" then
 				local ok, v = pcall(get)
 				return ok and v
@@ -641,14 +688,25 @@ function OW:SetTabBarExtra(optOrList)
 			if type(set) == "function" then
 				pcall(set, nil, value)
 			end
-		end, descFn)
+		end, descFn, opt.suiModuleEnable and {compact=true, neutralBorder=true,
+			tooltipText=SarychUI:T("ui.enable_or_disable_the_module_ce99024f")} or nil)
 		end
 		local needW = 16 + 6 + ((widget.label and widget.label:GetStringWidth()) or 60) + 4
 		needW = math.max(80, needW)
+		if opt.suiTabBarTabSize and opt.type == "execute" then
+			widget.label:SetFontObject(T.fonts.small)
+			needW = math.max(70, widget.label:GetStringWidth() + 2 * (opt.suiTabBarTextPad or T.sizes.tabTextPad))
+		end
+		if (opt.suiModuleEnable and opt.type == "toggle") or opt.suiTestActive then
+			needW = widget:GetWidth()
+		end
 		widget:ClearAllPoints()
-		widget:SetPoint("TOPRIGHT", anchor, relative, offsetX, 0)
 		widget:SetWidth(needW)
-		widget:SetHeight(T.sizes.tabH or 22)
+		if not (opt.suiModuleEnable and opt.type == "toggle") and not opt.suiTestActive then
+			widget:SetHeight(opt.suiTabBarHeight or T.sizes.tabH or 22)
+		end
+		local anchorH = i == 1 and (T.sizes.tabH or 22) or anchor:GetHeight()
+		widget:SetPoint("TOPRIGHT", anchor, relative, offsetX, (widget:GetHeight() - anchorH) / 2)
 		if widget.SetDisabled and type(disabled) == "function" then
 			local ok, d = pcall(disabled)
 			widget:SetDisabled(ok and d)
@@ -665,6 +723,7 @@ function OW:SetTabBarExtra(optOrList)
 	self._tabBarExtraWidgets = widgets
 	self._tabBarExtraWidget = widgets[1]
 	self._tabBarExtraW = totalW + 8
+	RefreshTabBarNotice(self)
 	return self._tabBarExtraW
 end
 
@@ -693,6 +752,7 @@ function OW:HideTabs()
 		end
 	end
 	self._tabBarNoticeText = nil
+	self:ClearTabBarNotice()
 	self:ClearTabBarExtra()
 	self:HideSubTabs()
 	self._tabBarRows = 1
@@ -719,6 +779,20 @@ function OW:ApplyContentScrollTop(hasTabs, hasSubTabs)
 	else
 		top = self._scrollTopNoTabs or -T.sizes.pageInset
 	end
+	if self._sharedPreview then
+		local preview = self._sharedPreview
+		-- Anchor both sides before measuring the composition. OnSizeChanged can
+		-- fire between these operations, while its screen coordinates are partial.
+		preview._placingSharedPreview = true
+		preview:ClearAllPoints()
+		preview:SetPoint("TOPLEFT", self.content, "TOPLEFT", T.sizes.pageInset, top)
+		preview:SetPoint("TOPRIGHT", self.content, "TOPRIGHT", -T.sizes.pageInset, top)
+		local width = math.max(200, self:GetScrollPixelWidth())
+		if math.abs(preview:GetWidth() - width) > 0.01 then preview:SetWidth(width) end
+		preview._placingSharedPreview = nil
+		if preview.RefreshLayout then preview:RefreshLayout() end
+		top = top - preview:GetHeight() - T.sizes.tabContentGap
+	end
 	self.contentScroll:ClearAllPoints()
 	self.contentScroll:SetPoint("TOPLEFT", T.sizes.pageInset, top)
 	self.contentScroll:SetPoint("BOTTOMRIGHT", -T.sizes.pageInset, T.sizes.pageInset + (self._contentBottomInset or 0))
@@ -743,7 +817,7 @@ function OW:ClearContentBottomNote(skipScrollUpdate)
 	end
 end
 
-function OW:SetContentBottomNote(text)
+function OW:SetContentBottomNote(text, borderless)
 	if not self.content then return end
 	self:ClearContentBottomNote(true)
 
@@ -751,7 +825,11 @@ function OW:SetContentBottomNote(text)
 	host:SetPoint("BOTTOMLEFT", self.content, "BOTTOMLEFT", T.sizes.pageInset, T.sizes.pageInset)
 	host:SetPoint("BOTTOMRIGHT", self.content, "BOTTOMRIGHT", -T.sizes.pageInset, T.sizes.pageInset)
 	host:SetFrameLevel((self.content:GetFrameLevel() or 1) + 14)
-	T:ApplyFlat(host, T.colors.panelBg or T.colors.contentBg, T.colors.borderSoft)
+	if not borderless then
+		T:ApplyFlat(host, T.colors.panelBg or T.colors.contentBg, T.colors.borderSoft)
+	else
+		host:SetBackdrop(nil)
+	end
 
 	local label = host:CreateFontString(nil, "OVERLAY", T.fonts.small)
 	label:SetPoint("TOPLEFT", host, "TOPLEFT", 8, -6)
@@ -791,6 +869,89 @@ function OW:SetContentBottomNote(text)
 	host:Show()
 end
 
+function OW:ClearTabBarPreview()
+	local host = self._tabBarPreview
+	self._tabBarPreview = nil
+	if not host then return end
+	if SUI.OptionsPool then SUI.OptionsPool:Release(host)
+	else host:Hide(); host:SetParent(nil) end
+end
+
+function OW:ClearTabBarStatus()
+	local host = self._tabBarStatus
+	self._tabBarStatus = nil
+	if not host then return end
+	if SUI.OptionsPool then SUI.OptionsPool:Release(host)
+	else host:Hide(); host:SetParent(nil) end
+end
+
+function OW:LayoutTabBarStatus()
+	local host = self._tabBarStatus
+	if not host then return end
+	local button
+	for _, candidate in ipairs(self.tabButtons or {}) do
+		if candidate:IsShown() and candidate.tabKey == host.tabKey then button = candidate; break end
+	end
+	if not button then host:Hide(); return end
+	local _, _, _, x = button:GetPoint()
+	local width = self.tabBar:GetWidth() - (self._tabBarExtraW or 0) - (x or 0) - button:GetWidth() - 24
+	if width < 30 then host:Hide(); return end
+	host:ClearAllPoints()
+	host:SetPoint("LEFT", button, "RIGHT", 12, 0)
+	host:SetSize(width, button:GetHeight())
+	host:Show()
+end
+
+function OW:SetTabBarStatus(option, tabKey)
+	self:ClearTabBarStatus()
+	if not option or not self.tabBar then return end
+	local hidden = type(option.hidden) == "function" and option.hidden() or option.hidden == true
+	if hidden then return end
+	local host = CreateFrame("Frame", nil, self.tabBar, nil, "window:tabStatus")
+	host:EnableMouse(false)
+	host.tabKey = tabKey
+	local label = host:CreateFontString(nil, "OVERLAY", T.fonts.small)
+	label:SetAllPoints(); label:SetJustifyH("LEFT")
+	host.label = label
+	host.Refresh = function()
+		local text = type(option.name) == "function" and option.name() or option.name
+		label:SetText(SUI:T(tostring(text or "")))
+	end
+	host:Refresh()
+	self._tabBarStatus = host
+	self:LayoutTabBarStatus()
+end
+
+function OW:LayoutTabBarPreview()
+	local host, bar = self._tabBarPreview, self.tabBar
+	if not host or not bar then return end
+	local left = 0
+	for _, button in ipairs(self.tabButtons or {}) do
+		if button:IsShown() then
+			local _, _, _, x, y = button:GetPoint()
+			if (y or 0) == 0 then left = math.max(left, (x or 0) + button:GetWidth()) end
+		end
+	end
+	left = left + 16
+	local right = bar:GetWidth() - (self._tabBarExtraW or 0) - 16
+	if right - left < 100 then host:Hide(); return end
+	local scale = math.min(0.8, (right - left) / 253)
+	host:SetScale(scale)
+	host:ClearAllPoints()
+	host:SetPoint("TOP", bar, "TOPLEFT", (left + right) / (2 * scale), -6 / scale)
+	host:Show()
+end
+
+function OW:SetTabBarPreview(key)
+	self:ClearTabBarPreview()
+	local preview = key and SUI[key]
+	if not (preview and preview.Create and self.tabBar) then return end
+	local host = preview:Create(self.tabBar, true)
+	host:SetAlpha(0.65)
+	self._tabBarPreview = host
+	self:LayoutTabBarPreview()
+end
+
 function OW:SetTabs(tabs, activeKey, onSelect, tabBarExtraOpt)
 	local bar = self.tabBar
 	if not bar then return end
@@ -799,6 +960,9 @@ function OW:SetTabs(tabs, activeKey, onSelect, tabBarExtraOpt)
 	self._lastTabActiveKey = activeKey
 	self._lastTabOnSelect = onSelect
 	self._lastTabBarExtraOpt = tabBarExtraOpt
+	-- A page with only right-side controls must not inherit the previous page's title.
+	self._tabBarNoticeText = nil
+	self:ClearTabBarNotice()
 
 	local hasExtras = false
 	if type(tabBarExtraOpt) == "table" then
@@ -822,8 +986,6 @@ function OW:SetTabs(tabs, activeKey, onSelect, tabBarExtraOpt)
 		end
 		self._tabLayoutLock = true
 		if self._lastTabs and #self._lastTabs > 0 then
-			self._tabBarNoticeText = nil
-			self:ClearTabBarNotice()
 			local _, rows = FillTabBar(bar, self.tabButtons, self._lastTabs, self._lastTabActiveKey, self._lastTabOnSelect, false, reserve or self._tabBarExtraW or 0)
 			self._tabBarRows = rows or 1
 		else
@@ -835,10 +997,12 @@ function OW:SetTabs(tabs, activeKey, onSelect, tabBarExtraOpt)
 			self._tabBarRows = 1
 			bar:SetHeight(T.sizes.tabH or 24)
 			if self._tabBarNoticeText then
-				self:SetTabBarNotice(self._tabBarNoticeText)
+				self:SetTabBarNotice(self._tabBarNoticeText, self._tabBarNoticeAccented)
 			end
 		end
 		self._tabLayoutLock = nil
+		self:LayoutTabBarPreview()
+		self:LayoutTabBarStatus()
 	end
 
 	LayoutMainTabs()
@@ -941,24 +1105,35 @@ function OW:RenderInlineSubTabs(parent, y, tabs, activeKey, onSelect)
 	local wrappedSelect = onSelect
 	if type(onSelect) == "function" then
 		wrappedSelect = function(tabKey)
-			if not tabKey or tabKey == activeKey then
+			if not tabKey or (tabKey == activeKey and not bar._pendingTabKey) then
 				return
 			end
+			bar._pendingTabKey = tabKey
+			local function SelectPending()
+				bar._pendingTabKey = nil
+				if tabKey ~= activeKey then onSelect(tabKey) end
+			end
 			if SUI.OptionsPool then
-				SUI.OptionsPool:After(bar, "select", 1, function() onSelect(tabKey) end)
+				SUI.OptionsPool:After(bar, "select", 1, SelectPending)
 				return
 			end
 			local f = CreateFrame("Frame", nil, nil, nil, "window:15")
 			f:SetScript("OnUpdate", function(self)
 				self:SetScript("OnUpdate", nil)
-				onSelect(tabKey)
+				SelectPending()
 			end)
 		end
 	end
 	local _, rows = FillTabBar(bar, buttons, tabs, activeKey, wrappedSelect, true, 0)
+	bar.SetActiveKey = function(_, key)
+		activeKey = key
+		for _, button in ipairs(buttons) do
+			StyleTabButton(button, button.tabKey == key, true)
+		end
+	end
 	local h = bar:GetHeight() or ((T.sizes.tabH or 24) * (rows or 1))
 	bar:SetHeight(h)
-	return h
+	return h, bar
 end
 
 function OW:CreateFooter()
@@ -981,7 +1156,7 @@ function OW:CreateFooter()
 
 	local discordEdit = CreateFrame("EditBox", nil, f, nil, "window:17")
 	discordEdit:SetAutoFocus(false)
-	discordEdit:SetHeight(18)
+	discordEdit:SetHeight(T.sizes.footerH - 4)
 	discordEdit:SetWidth(200)
 	discordEdit:SetPoint("LEFT", discordLabel, "RIGHT", 2, 0)
 	discordEdit:SetFontObject(T.fonts.small)
@@ -1024,13 +1199,17 @@ function OW:CreateFooter()
 		end
 	end)
 
+	local version = f:CreateFontString(nil, "OVERLAY", T.fonts.small)
+	version:SetPoint("RIGHT", -12, 0)
 	local credit = f:CreateFontString(nil, "OVERLAY", T.fonts.small)
-	credit:SetPoint("RIGHT", -12, 0)
-	credit:SetTextColor(fc[1], fc[2], fc[3], fc[4] or 1)
+	credit:SetPoint("RIGHT", version, "LEFT", 0, 0)
+	credit:SetTextColor(fc[1], fc[2], fc[3], 1)
+	credit:SetAlpha(fc[4] or 1)
 
 	self.footer = f
 	self.footerDiscord = discordEdit
 	self.footerCredit = credit
+	self.footerVersion = version
 	self:RefreshFooterCredit()
 end
 
@@ -1041,7 +1220,11 @@ function OW:RefreshFooterCredit()
 	end
     local ver = SUI.version or "?"
 	local author = (SarychUI and SarychUI.T and SarychUI:T("ui.options_416f697182")) or SarychUI:T("ui.options_416f697182")
-	credit:SetText(author .. SarychUI:T("ui.options_0b5a27f988") .. tostring(ver))
+	credit:SetText(author .. SarychUI:T("ui.options_0b5a27f988"))
+	if self.footerVersion then
+		self.footerVersion:SetText(tostring(ver))
+		self.footerVersion:SetTextColor(1, 1, 1, 0.85)
+	end
 end
 
 function OW:ClearNav()
@@ -1058,7 +1241,7 @@ local function NavTextColor(btn, highlighted)
     local profile = SUI.db and SUI.db.profile
     local cfg = key and profile and profile.modules and profile.modules[key]
     if cfg and (cfg.enabled == false or cfg.enabled == 0) then return "disabled" end
-    if highlighted then return "title" end
+    if highlighted then return "accentTitle" end
     return (btn.depth or 0) > 0 and "textDim" or "text"
 end
 
@@ -1071,6 +1254,8 @@ function OW:AddNavItem(id, label, depth, onClick, helpTip)
 	btn:SetPoint("TOPRIGHT", self.navChild, "TOPRIGHT", -2, -((#self.navButtons) * itemH))
 
 	local fs = btn:CreateFontString(nil, "OVERLAY", T.fonts.nav)
+	local font, _, flags = fs:GetFont()
+	fs:SetFont(font, depth > 0 and T.sizes.navFontSize or T.sizes.navHeaderFontSize, flags)
 	fs:SetPoint("LEFT", 8 + depth * 10, 0)
 	fs:SetJustifyH("LEFT")
 	fs:SetText((SarychUI and SarychUI.T and SarychUI:T(label)) or label or id)
@@ -1115,18 +1300,62 @@ end
 function OW:SetActiveNav(id)
 	for _, btn in pairs(self.navButtons) do
 		local active = btn.sectionId == id
-		btn._active = active
-		if active then
-			T:ApplyFlat(btn, T.colors.navActive, T.colors.accent)
-			T:SetTextColor(btn.label, NavTextColor(btn, true))
-		else
-			btn:SetBackdrop(nil)
-			T:SetTextColor(btn.label, NavTextColor(btn, false))
-		end
+		T:SetSelectionStrip(btn, active)
+		local textColor = NavTextColor(btn, active)
+		btn._activeStrip:SetDesaturated(textColor == "disabled")
+		T:SetTextColor(btn.label, textColor)
 	end
 end
 
-function OW:ClearContent()
+function OW:SetFooterGlow(enabled)
+	local glow = self._footerGlow
+	if not enabled then
+		if glow then glow:Hide() end
+		return
+	end
+	if not self.content then return end
+	if not glow then
+		-- Same frame as the backdrop: ARTWORK always follows its BACKGROUND/BORDER.
+		-- A separate frame at the backdrop's level has no stable ordering against it.
+		glow = self.content:CreateTexture(nil, "ARTWORK")
+		self._footerGlow = glow
+	end
+	glow:ClearAllPoints()
+	glow:SetPoint("BOTTOMLEFT", self.content, "BOTTOMLEFT", 0, 0)
+	glow:SetPoint("BOTTOMRIGHT", self.content, "BOTTOMRIGHT", 0, 0)
+	glow:SetHeight(100)
+	glow:SetDrawLayer("ARTWORK", 0)
+	glow:SetTexture(T.textures.flat)
+	glow:SetTexCoord(0, 1, 0, 1)
+	glow:SetBlendMode("BLEND")
+	glow:SetAlpha(1)
+	glow:SetVertexColor(1, 1, 1, 1)
+	-- Black alpha blending darkens the backdrop without tinting the page widgets.
+	local color = T.colors.footerGlow
+	glow:SetGradientAlpha("VERTICAL", color[1], color[2], color[3], color[4],
+		color[1], color[2], color[3], 0)
+	glow:Show()
+end
+
+function OW:SetSharedPreview(id, notice)
+	if not id then return end
+	if not self._sharedPreview then
+		self._sharedPreview = SUI.OptionsPreviews:Create(self.content, {
+			suiPreview = id, suiLayoutPreviewNotice = notice,
+		})
+		self._sharedPreviewId = id
+		self._sharedPreview._onPreviewHeightChanged = function()
+			self:ApplyContentScrollTop(self.tabBar and self.tabBar:IsShown(), self.subTabBar and self.subTabBar:IsShown())
+			if self.UpdateContentScrollbar then self.UpdateContentScrollbar() end
+		end
+	end
+	self:ApplyContentScrollTop(self.tabBar and self.tabBar:IsShown(), false)
+	self._sharedPreview:Show()
+	if self._sharedPreview.Refresh then self._sharedPreview:Refresh() end
+end
+
+function OW:ClearContent(keepPreview)
+	self:SetFooterGlow(false)
 	local scroll = self.contentScroll
 	if not scroll then return end
 	SUI._optionsTextEditing = nil
@@ -1151,7 +1380,6 @@ function OW:ClearContent()
 		SUI.ErrorFilterPreview,
 		SUI.SysMsgPreview,
 		SUI.BossEmotePreview,
-		SUI.FrameHitPreview,
 		SUI.ArenaPreview,
 		SUI.ArenaNumbersPreview,
 		SUI.ArenaGroupTitlesPreview,
@@ -1174,9 +1402,12 @@ function OW:ClearContent()
 	}
 	for i = 1, #previewBuckets do
 		local bucket = previewBuckets[i]
-		if bucket and bucket.ClearStickyHosts then
+		if bucket and bucket.ClearStickyHosts and not (keepPreview and keepPreview == self._sharedPreviewId and bucket == SUI[keepPreview]) then
 			bucket:ClearStickyHosts()
 		end
+	end
+	if not keepPreview or keepPreview ~= self._sharedPreviewId then
+		self._sharedPreview, self._sharedPreviewId = nil, nil
 	end
 
 	-- Return the old subtree to the private pool. The ownership list avoids

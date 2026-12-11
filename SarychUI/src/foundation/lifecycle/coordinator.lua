@@ -224,7 +224,7 @@ function Coordinator:SyncNameplateModeFromDB()
 	if hi.nameplateMode == "elvui" then
 		addons.ElvUI_NamePlates.enabled = true
 	else
-		hi.nameplateMode = "classic"
+		if hi.nameplateMode ~= "legion" then hi.nameplateMode = "classic" end
 		addons.ElvUI_NamePlates.enabled = false
 	end
 end
@@ -438,11 +438,14 @@ function Coordinator:SyncArenaRuntime()
 	end
 end
 
-function Coordinator:ApplyAddonRuntimeFlags()
+function Coordinator:ApplyAddonRuntimeFlags(opts)
+	opts = opts or {}
 	local addons = AddonsDB()
 	if not addons or not SarychUI then return end
 
+	local wasApplying = SarychUI._coordinatorApplying
 	SarychUI._coordinatorApplying = true
+	local ok, err = pcall(function()
 
 	local mapOwner = self:GetActiveFeatureOwner("map")
 	if mapOwner == "carbonite" and SarychUI and SarychUI.IsExternalCarboniteAvailable and not SarychUI:IsExternalCarboniteAvailable() then
@@ -464,8 +467,9 @@ function Coordinator:ApplyAddonRuntimeFlags()
 
     local loot = SarychUI.modules.loot_management
     if loot and loot.RefreshConfig then loot:RefreshConfig() end
+    local modules = ModulesDB()
     local health = SarychUI.modules.health_indicators
-    if health and health.ApplyNamePlates then
+    if health and health.ApplyNamePlates and not (opts.startup and modules and modules.health_indicators and modules.health_indicators.enabled) then
         health:ApplyNamePlates(self:GetActiveFeatureOwner("nameplates") == "elvui")
     end
 
@@ -480,9 +484,11 @@ function Coordinator:ApplyAddonRuntimeFlags()
 	end
 	self:ApplyRuntimeForAddon("Postal", wantPostal)
 
-	self:SyncArenaRuntime()
+	if not opts.startup then self:SyncArenaRuntime() end
 
-	SarychUI._coordinatorApplying = nil
+	end)
+	SarychUI._coordinatorApplying = wasApplying
+	if not ok then error(err, 0) end
 end
 
 function SarychUI:ApplyFeatureCoordination(opts)
@@ -493,7 +499,8 @@ function SarychUI:ApplyFeatureCoordination(opts)
 		self:ResolveFeatureConflicts()
 	end
 
-	Coordinator:ApplyAddonRuntimeFlags()
+	-- OnEnable applies each enabled module once after conflict resolution.
+	Coordinator:ApplyAddonRuntimeFlags(opts)
 
 	local tools = self.modules
 	if tools and SarychUI.modules.blizzard_improvements.ApplyBlizzMove then
@@ -501,7 +508,7 @@ function SarychUI:ApplyFeatureCoordination(opts)
 	end
 
 	local plates = self.modules and self.modules.plates_auras
-	if plates and plates.ApplySettings and opts.refreshPlates ~= false then
+	if plates and plates.ApplySettings and opts.refreshPlates ~= false and not opts.startup then
 		plates:ApplySettings()
 	end
 end
@@ -658,7 +665,7 @@ function SarychUI:SetNameplateMode(mode)
 	local modules = ModulesDB()
 	if not modules then return end
 	modules.health_indicators = modules.health_indicators or { enabled = true }
-	modules.health_indicators.nameplateMode = (mode == "elvui") and "elvui" or "classic"
+	modules.health_indicators.nameplateMode = (mode == "elvui" or mode == "legion") and mode or "classic"
 	self:ApplyFeatureCoordination()
 end
 

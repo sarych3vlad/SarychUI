@@ -121,6 +121,7 @@ end
 local EndOptionsSliderDrag
 
 local function BeginOptionsSliderDrag(row, onTick, onStop)
+	W._activeSliderStop = onStop
 	SUI._optionsSliderDragging = true
 	SUI._optionsSliderDragRow = row
 	local f = GetSliderUpdater()
@@ -154,6 +155,7 @@ local function BeginOptionsSliderDrag(row, onTick, onStop)
 end
 
 function EndOptionsSliderDrag(releasing)
+	W._activeSliderStop = nil
 	local f = W._sliderUpdater
 	if f then
 		f:SetScript("OnUpdate", nil)
@@ -175,12 +177,19 @@ function EndOptionsSliderDrag(releasing)
 	end
 end
 
+function W:FinishActiveSlider()
+	local stop = self._activeSliderStop
+	if stop then stop(true) else EndOptionsSliderDrag(true) end
+end
+
 function SUI.IsOptionsTextEditing()
 	return SUI._optionsTextEditing and true or false
 end
 
 function SUI.IsOptionsInteractBusy()
-	return (SUI._optionsSliderDragging or SUI._optionsTextEditing) and true or false
+	local drag = SUI.DragMode
+	return (SUI._optionsSliderDragging or SUI._optionsTextEditing
+		or (drag and drag.IsMoving and drag:IsMoving())) and true or false
 end
 
 -- Looping preview OnUpdate only while the host is shown (active tab).
@@ -193,7 +202,7 @@ function SUI.BindOptionsPreviewAnim(host, onUpdate)
 	local function sync()
 		if host:IsShown() and host._suiPreviewAnim then
 			host:SetScript("OnUpdate", function(self, elapsed)
-				if SUI._optionsSliderDragging then
+				if SUI.IsOptionsInteractBusy() then
 					return
 				end
 				if not self:IsShown() then
@@ -248,11 +257,12 @@ function SUI:SyncOpenOptionsValues()
 	if not self.OptionsCore or not self.OptionsCore._open then
 		return
 	end
-	if self._optionsSliderDragging or self._optionsTextEditing then
+	if self.IsOptionsInteractBusy() then
 		self._pendingOptionsValueSync = true
 		return
 	end
 	self._pendingOptionsValueSync = nil
+	if self.OptionsWindow and self.OptionsWindow.RefreshTabStates then self.OptionsWindow:RefreshTabStates() end
 	local child = self.OptionsWindow and self.OptionsWindow.contentChild
 	if child then
 		SyncWidgetTree(child)
@@ -350,7 +360,6 @@ local OPTION_PREVIEW_NAMES = {
 	"ErrorFilterPreview",
 	"SysMsgPreview",
 	"BossEmotePreview",
-	"FrameHitPreview",
 	"CombatTextPreview",
 	"ArenaPreview",
 	"ArenaNumbersPreview",
@@ -483,7 +492,14 @@ function W:NotifyOptionPreview(key, value, live)
 end
 
 local function MakeLabel(parent, text, font)
-	local fs = parent:CreateFontString(nil, "OVERLAY", font or T.fonts.normal)
+	font = font or T.fonts.normal
+	local fs = parent:CreateFontString(nil, "OVERLAY", font)
+	-- Pooled labels must not inherit a previous widget's local font override.
+	local baseFont = type(font) == "string" and _G[font] or font
+	if baseFont and baseFont.GetFont then
+		local path, size, flags = baseFont:GetFont()
+		if path and size then fs:SetFont(path, size, flags or "") end
+	end
 	fs:SetJustifyH("LEFT")
 	fs:SetText(text or "")
 	T:SetTextColor(fs, "text")
@@ -530,7 +546,7 @@ function W:Spacer(parent, height)
 end
 
 -- Compact spinning icon (same textures as bag-sort spinner) + label.
-function W:SpinnerLabel(parent, text)
+function W:SpinnerLabel(parent, text, font)
 	local f = CreateFrame("Frame", nil, parent, nil, "widgets:4")
 	f:SetHeight(22)
 
@@ -566,7 +582,7 @@ function W:SpinnerLabel(parent, text)
 	sparkRot:SetDuration(1)
 	sparkRot:SetDegrees(-360)
 
-	local fs = MakeLabel(f, text, T.fonts.title)
+	local fs = MakeLabel(f, text, font or T.fonts.title)
 	T:SetTextColor(fs, "title")
 	fs:SetPoint("LEFT", icon, "RIGHT", 6, 0)
 	fs:SetPoint("RIGHT", f, "RIGHT", 0, 0)
@@ -586,6 +602,35 @@ function W:SpinnerLabel(parent, text)
 		sparkAnim:Play()
 	end
 	return f
+end
+
+-- Three values share one fixed-height row; anchors follow the content edges.
+function W:TextColumns(parent, values)
+    local f = CreateFrame("Frame", nil, parent, nil, "widgets:textColumns")
+    f:SetHeight(18)
+    f.textColumns = {}
+    for i, align in ipairs({"LEFT", "CENTER", "RIGHT"}) do
+        local label = MakeLabel(f, "", T.fonts.small)
+        T:SetTextColor(label, "textDim")
+        label:SetJustifyH(align)
+        label:SetJustifyV("MIDDLE")
+        label:SetWordWrap(false)
+        if label.SetNonSpaceWrap then label:SetNonSpaceWrap(false) end
+        label:SetHeight(18)
+        label:SetPoint(align, f, align, 0, 0)
+        f.textColumns[i] = label
+    end
+    local function Layout(self)
+        local width = math.max(1, (self:GetWidth() or 0) / 3 - 6)
+        for _, label in ipairs(self.textColumns) do label:SetWidth(width) end
+    end
+    function f:SetColumns(texts)
+        for i, label in ipairs(self.textColumns) do label:SetText(texts and texts[i] or "") end
+        Layout(self)
+    end
+    f:SetScript("OnSizeChanged", Layout)
+    f:SetColumns(values)
+    return f
 end
 
 function W:Description(parent, text)
@@ -662,6 +707,96 @@ function W:Description(parent, text)
 	end)
 	f:SetHeight(20)
 	return f
+end
+
+-- Compact information footnote, shared by page descriptions and panel footers.
+function W:InformationNote(parent, text, colorKey, showIcon)
+	local note = self:Description(parent, text)
+	function note:SetDisabled(disabled)
+		self._disabled = disabled and true or false
+		self:SetAlpha(disabled and 0.45 or 1)
+	end
+	if showIcon == false then
+		note:EnableMouse(false)
+		T:SetTextColor(note.label, colorKey or "textDim")
+		return note
+	end
+	local icon = note:CreateTexture(nil, "ARTWORK")
+	icon:SetTexture("Interface\\AddOns\\SarychUI\\media\\components\\modules\\group_frames\\engine\\CompactRaidFrame\\Media\\FriendsFrame\\InformationIcon.blp")
+	icon:SetSize(10, 10)
+	icon:SetPoint("TOPLEFT", note, "TOPLEFT", 0, 0)
+	note.icon = icon
+	note.label:ClearAllPoints()
+	note.label:SetPoint("TOPLEFT", note, "TOPLEFT", 16, 0)
+	local measureText = note.MeasureHeight
+	note.MeasureHeight = function(self, width)
+		local height = measureText(self, math.max(80, (width or self:GetWidth()) - 16))
+		self:SetHeight(math.max(10, height))
+		return self:GetHeight()
+	end
+	note:EnableMouse(false)
+	T:SetTextColor(note.label, colorKey or "textDim")
+	return note
+end
+
+-- Append an unframed text action to the final line of an information note.
+-- Use the note's font metrics, including native wrapping, rather than byte lengths.
+function W:InformationNoteAction(note, text, onClick)
+	local link = CreateFrame("Button", nil, note, nil, "widgets:informationNoteLink")
+	local label = MakeLabel(link, text, T.fonts.small)
+	label:SetPoint("TOPLEFT", link, "TOPLEFT", 0, 0)
+	label:SetWordWrap(false)
+	link.label = label
+	link:SetSize(label:GetStringWidth(), label:GetStringHeight())
+	link:RegisterForClicks("LeftButtonUp")
+	link:EnableMouse(true)
+	local underline = link:CreateTexture(nil, "OVERLAY")
+	underline:SetTexture(T.textures.flat)
+	underline:SetVertexColor(unpack(T.colors.textDim))
+	underline:SetAlpha(0.7)
+	underline:SetHeight(1)
+	underline:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -1)
+	underline:SetPoint("TOPRIGHT", label, "BOTTOMRIGHT", 0, -1)
+	link.underline = underline
+	local function Rest()
+		T:SetTextColor(label, "textDim")
+		label:SetAlpha(0.7)
+		underline:Hide()
+	end
+	link:SetScript("OnEnter", function()
+		underline:Show()
+	end)
+	link:SetScript("OnLeave", Rest)
+	link:SetScript("OnHide", Rest)
+	link:SetScript("OnClick", function() SafeCall(onClick) end)
+	Rest()
+	note.action = link
+	local probe = MakeLabel(note, "", T.fonts.small)
+	probe:SetWordWrap(false)
+	probe:Hide()
+	local measureNote = note.MeasureHeight
+	note.MeasureHeight = function(self, width)
+		local height = measureNote(self, width)
+		local available = self.label:GetWidth()
+		local lastLine = ""
+		for word in (self.label:GetText() or ""):gmatch("%S+") do
+			local candidate = lastLine == "" and word or lastLine .. " " .. word
+			probe:SetText(candidate)
+			lastLine = probe:GetStringWidth() > available and word or candidate
+		end
+		probe:SetText(lastLine .. " ")
+		local x = probe:GetStringWidth()
+		local lineHeight = link:GetHeight()
+		local y = math.max(0, self.label:GetStringHeight() - lineHeight)
+		if x + link:GetWidth() > available then
+			x, y = 0, y + lineHeight
+		end
+		link:ClearAllPoints()
+		link:SetPoint("TOPLEFT", self.label, "TOPLEFT", x, -y)
+		self:SetHeight(math.max(height, y + lineHeight + 2))
+		return self:GetHeight()
+	end
+	return link
 end
 
 -- Description with a SUI-framed icon and a single-line caption on the right.
@@ -842,9 +977,28 @@ function W:DescriptionRightIcon(parent, text, iconPath, iconSize, rightText, ico
 	return f
 end
 
-function W:Panel(parent)
+function W:Panel(parent, backgroundTexture, backgroundCoords, backgroundDesaturated)
 	local f = CreateFrame("Frame", nil, parent, nil, "widgets:9")
 	T:ApplyFlat(f, T.colors.panelBg, T.colors.borderSoft)
+	if type(backgroundTexture) == "string" and backgroundTexture ~= "" then
+		local art = f:CreateTexture(nil, "BACKGROUND")
+		art:SetTexture(backgroundTexture)
+		if backgroundCoords then art:SetTexCoord(unpack(backgroundCoords))
+		else art:SetTexCoord(0, 1, 0, 1) end
+		art:SetVertexColor(1, 1, 1, 1)
+		art:SetAlpha(1)
+		art:SetBlendMode("BLEND")
+		-- Keep the original artwork inside the one-pixel frame border.
+		art:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
+		art:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
+		f._suiValueWidget = true
+		f.Refresh = function()
+			local desaturated = backgroundDesaturated
+			if type(desaturated) == "function" then desaturated = SafeCall(desaturated) end
+			art:SetDesaturated(desaturated and true or false)
+		end
+		f:Refresh()
+	end
 	f._contentPad = (T.sizes and T.sizes.panelPad) or 8
 	return f
 end
@@ -852,21 +1006,37 @@ end
 local ShowCooltip, HideCooltip = SUI.OptionsTooltip.Show, SUI.OptionsTooltip.Hide
 W.ShowCooltip, W.HideCooltip = ShowCooltip, HideCooltip
 
-function W:Header(parent, text, tooltipFn, iconPath, helpIcon)
+-- Shared theme header marker. Return the text inset alongside the texture so
+-- every caller uses the same dimensions, colour and spacing.
+function W:HeaderAccent(parent)
+	local accent = parent:CreateTexture(nil, "ARTWORK")
+	accent:SetTexture(T.textures.flat)
+	accent:SetVertexColor(unpack(T.colors.accent))
+	accent:SetSize(T.sizes.headerAccentW, T.sizes.headerAccentH)
+	accent:SetPoint("LEFT", parent, "LEFT", 0, 0)
+	return accent, T.sizes.headerAccentW + T.sizes.headerAccentGap
+end
+
+function W:Header(parent, text, tooltipFn, iconPath, helpIcon, titleAccent, noteText, noteClick)
 	local f = CreateFrame("Frame", nil, parent, nil, "widgets:10")
 	f:SetHeight(22)
 	local labelAnchor = f
 	local labelRelative = "LEFT"
 	local labelOffsetX = 0
+	if titleAccent then
+		local accent, inset = self:HeaderAccent(f)
+		f._titleAccent = accent
+		labelOffsetX = inset
+	end
 
 	if type(iconPath) == "string" and iconPath ~= "" then
 		local iconSize = 16
 		local icon = f:CreateTexture(nil, "ARTWORK")
 		icon:SetSize(iconSize, iconSize)
-		icon:SetPoint("LEFT", f, "LEFT", 0, 0)
+		icon:SetPoint("LEFT", f, "LEFT", labelOffsetX, 0)
 		icon:SetTexture(iconPath)
 		icon:SetTexCoord(0, 1, 0, 1)
-		icon:SetVertexColor(1.0, 0.82, 0.0)
+		icon:SetVertexColor(unpack(titleAccent and T.colors.accentTitle or T.colors.title))
 		f.icon = icon
 		labelAnchor = icon
 		labelRelative = "RIGHT"
@@ -877,35 +1047,172 @@ function W:Header(parent, text, tooltipFn, iconPath, helpIcon)
 	T:SetTextColor(fs, "title")
 	fs:SetPoint("LEFT", labelAnchor, labelRelative, labelOffsetX, 0)
 	f.label = fs
+	if noteText and noteText ~= "" then
+		local note = MakeLabel(f, SUI:T(noteText), T.fonts.small)
+		T:SetTextColor(note, "textDim")
+		note:SetAlpha(0.65)
+		note:SetJustifyH("LEFT")
+		note:SetWordWrap(false)
+		note:SetPoint("LEFT", fs, "RIGHT", 10, 0)
+		note:SetPoint("RIGHT", f, "RIGHT", 0, 0)
+		f.note = note
+		if type(noteClick) == "function" then
+			local link = CreateFrame("Button", nil, f, nil, "widgets:headerNoteLink")
+			link:SetPoint("LEFT", note, "LEFT", 0, 0)
+			link:SetSize(note:GetStringWidth(), math.max(16, note:GetStringHeight()))
+			link:RegisterForClicks("LeftButtonUp")
+			link:SetScript("OnEnter", function()
+				T:SetTextColor(note, "accentTitle")
+			end)
+			link:SetScript("OnLeave", function()
+				T:SetTextColor(note, "textDim")
+				note:SetAlpha(0.65)
+			end)
+			link:SetScript("OnClick", function() SafeCall(noteClick) end)
+			f.noteButton = link
+		end
+	end
 
 	return f
 end
 
-function W:Button(parent, text, onClick, tooltipFn, nameFn)
+function W:IconButton(parent, text, onClick, tooltipFn, nameFn, artwork)
+	local btn = CreateFrame("Button", nil, parent, nil, "widgets:iconButton")
+	btn:SetSize(artwork.size or 32, artwork.size or 32)
+	-- Native state textures must stay outside the pool's CreateTexture leases:
+	-- acquiring a pooled region calls Show(), regardless of the button state.
+	local function StateTexture(state, path, layer, blend)
+		local texture = btn["Get" .. state .. "Texture"](btn)
+		if not path then
+			if texture then texture:SetTexture(nil) end
+			return
+		end
+		btn["Set" .. state .. "Texture"](btn, path)
+		texture = btn["Get" .. state .. "Texture"](btn)
+		texture:ClearAllPoints()
+		texture:SetAllPoints(btn)
+		texture:SetDrawLayer(layer)
+		texture:SetTexCoord(0, 1, 0, 1)
+		texture:SetVertexColor(1, 1, 1, 1)
+		texture:SetAlpha(1)
+		texture:SetDesaturated(false)
+		texture:SetBlendMode(blend or "BLEND")
+	end
+	-- GuildBankTabTemplate keeps IconTexture on BORDER, independently of the
+	-- native state textures. A NormalTexture is replaced while pressing.
+	StateTexture("Normal", nil, "ARTWORK")
+	btn.icon = btn:CreateTexture(nil, "BORDER")
+	btn.icon:SetAllPoints(btn)
+	btn.icon:SetTexture(artwork.texture)
+	StateTexture("Pushed", artwork.pushed, "ARTWORK")
+	StateTexture("Highlight", artwork.highlight, "HIGHLIGHT", "ADD")
+	btn.label = MakeLabel(btn, text)
+	btn.label:Hide()
+	btn.Refresh = function(self)
+		if nameFn then self.label:SetText(tostring(SafeCall(nameFn) or text or "")) end
+	end
+	btn:SetScript("OnEnter", function(self)
+		if self._disabled then return end
+		ShowCooltip(self, {self.label:GetText(), SafeCall(tooltipFn) or ""})
+	end)
+	btn:SetScript("OnLeave", HideCooltip)
+	btn:SetScript("OnHide", HideCooltip)
+	btn:SetScript("OnClick", function(self)
+		if self._disabled then return end
+		HideCooltip()
+		if onClick then onClick(self) end
+	end)
+	btn.SetDisabled = function(self, disabled)
+		self._disabled = disabled and true or false
+		if disabled then self:Disable() else self:Enable() end
+		self:SetAlpha(disabled and .35 or 1)
+	end
+	return btn
+end
+
+function W:Button(parent, text, onClick, tooltipFn, nameFn, appearance)
+	if appearance and appearance.iconButton then
+		return self:IconButton(parent, text, onClick, tooltipFn, nameFn, appearance.iconButton)
+	end
 	local btn = CreateFrame("Button", nil, parent, nil, "widgets:11")
-	btn:SetHeight(T.sizes.buttonHeight)
+	local color = appearance and appearance.color
+	btn:SetHeight(appearance and appearance.compact and T.sizes.moduleSwitchH or T.sizes.buttonHeight)
 	btn:SetWidth(T.sizes.buttonWidth)
-	T:ApplyFlat(btn, T.colors.buttonBg, T.colors.borderSoft)
+	T:ApplyFlat(btn, T.colors.buttonBg, color or T.colors.borderSoft)
 	local fs = MakeLabel(btn, text, T.fonts.normal)
-	fs:SetPoint("CENTER")
+	if appearance and appearance.font then fs:SetFont(appearance.font, appearance.fontSize or 12, "") end
+	if color then fs:SetTextColor(unpack(color)) end
+	fs:SetPoint("CENTER", btn, "CENTER", 0, appearance and appearance.textOffsetY or 0)
 	btn.label = fs
-	if type(nameFn) == "function" then
+	if appearance and appearance.borderGlow then
+		local shadow = CreateFrame("Frame", nil, btn, nil, "widgets:buttonShadow")
+		SarychUI.WindowChrome:ApplyButtonBorderGlow(btn, shadow)
+	end
+	local glowColor = appearance and (appearance.borderGlowColor
+		or (appearance.borderGlow == "blizzard" and SarychUI.WindowChrome.blizzardButtonGlow))
+	local function SetBorderGlow(multiplier)
+		if not btn.borderGlow then return end
+		if appearance and type(appearance.borderGlowShown) == "function" and not SafeCall(appearance.borderGlowShown) then
+			btn.borderGlow:Hide()
+			return
+		end
+		btn.borderGlow:Show()
+		local accent = glowColor or T.colors.accent
+		btn.borderGlow:SetBackdropBorderColor(accent[1], accent[2], accent[3], (glowColor and glowColor[4] or 0.24) * multiplier)
+	end
+	SetBorderGlow(1)
+	local plus = appearance and appearance.leadingPlus
+	if plus then
+		btn.leadingPlus = {}
+		for i = 1, 2 do
+			local line = btn:CreateTexture(nil, "OVERLAY")
+			line:SetTexture(T.textures.flat)
+			line:SetVertexColor(unpack(plus.color or T.colors.text))
+			line:SetSize(i == 1 and 6 or 0.6, i == 1 and 0.6 or 6)
+			line:SetPoint("CENTER", fs, "LEFT", -8, 0)
+			btn.leadingPlus[i] = line
+		end
+	end
+	local function FitText()
+		if plus then
+			local shown = type(plus.shown) ~= "function" or SafeCall(plus.shown)
+			btn._leadingIconWidth = shown and 11 or 0
+			fs:ClearAllPoints()
+			fs:SetPoint("CENTER", btn, "CENTER", btn._leadingIconWidth / 2, appearance.textOffsetY or 0)
+			for _, line in ipairs(btn.leadingPlus) do
+				if shown then line:Show() else line:Hide() end
+			end
+		end
+		if appearance and appearance.fitText then
+			btn:SetSize(fs:GetStringWidth() + (btn._leadingIconWidth or 0) + 2 * (appearance.paddingX or 6),
+				fs:GetStringHeight() + 2 * (appearance.paddingY or 2))
+		elseif appearance and appearance.fitTextWidth then
+			btn:SetWidth(fs:GetStringWidth() + (btn._leadingIconWidth or 0) + 2 * (appearance.paddingX or 6))
+		end
+	end
+	FitText()
+	if type(nameFn) == "function" or (appearance and type(appearance.borderGlowShown) == "function") then
 		btn._suiValueWidget = true
 		btn._nameFn = nameFn
 		btn.Refresh = function(self)
-			local n = SafeCall(self._nameFn)
+			local n
+			if type(self._nameFn) == "function" then n = SafeCall(self._nameFn) end
 			if n ~= nil and self.label then
 				self.label:SetText(tostring(n))
+				FitText()
 			end
+			SetBorderGlow(self._disabled and 0.3 or 1)
 		end
 	end
 	btn:SetScript("OnEnter", function(self)
 		if self._disabled then return end
-		T:ApplyFlat(self, T.colors.buttonHover, T.colors.accent)
+		T:ApplyFlat(self, T.colors.buttonHover, color or T.colors.accent)
+		SetBorderGlow(1.25)
 
 	end)
 	btn:SetScript("OnLeave", function(self)
-		T:ApplyFlat(self, T.colors.buttonBg, T.colors.borderSoft)
+		T:ApplyFlat(self, T.colors.buttonBg, color or T.colors.borderSoft)
+		SetBorderGlow(self._disabled and 0.3 or 1)
 		HideCooltip()
 	end)
 	btn:SetScript("OnClick", function(self)
@@ -915,13 +1222,71 @@ function W:Button(parent, text, onClick, tooltipFn, nameFn)
 	end)
 	btn.SetDisabled = function(self, disabled)
 		self._disabled = disabled and true or false
-		if disabled then
+		SetBorderGlow(self._disabled and 0.3 or 1)
+		if self.leadingPlus then
+			for _, line in ipairs(self.leadingPlus) do line:SetAlpha(disabled and 0.35 or 1) end
+		end
+		if color then
+			self.label:SetTextColor(color[1], color[2], color[3], disabled and 0.35 or (color[4] or 1))
+		elseif disabled then
 			T:SetTextColor(self.label, "disabled")
 		else
 			T:SetTextColor(self.label, "text")
 		end
 	end
 	return btn
+end
+
+-- Native 3.3.5 stopwatch artwork, with module-owned test state and callbacks.
+function W:TestControls(parent, text, isActive, toggle, changed)
+	local row = CreateFrame("Frame", nil, parent, nil, "widgets:testControls")
+	row:SetHeight(24)
+	row._suiValueWidget = true
+	local play = CreateFrame("Button", nil, row, nil, "widgets:testPlay")
+	row.play = play
+	play:SetSize(24, 24)
+	local normal = play:CreateTexture(nil, "ARTWORK")
+	normal:SetAllPoints(play)
+	normal:SetTexCoord(0, 1, 0, 1)
+	normal:SetVertexColor(1, 1, 1, 1)
+	normal:SetDesaturated(false)
+	play:SetNormalTexture(normal)
+	play.artwork = normal
+	local highlight = play:CreateTexture(nil, "HIGHLIGHT")
+	highlight:SetAllPoints(play)
+	highlight:SetTexture("Interface\\Buttons\\UI-Common-MouseHilight")
+	play:SetHighlightTexture(highlight)
+	-- Match FrameXML's alphaMode="ADD" on the texture itself. The pool resets
+	-- textures to BLEND, whose black pixels would cover the normal artwork.
+	highlight:SetBlendMode("ADD")
+	play:SetScript("OnLeave", HideCooltip)
+	play:SetScript("OnHide", HideCooltip)
+	play:SetPoint("LEFT", row, "LEFT", 0, 0)
+	row.label = MakeLabel(row, text)
+	row.label:SetPoint("LEFT", play, "RIGHT", 4, 0)
+	row:SetWidth(28 + row.label:GetStringWidth())
+	function row:Refresh()
+		play.artwork:SetTexture(SafeCall(isActive) and "Interface\\TimeManager\\ResetButton"
+			or "Interface\\Buttons\\UI-SpellbookIcon-NextPage-Up")
+	end
+	function row:SetDisabled(disabled)
+		self._disabled = disabled and true or false
+		if self._disabled then play:Disable() else play:Enable() end
+		play:SetAlpha(self._disabled and 0.35 or 1)
+		T:SetTextColor(self.label, self._disabled and "disabled" or "text")
+	end
+	play:SetScript("OnEnter", function(button)
+		ShowCooltip(button, {SUI:T(SafeCall(isActive) and "ui.test.stop" or "ui.test.start")})
+	end)
+	play:SetScript("OnClick", function()
+		if row._disabled then return end
+		HideCooltip()
+		SafeCall(toggle)
+		row:Refresh()
+		SafeCall(changed)
+	end)
+	row:Refresh()
+	return row
 end
 
 -- Left button fills leftover width; right button sizes to its label.
@@ -995,37 +1360,283 @@ function W:ButtonPair(parent, leftText, leftClick, leftTooltip, leftNameFn, righ
 	return row
 end
 
-function W:Checkbox(parent, text, get, set, tooltipFn, helpIcon, previewKey, indent)
+-- Module master switch: state text and a thumb that moves between two sides.
+function W:Switch(parent, text, get, set, tooltipFn, appearance)
+	local button = CreateFrame("Button", nil, parent, nil, "widgets:moduleSwitch")
+	local compact = appearance and appearance.compact
+	local thumbSize = compact and 12 or 18
+	local labelInset = thumbSize + 6
+	button:SetHeight(compact and T.sizes.moduleSwitchH or T.sizes.tabH)
+	button:RegisterForClicks("LeftButtonUp")
+	button._suiValueWidget = true
+	local onText = appearance and appearance.onText or SUI:T("ui.switch_on")
+	local offText = appearance and appearance.offText or SUI:T("ui.switch_off")
+	local activeColor = appearance and appearance.color or T.colors.accent
+	local label = MakeLabel(button, onText)
+	local textWidth = label:GetStringWidth()
+	label:SetText(offText)
+	button:SetWidth(math.max(compact and 64 or 80, math.max(textWidth, label:GetStringWidth()) + thumbSize + 18))
+	label:SetJustifyH("CENTER")
+	button.label = label
+	local thumb = button:CreateTexture(nil, "ARTWORK")
+	thumb:SetTexture(T.textures.flat)
+	thumb:SetSize(thumbSize, thumbSize)
+	button.thumb = thumb
+	button.Refresh = function(self)
+		self._checked = SafeCall(get) and true or false
+		local on = self._checked
+		local color = self._disabled and T.colors.disabled or (on and activeColor or T.colors.textDim)
+		thumb:SetVertexColor(unpack(color))
+		thumb:ClearAllPoints()
+		thumb:SetPoint(on and "RIGHT" or "LEFT", self, on and "RIGHT" or "LEFT", on and -3 or 3, 0)
+		label:ClearAllPoints()
+		label:SetPoint("LEFT", self, "LEFT", on and 3 or labelInset, 0)
+		label:SetPoint("RIGHT", self, "RIGHT", on and -labelInset or -3, 0)
+		label:SetText(on and onText or offText)
+		T:SetTextColor(label, self._disabled and "disabled" or (on and "accentTitle" or "textDim"))
+		if on and not self._disabled and appearance and appearance.color then label:SetTextColor(unpack(activeColor)) end
+		local borderColor = on and activeColor or T.colors.borderSoft
+		if appearance and appearance.neutralBorder then borderColor = T.colors.borderSoft end
+		T:ApplyFlat(self, T.colors.inputBg, borderColor)
+	end
+	button.SetDisabled = function(self, disabled)
+		self._disabled = disabled and true or false
+		self:Refresh()
+	end
+	button:SetScript("OnClick", function(self)
+		if self._disabled then return end
+		SafeCall(set, not self._checked)
+		-- The owner may require confirmation; always display the saved state.
+		self:Refresh()
+	end)
+	button:SetScript("OnEnter", function(self)
+		if appearance and appearance.tooltipText then
+			ShowCooltip(self, {appearance.tooltipText})
+			return
+		end
+		local description = SafeCall(tooltipFn)
+		ShowCooltip(self, {text, description or ""})
+	end)
+	button:SetScript("OnLeave", HideCooltip)
+	button:SetScript("OnHide", HideCooltip)
+	button:Refresh()
+	return button
+end
+
+function W:BorderCheckbox(row, indent, helpIcon)
+	local inset = 6
+	indent = tonumber(indent) or 0
+	local width = indent + row.box:GetWidth() + 6 + row.label:GetStringWidth()
+		+ (row.help and row.help:GetWidth() + 4 or 0) + inset * 2
+	row._fixedWidth = width
+	row:SetWidth(width)
+	row:SetHeight(math.max(row.box:GetHeight(), row.label:GetStringHeight()) + 8)
+	row.box:ClearAllPoints()
+	row.box:SetPoint("LEFT", row, "LEFT", inset + indent, 0)
+	T:ApplyFlat(row, T.colors.panelBg, T.colors.borderSoft)
+end
+
+-- A native options checkbox must receive the hardware click itself. Calling its
+-- script, :Click(), or SetValue from an addon would taint its FrameXML globals.
+-- Keep leases outside native frames: their Lua fields and scripts stay owned by
+-- Blizzard, while only engine-owned geometry/input state is temporarily moved.
+local nativeCheckboxRows, nativeCheckboxOwners = {}, {}
+local nativeCheckboxHooks, nativeCheckboxParentHooks = {}, {}
+local nativeCheckboxEvents
+
+local function ReleaseNativeCheckbox(binding)
+	local button, saved = binding.button, binding.saved
+	if not button or not saved or nativeCheckboxOwners[button] ~= binding then return end
+	nativeCheckboxOwners[button] = nil
+	binding.saved = nil
+	if binding.row.box then binding.row.box:UnlockHighlight() end
+	button:SetParent(saved.parent)
+	button:ClearAllPoints()
+	button:SetSize(saved.width, saved.height)
+	for _, point in ipairs(saved.points) do button:SetPoint(unpack(point)) end
+	button:SetFrameStrata(saved.strata)
+	button:SetFrameLevel(saved.level)
+	button:SetAlpha(saved.alpha)
+	button:SetHitRectInsets(unpack(saved.insets))
+	button:EnableMouse(saved.mouse)
+	if saved.shown then button:Show() else button:Hide() end
+end
+
+local function SyncNativeCheckbox(binding)
+	local button, row = binding.button, binding.row
+	if not button or nativeCheckboxOwners[button] ~= binding then return end
+	button:SetChecked(row._checked)
+	-- Native dependency callbacks retain ownership of Enable/Disable. Blocking
+	-- mouse input is sufficient for SUI's additional combat/section restrictions.
+	button:EnableMouse(not row._disabled and not (InCombatLockdown and InCombatLockdown()))
+end
+
+local function AcquireNativeCheckbox(binding)
+	local row = binding.row
+	if not row:IsVisible() then return end
+	local button = _G[binding.name]
+	if not button or not button.GetChecked or not button.HookScript then return end
+	local previous = nativeCheckboxOwners[button]
+	if previous == binding then SyncNativeCheckbox(binding); return end
+	if previous then ReleaseNativeCheckbox(previous) end
+	local parent = button:GetParent()
+	-- The native settings window has priority if both windows are open.
+	if parent and parent:IsVisible() then return end
+	local saved = {
+		parent=parent, width=button:GetWidth(), height=button:GetHeight(),
+		strata=button:GetFrameStrata(), level=button:GetFrameLevel(),
+		alpha=button:GetAlpha(), shown=button:IsShown(),
+		mouse=button:IsMouseEnabled(), points={},
+		insets={button:GetHitRectInsets()},
+	}
+	for i = 1, button:GetNumPoints() do saved.points[i] = {button:GetPoint(i)} end
+	binding.button, binding.saved = button, saved
+	nativeCheckboxOwners[button] = binding
+	if not nativeCheckboxHooks[button] then
+		nativeCheckboxHooks[button] = true
+		button:HookScript("OnClick", function(self)
+			local owner = nativeCheckboxOwners[self]
+			if owner then owner.row:Refresh() end
+		end)
+		button:HookScript("OnEnter", function(self)
+			local owner = nativeCheckboxOwners[self]
+			if owner and owner.row.box then owner.row.box:LockHighlight() end
+		end)
+		button:HookScript("OnLeave", function(self)
+			local owner = nativeCheckboxOwners[self]
+			if owner and owner.row.box then owner.row.box:UnlockHighlight() end
+		end)
+	end
+	if parent and not nativeCheckboxParentHooks[parent] then
+		nativeCheckboxParentHooks[parent] = true
+		parent:HookScript("OnShow", function(self)
+			for _, owner in pairs(nativeCheckboxOwners) do
+				if owner.saved and owner.saved.parent == self then ReleaseNativeCheckbox(owner) end
+			end
+		end)
+	end
+	button:SetParent(row)
+	button:ClearAllPoints()
+	button:SetAllPoints(row)
+	button:SetFrameStrata(row:GetFrameStrata())
+	button:SetFrameLevel(row:GetFrameLevel() + 5)
+	button:SetHitRectInsets(0, 0, 0, 0)
+	button:SetAlpha(0)
+	button:EnableMouse(true)
+	SyncNativeCheckbox(binding)
+	button:Show()
+end
+
+function W:BindNativeCheckbox(row, name)
+	if not row or type(name) ~= "string" or name == "" or nativeCheckboxRows[row] then return end
+	if not nativeCheckboxEvents then
+		nativeCheckboxEvents = CreateFrame("Frame", "SarychUIOptionsNativeCheckboxEvents")
+		nativeCheckboxEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
+		nativeCheckboxEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
+		nativeCheckboxEvents:SetScript("OnEvent", function()
+			-- Input closes synchronously; deferred options repaint must not leave
+			-- a one-frame window for a native settings click after combat starts.
+			for _, owner in pairs(nativeCheckboxOwners) do SyncNativeCheckbox(owner) end
+		end)
+	end
+	local binding = {row=row, name=name}
+	nativeCheckboxRows[row] = binding
+	-- There is deliberately no addon setter fallback, even if the native control
+	-- is absent or currently belongs to another visible instance of this option.
+	row:SetScript("OnMouseUp", nil)
+	if row.box then
+		row.box:SetScript("OnClick", nil)
+		row.box:EnableMouse(false)
+	end
+	local refresh, setDisabled = row.Refresh, row.SetDisabled
+	row.Refresh = function(self)
+		refresh(self)
+		SyncNativeCheckbox(binding)
+	end
+	row.SetDisabled = function(self, disabled)
+		local button = _G[name]
+		setDisabled(self, disabled or not (button and button.GetChecked and button.HookScript))
+	end
+	row:HookScript("OnShow", function() AcquireNativeCheckbox(binding) end)
+	row:HookScript("OnEnter", function() AcquireNativeCheckbox(binding) end)
+	row:HookScript("OnHide", function() ReleaseNativeCheckbox(binding) end)
+	if SUI.OptionsPool then
+		SUI.OptionsPool:OnRelease(row, function()
+			ReleaseNativeCheckbox(binding)
+			if nativeCheckboxRows[row] == binding then nativeCheckboxRows[row] = nil end
+		end)
+	end
+	AcquireNativeCheckbox(binding)
+end
+
+function W:Checkbox(parent, text, get, set, tooltipFn, helpIcon, previewKey, indent, soundIcon, separateInlineIcons, fullTooltipFn)
+	local leadingSpec, trailingSpec
+	if separateInlineIcons and type(text) == "string" then
+		local spec, remainder = text:match("^%s*|T([^|]+)|t%s*(.*)$")
+		if spec then leadingSpec, text = spec, remainder end
+		local plain, spec = text:match("^(.-)%s*|T([^|]+)|t%s*$")
+		if spec then text, trailingSpec = plain, spec end
+	end
 	local row = CreateFrame("Frame", nil, parent, nil, "widgets:13")
     row._suiFullLabel = nil
 	row:SetHeight(T.sizes.rowH or 22)
 	row:EnableMouse(true)
 	row._previewKey = previewKey
 
-	local box = CreateFrame("Button", nil, row, nil, "widgets:14")
+	local box = CreateFrame("CheckButton", nil, row, nil, "widgets:14")
 	box:SetSize(16, 16)
 	box:SetPoint("LEFT", row, "LEFT", tonumber(indent) or 0, 0)
-	T:ApplyFlat(box, T.colors.inputBg, T.colors.border)
-
-	local check = box:CreateTexture(nil, "OVERLAY")
-	check:SetTexture("Interface\\Buttons\\WHITE8X8")
-	check:SetPoint("TOPLEFT", 3, -3)
-	check:SetPoint("BOTTOMRIGHT", -3, 3)
-	local c = T.colors.checkOn
-	check:SetVertexColor(c[1], c[2], c[3], 1)
-	check:Hide()
-	box.check = check
+	SUI.WindowChrome:ApplyCheckbox(box, row)
+	local inlineIcons
+	local function AddInlineIcon(spec)
+		if not spec then return end
+		local fields = {}
+		for field in spec:gmatch("[^:]+") do fields[#fields + 1] = field end
+		local icon = row:CreateTexture(nil, "ARTWORK")
+		icon:SetTexture(fields[1])
+		local height = tonumber(fields[2]) or 16
+		local width = tonumber(fields[3]) or height
+		icon:SetSize(width, height)
+		local texW, texH = tonumber(fields[6]), tonumber(fields[7])
+		if texW and texH and texW > 0 and texH > 0 and fields[11] then
+			icon:SetTexCoord(tonumber(fields[8]) / texW, tonumber(fields[9]) / texW,
+				tonumber(fields[10]) / texH, tonumber(fields[11]) / texH)
+		end
+		inlineIcons = inlineIcons or {}
+		inlineIcons[#inlineIcons + 1] = icon
+		return icon
+	end
 
 	local label = MakeLabel(row, text)
-	label:SetPoint("LEFT", box, "RIGHT", 6, 0)
+	local leadingIcon = AddInlineIcon(leadingSpec)
+	if leadingIcon then
+		leadingIcon:SetPoint("LEFT", box, "RIGHT", 6, 0)
+		label:SetPoint("LEFT", leadingIcon, "RIGHT", 5, 0)
+	else
+		label:SetPoint("LEFT", box, "RIGHT", soundIcon and 26 or 6, 0)
+	end
+	local trailingIcon = AddInlineIcon(trailingSpec)
+	if trailingIcon then
+		trailingIcon:SetPoint("LEFT", label, "LEFT", label:GetStringWidth() + 4, 0)
+	end
+	if soundIcon then
+		-- Match the layered speaker/waves indicator used by chat-wheel emotes.
+		for _, path in ipairs({"Interface\\COMMON\\VOICECHAT-SPEAKER.BLP", "Interface\\COMMON\\VOICECHAT-ON.BLP"}) do
+			local icon = row:CreateTexture(nil, "ARTWORK")
+			icon:SetTexture(path)
+			icon:SetSize(16, 16)
+			icon:SetPoint("LEFT", box, "RIGHT", 6, 0)
+		end
+	end
 
 	row.box = box
 	row.label = label
+	row.inlineIcons = inlineIcons
 	row._checked = false
 
 	local function ApplyVisual(on)
 		row._checked = on and true or false
-		if on then check:Show() else check:Hide() end
+		SUI.WindowChrome:SetCheckboxState(box, row._checked, row._disabled)
 	end
 
 	local function NotifyPreview(value, live)
@@ -1067,7 +1678,9 @@ function W:Checkbox(parent, text, get, set, tooltipFn, helpIcon, previewKey, ind
 	-- helpIcon: true | texture path string | { path = "...", color = {r,g,b[,a]} }
 	if helpIcon and tooltipFn then
 		local help = CreateFrame("Button", nil, row, nil, "widgets:15")
-		help:SetSize(14, 14)
+		local helpSize = type(helpIcon) == "table" and tonumber(helpIcon.size) or 14
+		helpSize = math.max(1, math.min(helpSize or 14, T.sizes.rowH or 22))
+		help:SetSize(helpSize, helpSize)
 		help:SetPoint("LEFT", label, "RIGHT", 4, 0)
 		help:EnableMouse(true)
 		local helpTex = help:CreateTexture(nil, "ARTWORK")
@@ -1088,6 +1701,7 @@ function W:Checkbox(parent, text, get, set, tooltipFn, helpIcon, previewKey, ind
 		if helpColor then
 			helpTex:SetVertexColor(helpColor[1] or 1, helpColor[2] or 1, helpColor[3] or 1, helpColor[4] or 1)
 		end
+		if separateInlineIcons then row.helpTexture = helpTex end
 		help:SetScript("OnEnter", function(self)
 			OnEnterControl()
 		end)
@@ -1138,15 +1752,25 @@ function W:Checkbox(parent, text, get, set, tooltipFn, helpIcon, previewKey, ind
 	row.SetDisabled = function(self, disabled)
 		self._disabled = disabled and true or false
 		T:SetTextColor(label, disabled and "disabled" or "text")
-		local border = disabled and T.colors.disabled or T.colors.border
-		T:ApplyFlat(box, T.colors.inputBg, border)
-		if disabled then
-			ApplyVisual(false)
-		else
-			self:Refresh()
+		if self.inlineIcons then
+			for _, icon in ipairs(self.inlineIcons) do
+				icon:SetAlpha(self._disabled and 0.32 or 1)
+				icon:SetDesaturated(self._disabled)
+			end
 		end
+		if self.helpTexture then
+			self.helpTexture:SetAlpha(self._disabled and 0.32 or 1)
+			self.helpTexture:SetDesaturated(self._disabled)
+		end
+		-- Embedded color codes and textures ignore the plain text color. Fade
+		-- their parent row so rich hotkey labels and help icons follow the checkbox.
+		if self.help or (type(text) == "string" and (text:find("|c", 1, true) or text:find("|T", 1, true))) then
+			self:SetAlpha(self._disabled and 0.45 or 1)
+		end
+		self:Refresh()
 	end
 
+	row._suiTooltip = fullTooltipFn
 	SUI.OptionsTooltip.BindCheckbox(row)
 	row:Refresh()
 	return row
@@ -1154,51 +1778,69 @@ end
 
 -- A borderless list entry: checkbox/name plus an optional select on its right.
 function W:CheckboxSelect(parent, name, get, set, values, selectGet, selectSet, selectHidden)
-    local row = self:Checkbox(parent, name(), get, set)
+    local fullLabel = name()
+    local row = self:Checkbox(parent, fullLabel, get, set, nil, nil, nil, nil, nil, true)
+    row._suiFullLabel = fullLabel
     local dropdown = self:Dropdown(row, "", values, selectGet, selectSet)
     row._suiSelect = dropdown
     local measure = MakeLabel(row, "")
     measure:Hide()
     row.label:SetWordWrap(false)
 
+    local lastWidth, lastHidden, lastText, lastIconSpace, lastFont, lastSize, lastFlags
     local function Layout()
         local width = math.max(80, row:GetWidth() or 80)
         local hidden = selectHidden()
+        local icon = row.inlineIcons and row.inlineIcons[1]
+        local iconSpace = icon and ((icon:GetWidth() or 16) + 5) or 0
+        local full = row._suiFullLabel
+        local font, size, flags = measure:GetFont()
+        if width == lastWidth and hidden == lastHidden and full == lastText and iconSpace == lastIconSpace
+            and font == lastFont and size == lastSize and flags == lastFlags then return end
+        lastWidth, lastHidden, lastText, lastIconSpace = width, hidden, full, iconSpace
+        lastFont, lastSize, lastFlags = font, size, flags
         local selectWidth = hidden and 0 or math.min(170, math.max(90, width - 100))
         dropdown:ClearAllPoints()
         dropdown:SetPoint("RIGHT", row, "RIGHT", 0, 0)
         dropdown:SetWidth(selectWidth)
         if hidden then dropdown:Hide() else dropdown:Show() end
-        local available = math.max(1, width - 22 - (hidden and 0 or selectWidth + 6))
-        local full = name()
-        row._suiFullLabel = full
-        local prefix, body = full:match("^(|T.-|t%s*)(.*)$")
-        prefix, body = prefix or "", body or full
-        local text = full
+        local available = math.max(1, width - 22 - iconSpace - (hidden and 0 or selectWidth + 6))
+        local _, body = full:match("^(|T.-|t%s*)(.*)$")
+        body = body or full
+        local text = body
         measure:SetText(text)
         if measure:GetStringWidth() > available then
             repeat
-                -- Drop a complete UTF-8 character; preserve the inline icon tag.
+                -- Drop a complete UTF-8 character; the icon is a separate texture.
                 body = body:gsub("[%z\1-\127\194-\244][\128-\191]*$", "")
-                text = prefix .. body .. "..."
+                text = body .. "..."
                 measure:SetText(text)
             until body == "" or measure:GetStringWidth() <= available
         end
         row.label:ClearAllPoints()
-        row.label:SetPoint("LEFT", row.box, "RIGHT", 6, 0)
+        row.label:SetPoint("LEFT", icon or row.box, "RIGHT", icon and 5 or 6, 0)
         row.label:SetWidth(available)
         row.label:SetText(text)
     end
     local refresh, disable = row.Refresh, row.SetDisabled
     row.Refresh = function(self)
+        -- Resolve dynamic names only on data refresh, not on each layout pass.
+        self._suiFullLabel = name()
         refresh(self)
         dropdown:Refresh()
         Layout()
     end
     row.SetDisabled = function(self, disabled)
         disable(self, disabled)
+        self:SetAlpha(disabled and 0.45 or 1)
+        if self.inlineIcons then
+            for _, icon in ipairs(self.inlineIcons) do
+                icon:SetAlpha(disabled and 0.7 or 1)
+                icon:SetDesaturated(disabled and true or false)
+            end
+        end
         dropdown:SetDisabled(disabled)
-        Layout()
+        -- Checkbox:SetDisabled already calls our Refresh and lays out the row.
     end
     row:SetScript("OnSizeChanged", Layout)
     row:Refresh()
@@ -1395,7 +2037,7 @@ function W:ColorPicker(parent, text, get, set, hasAlpha, tooltipFn, previewKey)
 	return row
 end
 
-function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipFn, liveApply)
+function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipFn, liveApply, getRange)
 	minV = tonumber(minV) or 0
 	maxV = tonumber(maxV) or 100
 	step = tonumber(step) or 1
@@ -1407,7 +2049,8 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 			if SUI._optionsSliderDragRow == row then EndOptionsSliderDrag(true) end
 		end)
 	end
-	row:SetHeight(34)
+	local hasLabel = text ~= nil and text ~= ""
+	row:SetHeight(hasLabel and 34 or 16)
 	row._suiValueWidget = true
 	row._previewKey = previewKey
 	-- Default: ordinary slider - drag applies immediately. Opt out with suiLiveApply=false.
@@ -1419,6 +2062,7 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 
 	local label = MakeLabel(row, text)
 	label:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+	if not hasLabel then label:Hide() end
 	local titleWidth = label:GetStringWidth() or 0
 
 	-- On 3.3.5 the scroll child does not paint native EditBox text correctly.
@@ -1441,6 +2085,7 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 	label:SetJustifyH("LEFT")
 	label:SetWordWrap(false)
 	local function PlaceHelpAfterLabel()
+		if not hasLabel then return end
 		if titleWidth <= 0 then
 			label:SetWidth(1000)
 			titleWidth = label:GetStringWidth() or 0
@@ -1472,7 +2117,12 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 	-- Visual Slider only - native thumb drag on 3.3.5 snaps back when capture
 	-- is lost (scroll/parent). All interaction goes through an overlay hit button.
 	local slider = CreateFrame("Slider", nil, row, nil, "widgets:21")
-	slider:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -2)
+	if hasLabel then
+		slider:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -2)
+	else
+		-- A label-free slider shares one compact row with its numeric field.
+		slider:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -2)
+	end
 	slider:SetPoint("RIGHT", box, "LEFT", -6, 0)
 	slider:SetHeight(12)
 	slider:SetOrientation("HORIZONTAL")
@@ -1497,7 +2147,17 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 		return floor(v / step + 0.5) * step
 	end
 
+	local function RefreshRange()
+		if not getRange then return end
+		local low, high = getRange()
+		if low ~= minV or high ~= maxV then
+			minV, maxV = low, high
+			slider:SetMinMaxValues(minV, maxV)
+		end
+	end
+
 	local function Clamp(v)
+		RefreshRange()
 		if v < minV then return minV end
 		if v > maxV then return maxV end
 		return v
@@ -1529,6 +2189,7 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 	end
 
 	local function ValueFromCursor()
+		RefreshRange()
 		local x = GetCursorPosition()
 		local scale = slider:GetEffectiveScale() or 1
 		if scale == 0 then scale = 1 end
@@ -1599,7 +2260,7 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 		row._committing = nil
 	end
 
-	local function StopDrag()
+	local function StopDrag(closing)
 		if not row._dragging then
 			EndOptionsSliderDrag()
 			return
@@ -1608,7 +2269,7 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 		row._pending = nil
 		row._dragging = nil
 		row._liveDirty = nil
-		EndOptionsSliderDrag()
+		EndOptionsSliderDrag(closing)
 		if v ~= nil then
 			SafeCall(set, v)
 		end
@@ -2025,10 +2686,14 @@ local function RunDropdownRefresh(self)
     local pending = dropdownRefreshQueue
     dropdownRefreshQueue = {}
     self:SetScript("OnUpdate", nil)
-    for _, core in ipairs(pending) do
+    for _, request in ipairs(pending) do
+        local core = request.core
         if core._open and not W:IsDropdownOpen() then
             SUI._pendingOptionsRefresh = nil
-            SafeCall(core.SmartRefresh or core.Refresh, core)
+            -- A full refresh (e.g. locale switch) must remain full after the
+            -- list closes, even if its setter already rebuilt navigation.
+            local refresh = request.full and core.Refresh or core.SmartRefresh or core.Refresh
+            SafeCall(refresh, core)
         end
     end
 end
@@ -2042,11 +2707,20 @@ local function FlushDeferredOptionsRefresh()
 	if not OC._refreshAfterDropdown and not SUI._pendingOptionsRefresh then
 		return
 	end
+	local fullRefresh = OC._refreshAfterDropdown and true or false
 	OC._refreshAfterDropdown = nil
 	if OC._open then
 		-- Next frame: avoid re-entrancy from ClearContent -> CloseOpenDropdown.
 		dropdownRefreshFrame = dropdownRefreshFrame or CreateFrame("Frame", nil, nil, nil, "widgets:32")
-		dropdownRefreshQueue[#dropdownRefreshQueue + 1] = OC
+		local queued
+		for _, request in ipairs(dropdownRefreshQueue) do
+			if request.core == OC then queued = request; break end
+		end
+		if queued then
+			queued.full = queued.full or fullRefresh
+		else
+			dropdownRefreshQueue[#dropdownRefreshQueue + 1] = { core = OC, full = fullRefresh }
+		end
 		dropdownRefreshFrame:SetScript("OnUpdate", RunDropdownRefresh)
 	end
 end
@@ -2907,7 +3581,7 @@ end
 
 -- Select dropdown + action button on one row (e.g. nameplate type + Settings).
 -- Optional label on top; dropdown and button share the same baseline.
-function W:SelectWithButton(parent, selectLabel, values, get, set, buttonText, onClick, buttonTooltipFn, buttonHiddenFn)
+function W:SelectWithButton(parent, selectLabel, values, get, set, buttonText, onClick, buttonTooltipFn, buttonHiddenFn, buttonAppearance)
 	local row = CreateFrame("Frame", nil, parent, nil, "widgets:50")
 	row._buttonHiddenFn = buttonHiddenFn
 
@@ -2916,22 +3590,26 @@ function W:SelectWithButton(parent, selectLabel, values, get, set, buttonText, o
 	if hasLabel then
 		label = MakeLabel(row, selectLabel)
 		label:SetPoint("TOPLEFT", 0, 0)
+		label:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
 		row:SetHeight(40)
 	else
 		row:SetHeight(22)
 	end
 
-	local actionBtn = self:Button(row, buttonText or TUI("ui.settings_985b5e0f"), onClick, buttonTooltipFn)
+	local actionBtn = self:Button(row, buttonText or TUI("ui.settings_985b5e0f"), onClick, buttonTooltipFn, nil, buttonAppearance)
 	actionBtn:SetWidth(120)
 	actionBtn:SetHeight(22)
 	actionBtn:ClearAllPoints()
 	if hasLabel then
-		actionBtn:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, -16)
+		actionBtn:SetPoint("TOPRIGHT", label, "BOTTOMRIGHT", 0, -2)
 	else
 		actionBtn:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
 	end
 
-	local drop = self:Dropdown(row, "", values, get, set)
+	local drop = self:Dropdown(row, "", values, get, function(value)
+		set(value)
+		if row.Refresh then row:Refresh() end
+	end)
 	drop:ClearAllPoints()
 	drop:SetHeight(22)
 	if hasLabel then
@@ -2958,7 +3636,7 @@ function W:SelectWithButton(parent, selectLabel, values, get, set, buttonText, o
 			drop:ClearAllPoints()
 			if hasLabel then
 				drop:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -2)
-				drop:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, -16)
+				drop:SetPoint("TOPRIGHT", label, "BOTTOMRIGHT", 0, -2)
 			else
 				drop:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
 				drop:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
@@ -2978,6 +3656,7 @@ function W:SelectWithButton(parent, selectLabel, values, get, set, buttonText, o
 
 	row.Refresh = function(self)
 		if drop.Refresh then drop:Refresh() end
+		if actionBtn.Refresh then actionBtn:Refresh() end
 		SyncButtonVisibility()
 	end
 	row.SetDisabled = function(self, disabled)
@@ -2988,6 +3667,7 @@ function W:SelectWithButton(parent, selectLabel, values, get, set, buttonText, o
 		end
 	end
 
+	row.label = label
 	row.drop = drop
 	row.actionBtn = actionBtn
 	row:Refresh()
@@ -3115,7 +3795,128 @@ function W:CompactListRow(parent, labelText, buttonText, onClick, iconTexture)
 	fs:SetPoint("RIGHT", rightAnchor, rightPoint, rightOffset, 0)
 	fs:SetJustifyH("LEFT")
 	row.label = fs
+	function row:SetDisabled(disabled)
+		self._disabled = disabled and true or false
+		T:SetTextColor(self.label, self._disabled and "disabled" or "text")
+		if self.icon then self.icon:SetAlpha(self._disabled and 0.35 or 1) end
+		if self.button then self.button:SetDisabled(self._disabled) end
+	end
 	return row
+end
+
+-- Editable lists refresh their own rows, like the aura exception window. They
+-- do not depend on a full options rebuild, edit-focus guards or hidden() changes.
+function W:EditableList(parent, options, onHeightChanged)
+	local host = CreateFrame("Frame", nil, parent, nil, "widgets:editableList")
+	host:SetHeight(T.sizes.controlH or 20)
+	host:SetWidth(math.max(160, parent:GetWidth() or 400))
+	host.rows = {}
+	local draft = ""
+	local input = self:InputWithButton(host, "", TUI(options.addText or "ui.options_559a87f7cc"),
+		function() return draft end, function(value)
+			draft = value
+			if options.add(value) then draft = ""; host:RefreshList() end
+		end, false)
+	input:SetPoint("TOPLEFT", 0, 0); input:SetPoint("TOPRIGHT", 0, 0)
+	host.input = input
+	local scroll = CreateFrame("ScrollFrame", nil, host, nil, "widgets:editableListScroll")
+	scroll:SetPoint("TOPLEFT", input, "BOTTOMLEFT", 0, -8)
+	scroll:SetPoint("RIGHT", host, "RIGHT", -(T.sizes.scrollbarW + T.sizes.scrollbarGap), 0)
+	scroll:SetHeight(1)
+	local content = CreateFrame("Frame", nil, scroll, nil, "widgets:editableListContent")
+	content:SetHeight(1); scroll:SetScrollChild(content)
+	host.listContent = content
+	host.listScroll = scroll
+	local bar, updateScroll = self:Scrollbar(host, scroll, function() return scroll:GetHeight(), content:GetHeight() end)
+	host.scrollbar = bar
+	scroll:EnableMouseWheel(true)
+	scroll:SetScript("OnMouseWheel", function(_, delta)
+		local limit = math.max(0, content:GetHeight() - scroll:GetHeight())
+		scroll:SetVerticalScroll(math.max(0, math.min(limit, scroll:GetVerticalScroll() - delta * T.sizes.scrollStep)))
+		updateScroll()
+	end)
+	function host:SetDisabled(disabled)
+		self._disabled = disabled and true or false
+		input:SetDisabled(self._disabled)
+		for _, row in ipairs(self.rows) do row:SetDisabled(self._disabled) end
+	end
+	-- Find the containing viewport, including options windows other than the main one.
+	local viewport = parent
+	while viewport and viewport:GetObjectType() ~= "ScrollFrame" do viewport = viewport:GetParent() end
+	function host:MeasureHeight()
+		if self._measureLock then return self:GetHeight() end
+		self._measureLock = true
+		local inputH = input:GetHeight()
+		local available = 176
+		local top = self:GetTop()
+		local bottom = viewport and viewport:GetBottom()
+		if top and bottom then
+			local scale = self:GetEffectiveScale()
+			local viewportScale = viewport:GetEffectiveScale()
+			-- Ignore page scrolling: the cap must not grow as the outer page moves.
+			available = top - bottom * viewportScale / scale
+				- (viewport:GetVerticalScroll() or 0) * viewportScale / scale
+				- (T.sizes.panelPad or 8) - (T.sizes.contentPad or 4) - inputH - 8
+		end
+		local hasRows = self.rows[1] and self.rows[1]:IsShown()
+		local viewH = hasRows and math.min(content:GetHeight(), math.max(T.sizes.controlH or 22, available)) or 0
+		scroll:SetHeight(math.max(1, viewH))
+		if hasRows then scroll:Show() else scroll:Hide() end
+		local height = inputH + (hasRows and (8 + viewH) or 0)
+		if math.abs(self:GetHeight() - height) > 0.5 then self:SetHeight(height) end
+		scroll:UpdateScrollChildRect(); updateScroll()
+		self._measureLock = nil
+		return height
+	end
+	function host:RefreshList()
+		if self._refreshLock then return end
+		self._refreshLock = true
+		local values = options.values() or {}
+		local width = math.max(100, self:GetWidth() - T.sizes.scrollbarW - T.sizes.scrollbarGap)
+		content:SetWidth(width)
+		for _, row in ipairs(self.rows) do row:Hide() end
+		local y = 0
+		for i, value in ipairs(values) do
+			local row = self.rows[i]
+			if not row then
+				row = W:CompactListRow(content, "", TUI("ui.delete_be99b136"), function()
+					options.remove(row.value); host:RefreshList()
+				end)
+				self.rows[i] = row
+			end
+			row.value = value
+			row.label:SetText(value); row.label:SetWordWrap(false)
+			row:SetWidth(width); row:ClearAllPoints(); row:SetPoint("TOPLEFT", 0, -y)
+			row:SetDisabled(self._disabled); row:Show()
+			y = y + row:GetHeight() + 4
+		end
+		content:SetHeight(math.max(1, y - 4))
+		self:MeasureHeight()
+		if onHeightChanged then onHeightChanged(self) end
+		self._refreshLock = nil
+	end
+	host.Refresh = host.RefreshList
+	host:SetScript("OnSizeChanged", function()
+		if not host._measureLock then host:RefreshList() end
+	end)
+	local function ScheduleLayout()
+		if SUI.OptionsPool then
+			SUI.OptionsPool:After(host, "listLayout", 1, function() host:RefreshList() end)
+		end
+	end
+	if viewport then
+		-- An invisible sizing frame observes height-only window resizes without
+		-- retaining hooks on the shared viewport or running a permanent OnUpdate.
+		local observer = CreateFrame("Frame", nil, host, nil, "widgets:editableListViewport")
+		observer._suiSkipRelayout = true
+		observer:SetPoint("TOPLEFT", viewport, "TOPLEFT", 0, 0)
+		observer:SetPoint("BOTTOMRIGHT", viewport, "BOTTOMRIGHT", 0, 0)
+		observer:SetScript("OnSizeChanged", ScheduleLayout)
+	end
+	host:SetScript("OnShow", ScheduleLayout)
+	host:RefreshList()
+	ScheduleLayout()
+	return host
 end
 
 function W:Unsupported(parent, typeName)
@@ -3124,33 +3925,73 @@ end
 
 -- Shared by the window and nested component panes.
 function W:Scrollbar(parent, scroll, metrics, onScroll)
+    local updateInput = SUI.ScrollInput and SUI.ScrollInput:Attach(scroll, SUI.OptionsPool)
     local bar = CreateFrame("Slider", nil, parent, nil, "widgets:53")
+    bar:Hide()
     bar:SetOrientation("VERTICAL")
     bar:SetWidth(T.sizes.scrollbarW)
     bar:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", T.sizes.scrollbarW + T.sizes.scrollbarGap, 0)
-    bar:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", T.sizes.scrollbarW + T.sizes.scrollbarGap, 0)
-    bar:SetMinMaxValues(0, 0)
+    -- A reused native slider must not retain its old bottom position or a
+    -- zero-length range while the new page's anchors are still resolving.
+    bar:SetHeight(1)
+    bar:SetMinMaxValues(0, 1)
+    bar:SetValue(0)
     bar:SetValueStep(1)
     T:ApplyFlat(bar, T.colors.scrollTrack, T.colors.border)
-    bar:SetThumbTexture(T.textures.flat)
-    local thumb = bar:GetThumbTexture()
-    thumb:SetWidth(T.sizes.scrollbarW)
+    local oldThumb = bar:GetThumbTexture()
+    if oldThumb then oldThumb:Hide(); oldThumb:ClearAllPoints() end
+    local thumb = bar:CreateTexture(nil, "OVERLAY")
+    thumb:SetTexture(T.textures.flat)
+    thumb:SetSize(T.sizes.scrollbarW, 1)
     thumb:SetVertexColor(unpack(T.colors.scrollThumb))
+    bar:SetThumbTexture(thumb)
     local updating = false
+    local layoutReady = false
+    local lastMaximum
+    local lastView, lastHeight, lastValue, lastReady
     local function Update()
         if updating then return end
         updating = true
+        if updateInput then updateInput() end
         local view, height, maximum = metrics()
         view, height = math.max(0, view or 0), math.max(0, height or 0)
         maximum = math.max(0, maximum or (height - view))
-        if maximum <= 1 then maximum = 0 end
-        bar:SetMinMaxValues(0, maximum)
-        thumb:SetHeight(math.min(view, math.max(20, view * view / math.max(1, height))))
+        if maximum <= 1 or view <= 0 then maximum = 0 end
         local previous = scroll:GetVerticalScroll() or 0
+        local visible = maximum > 0 and layoutReady
+        -- Animated preview descendants can invalidate the native scroll rect
+        -- without changing this page's measured size or offset. Such events
+        -- must not touch the slider/texture again (nor echo back into layout).
+        if lastView == view and lastHeight == height and lastMaximum == maximum
+            and lastValue == previous and lastReady == layoutReady
+            and bar:IsShown() == visible and thumb:IsShown() == visible then
+            updating = false
+            return
+        end
+        if maximum == 0 then
+            if bar:IsShown() then bar:Hide() end
+            if thumb:IsShown() then thumb:Hide() end
+        end
+        -- Use the same measured viewport as the scroll range, synchronously.
+        -- Native thumb placement otherwise briefly uses the previous height.
+        if bar:GetHeight() ~= math.max(1, view) then bar:SetHeight(math.max(1, view)) end
+        if lastMaximum ~= maximum then
+            lastMaximum = maximum
+            bar:SetMinMaxValues(0, math.max(1, maximum))
+        end
+        local thumbHeight = math.min(view, math.max(20, view * view / math.max(1, height)))
+        if math.abs(thumb:GetHeight() - thumbHeight) > 0.01 then thumb:SetHeight(thumbHeight) end
         local value = math.max(0, math.min(maximum, previous))
-        bar:SetValue(value)
+        if bar:GetValue() ~= value then bar:SetValue(value) end
         if scroll:GetVerticalScroll() ~= value then scroll:SetVerticalScroll(value) end
-        if maximum > 0 then bar:Show() else bar:Hide() end
+        if maximum > 0 and layoutReady then
+            if not thumb:IsShown() then thumb:Show() end
+            if not bar:IsShown() then bar:Show() end
+        else
+            if thumb:IsShown() then thumb:Hide() end
+            if bar:IsShown() then bar:Hide() end
+        end
+        lastView, lastHeight, lastValue, lastReady = view, height, value, layoutReady
         updating = false
         if previous ~= value and onScroll then onScroll(value) end
     end
@@ -3170,5 +4011,17 @@ function W:Scrollbar(parent, scroll, metrics, onScroll)
         bar:SetValue(math.max(lo, math.min(hi, bar:GetValue() - delta * T.sizes.scrollStep)))
     end)
     bar:Hide()
+    -- ScrollFrame attachment and restored offsets settle after construction.
+    -- Size/range callbacks may measure the old scroll-child transform until
+    -- then: never expose a recycled thumb during that intermediate layout.
+    local pool = SUI.OptionsPool
+    if pool and pool.After then
+        pool:After(bar, "scrollbar-layout", 1, function()
+            layoutReady = true
+            Update()
+        end)
+    else
+        layoutReady = true
+    end
     return bar, Update
 end

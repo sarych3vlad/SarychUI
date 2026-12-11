@@ -47,7 +47,11 @@ end
 
 function module:GetNameplateScale()
 	local db = GetDB()
-	local scale = db and db.enabled ~= false and tonumber(db.scale) or SCALE_DEFAULT
+	if GetMode() == "legion" and db and db.enabled ~= false then
+        return self:GetLegionConfig().scale
+    end
+	local scale = db and db.enabled ~= false and db.classicScaleEnabled ~= false
+		and (tonumber(db.scale) or .85) or SCALE_DEFAULT
 	if scale < SCALE_MIN then
 		scale = SCALE_MIN
 	elseif scale > SCALE_MAX then
@@ -81,7 +85,7 @@ local function ApplyLevelBackground(visual)
     local border = visual and visual.levelBorder
     if not border or visual.applyingLevelBorder then return end
     visual.applyingLevelBorder = true
-    local hide = classicStarted and levelBackgroundHidden and GetMode() == "classic"
+    local hide = classicStarted and levelBackgroundHidden and GetMode() ~= "elvui"
     if hide then
         visual.levelBorderState = visual.levelBorderState or {coords = {border:GetTexCoord()}}
         if not IsTexturePath(border:GetTexture(), BORDER_NO_LEVEL) then
@@ -111,6 +115,7 @@ local function ApplyClassicPlateScale(plate)
 		_G.sarPlatesAuras_RefreshContainerParent(plate)
 	end
 	ApplyLevelBackground(visual)
+	if module.UpdateLegionPlate then module:UpdateLegionPlate(plate, visual) end
 	AttachAutolosText(plate, visual)
 	if not InCombat then
 		plate:SetSize(visual.BaseWidth * scale, visual.BaseHeight * scale)
@@ -152,6 +157,7 @@ end
 
 local function PlateOnHide(plate)
 	PlatesVisible[plate] = nil
+    if module.HideLegionPlate then module:HideLegionPlate(plate) end
 	local visual = Plates[plate]
 	if visual then
 		visual:Hide()
@@ -194,7 +200,7 @@ local function ReparentRegions(plate, ...)
 			visual.levelBorder = region
 			if hooksecurefunc then
                 hooksecurefunc(region, "SetTexture", function()
-                    if classicStarted and levelBackgroundHidden and GetMode() == "classic" then
+                    if classicStarted and levelBackgroundHidden and GetMode() ~= "elvui" then
                         ApplyLevelBackground(visual)
                     end
                 end)
@@ -252,6 +258,11 @@ local function PlateAdd(plate)
 	end
 end
 
+-- Native init has finished, but Show has not run yet. Reuse the same setup.
+function module:PrepareNativeNameplate(plate)
+    if classicStarted and GetMode() ~= "elvui" then PlateAdd(plate) end
+end
+
 local function PlatesScan(...)
 	for index = 1, select("#", ...) do
 		local frame = select(index, ...)
@@ -269,7 +280,7 @@ end
 local childCount = 0
 local function WorldFrameOnUpdate()
 	local self = WorldFrame
-	if GetMode() ~= "classic" then
+	if GetMode() == "elvui" then
 		return
 	end
 	local newChildCount = self:GetNumChildren()
@@ -277,6 +288,9 @@ local function WorldFrameOnUpdate()
 		childCount = newChildCount
 		PlatesScan(WorldFrameGetChildren(self))
 	end
+    if GetMode() == "legion" and module.UpdateLegionPlate then
+        for plate, visual in pairs(PlatesVisible) do module:UpdateLegionPlate(plate, visual) end
+    end
     -- C++ updates bypass Lua hooks. Keep the selected texture on visible plates.
     if levelBackgroundHidden then
         for _, visual in pairs(PlatesVisible) do ApplyLevelBackground(visual) end
@@ -347,11 +361,11 @@ end
 
 function module:ApplyNameplateScale()
     local db = GetDB()
-    if not db or db.enabled == false or GetMode() ~= "classic" then
+    if not db or db.enabled == false or GetMode() == "elvui" then
         self:StopNameplateScale()
         return
     end
-    levelBackgroundHidden = db.classicLevelBackground == "hide"
+    levelBackgroundHidden = GetMode() == "classic" and db.classicLevelBackground == "hide"
     InCombat = InCombatLockdown()
     events:RegisterEvent("PLAYER_REGEN_DISABLED")
     events:RegisterEvent("PLAYER_REGEN_ENABLED")

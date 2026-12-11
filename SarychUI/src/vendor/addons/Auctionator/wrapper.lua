@@ -39,6 +39,7 @@ end
 
 local function ApplyAuctionatorRuntime(enable)
 	AuctionatorEnabled = enable and true or false
+	if SarychUI_SetAuctionatorRuntimeEvents then SarychUI_SetAuctionatorRuntimeEvents(AuctionatorEnabled) end
 	if enable then
 		if Atr_OnLoad then
 			Atr_OnLoad()

@@ -3,7 +3,6 @@
 local format = string.format
 
 local moduleName = "health_indicators"
-local ENP_ADDON = "ElvUI_NamePlates"
 local L = SarychUI.L
 
 local module = SarychUI:GetModule(moduleName)
@@ -15,6 +14,18 @@ local function DB()
 	end
 	local profile = SarychUI.db and SarychUI.db.profile
 	return profile and profile.modules and profile.modules[moduleName]
+end
+
+local function IsModuleEnabled()
+	local db = DB()
+	return db and db.enabled ~= false
+end
+
+-- Match the shared extended-mode opt-in; no visible plate is required.
+function module:IsAutolosSettingsAvailable()
+	local compat = SarychUI.Compatibility
+	return IsModuleEnabled() and compat and compat.IsAwesomeWotlkEnabled
+		and compat:IsAwesomeWotlkEnabled() or false
 end
 
 local function ShowReloadPopup(onCancel, text)
@@ -44,10 +55,11 @@ end
 
 local function GetProfileModeLabel()
 	local mode = module.GetAutolosProfileMode and module:GetAutolosProfileMode() or "classic"
+	if mode == "legion" then return SarychUI:T("ui.action_bars.blizzard_interface") .. " (Legion)" end
 	if mode == "elvui" then
 		return L and (L["ElvUI Nameplates"] or SarychUI:T("ui.options_e75dd9a064")) or SarychUI:T("ui.options_e75dd9a064")
 	end
-	return L and (L["Classic WoW Nameplates"] or SarychUI:T("ui.options_0c9679e136")) or SarychUI:T("ui.options_0c9679e136")
+	return SarychUI:T("ui.action_bars.blizzard_interface")
 end
 
 local function ProfileModeInfoText()
@@ -96,6 +108,17 @@ local function ApplyAutolosAndNotify()
 	end
 end
 
+local function SyncNameplateControls()
+	if SarychUI and SarychUI.SyncOpenOptionsValues then
+		SarychUI:SyncOpenOptionsValues()
+	end
+end
+
+local function RefreshDistancePreview()
+	local preview = SarychUI and SarychUI.NameplateDistancePreview
+	if preview and preview.RefreshAll then preview:RefreshAll() end
+end
+
 local function ApplyAutolosTextStyle()
 	if module.ApplyAutolosTextStyle then
 		module:ApplyAutolosTextStyle()
@@ -126,15 +149,31 @@ local function ApplyAutolosFull()
 	end
 end
 
+function module:ConfirmResetAutolosProfile()
+	if not self:IsAutolosSettingsAvailable() or not self:IsAutolosEnabled()
+		or not SarychUI.ShowReloadPopup then return end
+	local db = SarychUI.db.profile.addons.autolos
+	local mode = self:GetAutolosProfileMode()
+	local message = format(SarychUI:T("ui.nameplates.distance_reset_confirm"), GetProfileModeLabel())
+	SarychUI:ShowReloadPopup(message, nil, function()
+		-- Keep the confirmation bound to the profile and renderer it opened for.
+		if not self:IsAutolosSettingsAvailable() or not self:IsAutolosEnabled() then return end
+		if SarychUI.db.profile.addons.autolos ~= db then return end
+		if not self:ResetAutolosProfile(mode) then return end
+		local preview = SarychUI.NameplateDistancePreview
+		if preview and preview.ClearLiveValue then preview:ClearLiveValue() end
+		RefreshDistancePreview()
+		SyncNameplateControls()
+		ApplyAutolosAndNotify()
+	end)
+end
+
 local function OnDistanceSetting(key, value, applyFn)
 	local preview = SarychUI.NameplateDistancePreview
 	local dragging = SarychUI and SarychUI.IsOptionsSliderDragging and SarychUI.IsOptionsSliderDragging()
 	if preview and not dragging then
 		if preview.ClearLiveValue then
 			preview:ClearLiveValue(key)
-		end
-		if preview.SetActiveKey then
-			preview:SetActiveKey(key)
 		end
 	end
 	if applyFn then
@@ -148,13 +187,41 @@ local function OnDistanceSetting(key, value, applyFn)
 	end
 end
 
-local function IsModuleEnabled()
+-- The module lifecycle applies nameplates, distance and the remaining runtime
+-- settings. Resolve ownership once, then let the shared options wrapper rebuild
+-- the tabs after the switch has settled.
+local function SetModuleEnabled(value)
 	local db = DB()
-	return db and db.enabled ~= false
+	if not db then return end
+	value = value and true or false
+	if (db.enabled ~= false) == value then return end
+
+	local preferredMode = db.nameplateMode or GetCurrentNameplateMode()
+	if preferredMode ~= "elvui" and preferredMode ~= "classic" and preferredMode ~= "legion" then
+		preferredMode = "elvui"
+	end
+	db.nameplateMode = preferredMode
+	db.enabled = value
+	SyncNameplateControls()
+	if SarychUI.ResolveFeatureConflicts then
+		SarychUI:ResolveFeatureConflicts()
+	end
+	if value then
+		SarychUI:EnableModule(moduleName)
+	else
+		SarychUI:DisableModule(moduleName)
+	end
+end
+
+local function RefreshModuleOptions()
+	if SarychUI.OptionsCore and SarychUI.OptionsCore.ScheduleSmartRefresh then
+		SarychUI.OptionsCore:ScheduleSmartRefresh(true)
+	end
+	ApplyAutolosAndNotify()
 end
 
 function module:GetOptions()
-	return {
+	local options = {
 		type = "group",
 		name = "|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates:20:20:0:0:256:128:0:38:45:81|t " .. (L and (L["Health Indicators"] or SarychUI:T("ui.options_eebe535d96")) or SarychUI:T("ui.options_eebe535d96")),
 		desc = L and (L["Health Indicators Desc"] or SarychUI:T("ui.options_0ad35c3fa3")) or SarychUI:T("ui.options_0ad35c3fa3"),
@@ -177,54 +244,13 @@ function module:GetOptions()
 							return IsModuleEnabled()
 						end,
 						set = function(_, value)
-							local db = DB()
-							if not db then return end
-							local previousEnabled = db.enabled ~= false
-							local preferredMode = db.nameplateMode or GetCurrentNameplateMode()
 							value = value and true or false
-							if previousEnabled == value then return end
-
-							db.enabled = value
-							if value then
-								local restoreMode = preferredMode
-								if restoreMode ~= "elvui" and restoreMode ~= "classic" then
-									restoreMode = "elvui"
-								end
-								db.nameplateMode = restoreMode
-								ApplyNameplateMode(restoreMode)
-								if SarychUI.EnableModule then
-									SarychUI:EnableModule(moduleName)
-								end
-								ApplyAutolosLayout()
-								ApplyAutolosAndNotify()
-								ShowReloadPopup(function()
-									db.enabled = false
-									SetElvUINamePlatesRuntime(false)
-									if SarychUI.DisableModule then
-										SarychUI:DisableModule(moduleName)
-									end
-									ApplyAutolosLayout()
-									ApplyAutolosAndNotify()
-								end, SarychUI:T("ui.options_9a544d2a7b"))
-							else
-								-- Keep preferred mode in db; force classic runtime until re-enabled.
-								db.nameplateMode = preferredMode
-								SetElvUINamePlatesRuntime(false)
-								if SarychUI.DisableModule then
-									SarychUI:DisableModule(moduleName)
-								end
-								ApplyAutolosLayout()
-								ApplyAutolosAndNotify()
-								ShowReloadPopup(function()
-									db.enabled = true
-									ApplyNameplateMode(preferredMode)
-									if SarychUI.EnableModule then
-										SarychUI:EnableModule(moduleName)
-									end
-									ApplyAutolosLayout()
-									ApplyAutolosAndNotify()
-								end, SarychUI:T("ui.options_17e939dbc8"))
-							end
+							if IsModuleEnabled() == value then return end
+							SetModuleEnabled(value)
+							ShowReloadPopup(function()
+								SetModuleEnabled(not value)
+								RefreshModuleOptions()
+							end, SarychUI:T(value and "ui.options_9a544d2a7b" or "ui.options_17e939dbc8"))
 						end,
 					},
 
@@ -241,7 +267,8 @@ function module:GetOptions()
 								desc = L and (L["Health Indicator Type Desc"] or SarychUI:T("ui.options_f38223b85d")) or SarychUI:T("ui.options_f38223b85d"),
 								order = 1,
 								values = {
-									classic = L and (L["Classic WoW Nameplates"] or SarychUI:T("ui.options_0c9679e136")) or SarychUI:T("ui.options_0c9679e136"),
+									legion = "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. " (Legion)|r",
+                                    classic = "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. "|r",
 									elvui = L and (L["ElvUI Nameplates"] or SarychUI:T("ui.options_e75dd9a064")) or SarychUI:T("ui.options_e75dd9a064"),
 								},
 								get = function()
@@ -284,6 +311,7 @@ function module:GetOptions()
 					modeHint = {
 						type = "description",
 						name = "ui.nameplates.mode_reload_hint",
+						suiWarningCursor = true,
 						order = 2.5,
 						width = "full",
 					},
@@ -321,7 +349,7 @@ function module:GetOptions()
                                 order = 3,
                                 inline = true,
                                 hidden = function()
-                                    return GetCurrentNameplateMode() ~= "classic"
+                                    return GetCurrentNameplateMode() == "elvui" or GetCurrentNameplateMode() == "legion"
                                 end,
                                 args = {
                                     scale = {
@@ -339,7 +367,7 @@ function module:GetOptions()
                                                 return module:GetNameplateScale()
                                             end
                                             local db = DB()
-                                            return (db and db.scale) or 1
+                                            return (db and db.scale) or .85
                                         end,
                                         set = function(_, value)
                                             local db = DB()
@@ -348,6 +376,7 @@ function module:GetOptions()
                                             if module.ApplyNameplateScale then
                                                 module:ApplyNameplateScale()
                                             end
+											if SarychUI.NameplateDistancePreview then SarychUI.NameplateDistancePreview:RefreshAll() end
                                         end,
                                     },
                                 },
@@ -382,7 +411,9 @@ function module:GetOptions()
                                         set = function(_, value)
                                             local db = DB(); if not db then return end
                                             db.friendlyClassNames = value and true or false
+											SyncNameplateControls()
                                             module:RefreshFriendlyClassNames()
+											if SarychUI.NameplateDistancePreview then SarychUI.NameplateDistancePreview:RefreshAll() end
                                         end,
                                     },
                                 },
@@ -408,18 +439,6 @@ function module:GetOptions()
 					return not IsModuleEnabled()
 				end,
 				args = {
-					dllStatus = {
-						type = "description",
-						name = function()
-							local compat = SarychUI.Compatibility
-							if compat and compat.FormatDllStatusLine then
-								return compat:FormatDllStatusLine({ id = "nameplate_range", label = "nameplate_range.dll" })
-							end
-							return SarychUI:T("ui.options_aa79e26801")
-						end,
-						order = 0,
-						width = "full",
-					},
 					enableAutolos = {
 						type = "toggle",
 						name = L and (L["Nameplate Distance"] or SarychUI:T("ui.options_1bdc369057")) or SarychUI:T("ui.options_1bdc369057"),
@@ -431,39 +450,11 @@ function module:GetOptions()
 							return module:IsAutolosEnabled()
 						end,
 						set = function(_, value)
+							if not module:IsAutolosSettingsAvailable() then return end
 							module:SetAutolosEnabled(value)
+							SyncNameplateControls()
 							ApplyAutolosFull()
 							ApplyAutolosAndNotify()
-						end,
-					},
-
-					totemSupport = {
-						type = "toggle",
-						name = "ui.enable_totem_support_c9a57b38",
-						desc = "ui.for_elvui_totems_shown_as_an_icon_no_hp_bar_plac_b5af2a7f",
-						order = 1.5,
-						width = "full",
-						hidden = function()
-							return not module:IsAutolosEnabled() or not IsElvUIAutolosMode()
-						end,
-						get = function()
-							return GetAutolosProfile().totemSupport == true
-						end,
-						set = function(_, value)
-							GetAutolosProfile().totemSupport = value and true or false
-							OnDistanceSetting("totemSupport", value, ApplyAutolosLayout)
-						end,
-					},
-
-					layoutPreview = {
-						type = "description",
-						name = " ",
-						order = 2,
-						width = "full",
-						suiDistancePreview = true,
-						suiDistancePreviewNotice = ProfileModeInfoText,
-						hidden = function()
-							return not module:IsAutolosEnabled()
 						end,
 					},
 
@@ -484,9 +475,6 @@ function module:GetOptions()
 								order = 1,
 								width = "full",
 								suiFullRow = true,
-								hidden = function()
-									return not IsElvUIAutolosMode()
-								end,
 								get = function()
 									return GetAutolosProfile().anchorToName == true
 								end,
@@ -504,6 +492,7 @@ function module:GetOptions()
 								max = 200,
 								step = 1,
 								suiPreviewKey = "offsetX",
+								hidden = function() return GetAutolosProfile().anchorToName == true end,
 								get = function()
 									return GetAutolosProfile().offsetX or -95
 								end,
@@ -521,6 +510,7 @@ function module:GetOptions()
 								max = 100,
 								step = 1,
 								suiPreviewKey = "offsetY",
+								hidden = function() return GetAutolosProfile().anchorToName == true end,
 								get = function()
 									return GetAutolosProfile().offsetY or -9
 								end,
@@ -650,4 +640,310 @@ function module:GetOptions()
 			},
 		},
 	}
+	local distance = options.args.distance
+	local classic = options.args.classicSettings
+	local elvui = options.args.elvuiSettings
+	local appearance = classic.args.appearance
+	local scaleBox = appearance.args.scaleBox
+	scaleBox.name = "ui.nameplates.change_scale"
+	scaleBox.args.enabled = {
+		type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+		get = function() local db = DB(); return db and db.classicScaleEnabled ~= false end,
+		set = function(_, value)
+			local db = DB(); if not db then return end
+			db.classicScaleEnabled = value and true or false
+			SyncNameplateControls()
+			module:ApplyNameplateScale()
+			RefreshDistancePreview()
+			ApplyAutolosAndNotify()
+		end,
+	}
+	scaleBox.suiBodyDisabled = function() local db = DB(); return db and db.classicScaleEnabled == false end
+	scaleBox.suiLiveBodyDisabled = true
+	scaleBox.args.scale.disabled = scaleBox.suiBodyDisabled
+	scaleBox.args.scale.suiFadeDisabledRow = true
+	scaleBox.suiTitleAccent = true
+	scaleBox.args.scale.name = "ui.nameplates.indicator_size"
+	local levelBox = appearance.args.levelBackgroundBox
+	levelBox.name = "ui.nameplates.hide_level_background"
+	levelBox.args = {
+		enabled = {
+			type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+			get = function() local db = DB(); return db and db.classicLevelBackground == "hide" end,
+			set = function(_, value)
+				local db = DB(); if not db then return end
+				db.classicLevelBackground = value and "hide" or "show"
+				SyncNameplateControls()
+				module:ApplyNameplateScale()
+				RefreshDistancePreview()
+				ApplyAutolosAndNotify()
+			end,
+		},
+	}
+	levelBox.suiTitleAccent = true
+	local namesBox = appearance.args.friendlyNames
+	namesBox.name = "ui.nameplates.friendly_class_name_colors"
+	namesBox.args.enabled = namesBox.args.classColor
+	namesBox.args.enabled.name = "ui.enable_a54eaf37"
+	namesBox.args.classColor = nil
+	namesBox.suiTitleAccent = true
+	if GetCurrentNameplateMode() == "elvui" then
+		local function ElvNameDB()
+			local pack = _G.SarychUI_ElvUI_NamePlates
+			local engine = pack and pack[1]
+			local np = engine and engine:GetModule("NamePlates", true)
+			local db = engine and engine.db and engine.db.nameplates or np and np.db
+			return db and db.units and db.units.FRIENDLY_PLAYER and db.units.FRIENDLY_PLAYER.name, np
+		end
+		namesBox.args.enabled.get = function()
+			local db = ElvNameDB(); return db and db.useClassColor == true
+		end
+		namesBox.args.enabled.set = function(_, value)
+			local db, np = ElvNameDB(); if not db then return end
+			db.useClassColor = value and true or false
+			if np and np.ConfigureAll then np:ConfigureAll() end
+			SyncNameplateControls()
+			RefreshDistancePreview()
+		end
+	end
+	local openElvuiSettings = {}
+	for key, value in pairs(options.args.general.args.typeRow.args.openElvUISettings) do
+		openElvuiSettings[key] = value
+	end
+	openElvuiSettings.width = "full"
+	openElvuiSettings.name = function() return SarychUI:T("ui.settings_985b5e0f") .. " ElvUI" end
+	local settings = {
+		type = "group", name = "ui.settings_985b5e0f", order = 1.5,
+		childGroups = "tree", suiTwoPane = true, suiListSort = "order",
+		suiTitleAccent = true, suiShowEnabledState = true,
+		disabled = function() return not IsModuleEnabled() end,
+		args = {
+			elvuiConfig = {
+				type = "group", name = openElvuiSettings.name, order = 2.5,
+				suiDetailTitle = "", suiHideDetailTitle = true, suiBorderless = true,
+				hidden = function() return GetCurrentNameplateMode() ~= "elvui" end,
+				args = {openSettings = openElvuiSettings},
+			},
+			scaleBox = scaleBox,
+			levelBackgroundBox = levelBox,
+			friendlyNames = namesBox,
+			totems = classic.args.totems,
+			pets = classic.args.pets,
+		},
+	}
+	scaleBox.inline = nil; scaleBox.order = 1
+	levelBox.inline = nil; levelBox.order = 2
+	namesBox.inline = nil; namesBox.order = 3
+	settings.args.totems.order = 4
+	settings.args.pets.order = 5
+	if module.GetLegionOptions then settings.args.legion = module:GetLegionOptions() end
+	local totemOptions = GetCurrentNameplateMode() == "elvui"
+		and elvui.args.totems.args.totems or classic.args.totems.args.totems or {args = {}}
+	local petOptions = GetCurrentNameplateMode() == "elvui"
+		and elvui.args.pets.args.summonedCreatures or classic.args.pets.args.summonedCreatures or {args = {}}
+	settings.args.totems.args = totemOptions.args
+	settings.args.pets.args = petOptions.args
+	local totemDisplay = settings.args.totems.args.display
+	local petDisplay = settings.args.pets.args.display
+	settings.args.totems.args.display = nil
+	settings.args.pets.args.display = nil
+	for _, display in pairs({totemDisplay, petDisplay}) do
+		display.name = ""
+		display.values = {
+			plates = GetCurrentNameplateMode() == "legion" and "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. " (Legion)|r" or "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. "|r",
+			icons = "ui.nameplates.totem_icons", __order = {"plates", "icons"},
+		}
+	end
+	settings.args.totems.suiTitleAccent = true
+	settings.args.pets.suiTitleAccent = true
+	settings.args.totems.args.enabled = {
+		type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+		get = function() local db = DB(); return db and db.totemSettingsEnabled ~= false end,
+		set = function(_, value)
+			local db = DB(); if not db then return end
+			db.totemSettingsEnabled = value and true or false
+			SyncNameplateControls()
+			module:RefreshTotems()
+			if _G.sarPlatesAuras_Rerender then _G.sarPlatesAuras_Rerender() end
+			RefreshDistancePreview()
+			ApplyAutolosAndNotify()
+		end,
+	}
+	settings.args.totems.suiBodyDisabled = function() local db = DB(); return db and db.totemSettingsEnabled == false end
+	settings.args.totems.suiLiveBodyDisabled = true
+	settings.args.pets.args.enabled = {
+		type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+		get = function() local db = DB(); return db and db.petSettingsEnabled ~= false end,
+		set = function(_, value)
+			local db = DB(); if not db then return end
+			db.petSettingsEnabled = value and true or false
+			SyncNameplateControls()
+			module:RefreshPetIcons()
+			RefreshDistancePreview()
+			ApplyAutolosAndNotify()
+		end,
+	}
+	settings.args.pets.suiBodyDisabled = function() local db = DB(); return db and db.petSettingsEnabled == false end
+	settings.args.pets.suiLiveBodyDisabled = true
+	local function AddDetailTabs(page, display, additionalKeys)
+		local args = page.args
+		local displayArgs = {display = display, selection = args.selection}
+		local additionalArgs = {}
+		for _, key in ipairs(additionalKeys) do
+			additionalArgs[key] = args[key]
+		end
+		page.childGroups = "tab"
+		page.args = {
+			enabled = args.enabled,
+			displayTab = {type = "group", name = "ui.display_205c4b9e", order = 1, args = displayArgs},
+			additionalTab = {
+				type = "group", name = "ui.extra_d51dd676", order = 2,
+				args = {
+					iconOptionsBox = {
+						type = "group", name = "", inline = true, order = 1,
+						hidden = function() return display.get() ~= "icons" end,
+						args = additionalArgs,
+					},
+				},
+			},
+		}
+	end
+	AddDetailTabs(settings.args.totems, totemDisplay, {"tremorAnimation", "cleansingAnimation"})
+	AddDetailTabs(settings.args.pets, petDisplay, {"castbars", "targetPlate", "lifetime"})
+	local function IconScaleBox(profileKey, enabledKey, kind, apply)
+		local function ScaleDB()
+			return module.GetIconScaleConfig and module:GetIconScaleConfig(kind) or DB()
+		end
+		local function Disabled()
+			local db = ScaleDB()
+			return db and db[enabledKey] == false
+		end
+		local function ApplyScale()
+			apply(module)
+			if module.RefreshElvUIIconScales then module:RefreshElvUIIconScales(kind) end
+			SyncNameplateControls()
+			ApplyAutolosAndNotify()
+		end
+		return {
+			type = "group", name = "ui.nameplates.change_icon_scale", inline = true,
+			order = 10,
+			args = {
+				enabled = {
+					type = "toggle", name = "ui.enable_a54eaf37", order = 1,
+					get = function() local db = ScaleDB(); return db and db[enabledKey] ~= false end,
+					set = function(_, value)
+						local db = ScaleDB(); if not db then return end
+						db[enabledKey] = value and true or false
+						ApplyScale()
+					end,
+				},
+				scale = {
+					type = "range", name = "ui.nameplates.icon_scale_offset",
+					order = 2, min = -0.5, max = 0.5, step = 0.05,
+					hidden = Disabled, disabled = Disabled,
+					get = function()
+						local db = ScaleDB()
+						return math.max(-0.5, math.min(0.5, tonumber(db and db[profileKey]) or 0))
+					end,
+					set = function(_, value)
+						local db = ScaleDB(); if not db then return end
+						db[profileKey] = math.max(-0.5, math.min(0.5, tonumber(value) or 0))
+						ApplyScale()
+					end,
+				},
+			},
+		}
+	end
+	settings.args.totems.args.additionalTab.args.iconScaleBox = IconScaleBox(
+		"totemIconScaleOffset", "totemIconScaleEnabled", "totem", module.RefreshTotems)
+	settings.args.pets.args.additionalTab.args.iconScaleBox = IconScaleBox(
+		"petIconScaleOffset", "petIconScaleEnabled", "pet", module.RefreshPetIcons)
+	local function GuardBodyControls(page, args)
+		for key, control in pairs(args) do
+			if key ~= "enabled" and type(control) == "table" then
+				if control.type == "group" and control.suiToggleSelect then
+					local previous = control.disabled
+					control.disabled = function(...)
+						if page.suiBodyDisabled() then return true end
+						if type(previous) == "function" then return previous(...) end
+						return previous or false
+					end
+				elseif control.type == "group" and control.args then
+					GuardBodyControls(page, control.args)
+				elseif control.type then
+					local previous = control.disabled
+					control.disabled = function(...)
+						if page.suiBodyDisabled() then return true end
+						if type(previous) == "function" then return previous(...) end
+						return previous or false
+					end
+					control.suiFadeDisabledRow = true
+				end
+			end
+		end
+	end
+	GuardBodyControls(settings.args.totems, settings.args.totems.args)
+	GuardBodyControls(settings.args.pets, settings.args.pets.args)
+	options.args.classicSettings = nil
+	options.args.elvuiSettings = nil
+	options.args.settings = settings
+	local enabled = distance.args.enableAutolos
+	enabled.name = "ui.enable_a54eaf37"
+	distance.args.enableAutolos = nil
+	distance.args.enabled = enabled
+	distance.suiTabBarExtra = {
+		type = "execute", name = "ui.common.reset",
+		suiButtonStyle = { fitTextWidth = true, paddingX = 8, compact = true },
+		func = function() module:ConfirmResetAutolosProfile() end,
+		disabled = function() return not module:IsAutolosSettingsAvailable() or not module:IsAutolosEnabled() end,
+	}
+	distance.args.totemSupport = nil
+	distance.args.distancePosition.hidden = nil
+	distance.args.distanceSettings.hidden = nil
+	distance.suiTitleAccent = true
+	distance.suiBodyDisabled = function() return not module:IsAutolosSettingsAvailable() or not module:IsAutolosEnabled() end
+	distance.suiLiveBodyDisabled = true
+	distance.order = 0
+	distance.name = function()
+		return "|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates:20:20:0:0:256:128:0:38:45:81|t " .. SarychUI:T("ui.options_2ab5f13e2e")
+	end
+	distance.suiClientModeNote = true
+	distance.suiDetailTitleHighlight = true
+	enabled.disabled = function() return not module:IsAutolosSettingsAvailable() end
+	GuardBodyControls(distance, distance.args)
+	local function GuardDistanceWrites(args)
+		for key, control in pairs(args) do
+			if key ~= "enabled" and type(control) == "table" then
+				if control.args then GuardDistanceWrites(control.args) end
+				for _, action in ipairs({"set", "func"}) do
+					local previous = control[action]
+					if type(previous) == "function" then
+						control[action] = function(...)
+							if distance.suiBodyDisabled() then
+								local preview = SarychUI.NameplateDistancePreview
+								if control.suiPreviewKey and preview and preview.ClearLiveValue then
+									preview:ClearLiveValue(control.suiPreviewKey)
+									if preview.RefreshAll then preview:RefreshAll() end
+								end
+								return
+							end
+							return previous(...)
+						end
+					end
+				end
+			end
+		end
+	end
+	GuardDistanceWrites(distance.args)
+	settings.args.distance = distance
+	settings.args.gcd = module.GetGCDOptions and module:GetGCDOptions()
+	settings.args.combo = module.GetNameplateComboOptions and module:GetNameplateComboOptions()
+	settings.args.unitFrameLayers = module.GetNameplateLayersOptions and module:GetNameplateLayersOptions()
+	options.args.distance = nil
+	settings.args.layoutPreview = {
+		type = "description", name = " ", order = 0, width = "full",
+		suiDistancePreview = true, suiDistancePreviewNotice = ProfileModeInfoText,
+	}
+	options.args.flexible = module.GetFlexibleNameplateOptions and module:GetFlexibleNameplateOptions()
+	return options
 end

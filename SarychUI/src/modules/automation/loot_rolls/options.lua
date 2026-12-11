@@ -16,13 +16,15 @@ end
 
 function feature:GetOptions()
     local general = {
-        quality = { type = "select", name = "ui.text_93adcfb1", order = 1,
+        qualityBox = { type = "group", name = "ui.automation.choose_quality", inline = true, order = 1, args = {
+        quality = { type = "select", name = "", order = 1, width = "full",
             values = { __order = { 2, 3, 4 },
                 [2] = "|cff1eff00" .. SarychUI:T("ui.options_5e429287e7") .. "|r",
                 [3] = "|cff0070dd" .. SarychUI:T("ui.options_359312f824") .. "|r",
                 [4] = "|cffa335ee" .. SarychUI:T("ui.options_d128a802a7") .. "|r" },
             get = function() return quality end,
             set = function(_, value) quality = value; Refresh() end },
+        } },
     }
     local fields = {
         { "enabled", SarychUI:T("ui.options_ce8bb52ac4") },
@@ -90,7 +92,6 @@ function feature:GetOptions()
             end)
     end
     general.smart = { type = "group", name = "ui.text_7991228e", inline = true, order = 10, args = smart }
-    general.priority = { type = "description", name = "ui.text_a5c82c15", order = 11 }
 
     local actions = { ignore = SarychUI:T("ui.options_5ec7b0f52b"), need = SarychUI.L["Loot_Need"], greed = SarychUI.L["Loot_Greed"], disenchant = SarychUI.L["Loot_Disenchant"], pass = SarychUI.L["Loot_Pass"] }
     local exceptions = {
@@ -135,13 +136,15 @@ function feature:GetOptions()
         set = function(_, value) feature:SetEnabled(value) end }
     local function Hidden() return not feature:GetDB().lootRollsEnabled end
     local function Tab(name, order, controls)
-        return { type = "group", name = name, order = order, hidden = Hidden, args = controls }
+        return { type = "group", name = name, order = order, hidden = Hidden,
+            suiSidePreview = "LootRollPreview", suiPreviewVariant = "qualities", args = controls }
     end
-    return { type = "group", name = "ui.text_1e18147a", order = 8,
+    return { type = "group",
+        name = "|TInterface\\BUTTONS\\UI-GroupLoot-Dice-Up.blp:16:16:0:0|t " .. SarychUI:T("ui.text_1e18147a"), order = 8,
         childGroups = "tab", suiTopControlsAboveSubtabs = true,
         args = {
-            title = { type = "header", name = "ui.text_b2f73031", order = 0 },
-            enabled = enabled,
+            title = { type = "header", name = "ui.text_b2f73031", order = 0,
+                suiTitleAccent = true, suiHeaderAction = enabled },
             general = Tab(SarychUI:T("ui.main_11355a29"), 2, general),
             exceptions = Tab(SarychUI:T("ui.options_ea65534c79"), 3, exceptions),
         } }

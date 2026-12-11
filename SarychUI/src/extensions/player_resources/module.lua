@@ -9,7 +9,9 @@ SarychUI:RegisterExtension(moduleName, module)
 local _, PLAYER_CLASS = UnitClass("player")
 module.PLAYER_CLASS = PLAYER_CLASS
 
-local BAR_TEX = [[Interface\TargetingFrame\UI-StatusBar]]
+-- Shared Blizzard fill follows both file overrides and native interface styling.
+local BAR_TEX = [[Interface\TargetingFrame\UI-TargetingFrame-BarFill]]
+local LEGION_BAR_TEX = [[Interface\AddOns\SarychUI\media\components\extensions\interface_style\bars\legion\UI-TargetingFrame-BarFill.tga]]
 local BLANK = [[Interface\Buttons\WHITE8X8]]
 
 function module:DB()
@@ -56,11 +58,14 @@ function module:ApplyPoint(frame, sub)
 	if not frame or not t then
 		return
 	end
+	if self.AnchorResourceCompanion and self:AnchorResourceCompanion(frame, sub) then return end
 	frame:ClearAllPoints()
 	frame:SetPoint(t.point or "CENTER", UIParent, t.relativePoint or "CENTER", t.x or 0, t.y or 0)
 end
 
 function module:RegisterDrag(frameId, frame, sub, label)
+	self._resourceFrames = self._resourceFrames or {}
+	if frame then self._resourceFrames[frame] = {id=frameId, sub=sub} end
 	if not SarychUI.DragMode or not frame then
 		return
 	end
@@ -95,6 +100,7 @@ function module:RegisterDrag(frameId, frame, sub, label)
 end
 
 function module:UpdateDrag(frameId, sub)
+	if self.NativeResourcesEnabled and self:NativeResourcesEnabled() then self:StopDrag(frameId); return end
 	if not SarychUI.DragMode then
 		return
 	end
@@ -104,10 +110,10 @@ function module:UpdateDrag(frameId, sub)
 	end
 	-- Панель игрока всегда активна вместе с модулем; остальные — по своему enabled.
 	local featureOn = (sub == "plate") or (t.enabled == 1)
-	-- Панель / щит / руны / тотемы: расположение всегда доступно без отдельного «Включить».
-	local posOn = featureOn and (sub == "plate" or sub == "shield" or sub == "runes" or sub == "totems" or t.positioningEnabled == 1)
-	local showDrag = t.showDragFrame == 1
-	local showGrid = t.showGrid == 1
+	-- The player plate is always editable; companions use their position switch.
+	local posOn = featureOn and (sub == "plate" or t.positioningEnabled == 1)
+	local showDrag = posOn and t.showDragFrame == 1
+	local showGrid = posOn and t.showGrid == 1
 	SarychUI.DragMode:EnableEditMode(frameId, posOn or showDrag, showDrag, showGrid)
 	if posOn or showDrag then
 		SarychUI.DragMode:SetFramePosition(
@@ -127,7 +133,51 @@ function module:StopDrag(frameId)
 	end
 end
 
-function module:MakeBar(parent)
+-- NamePlateFullBorderTemplate / NamePlateSecondaryBarBorderTemplate from
+-- Legion 24920. Each of the three nested outlines receives alpha .8 / 3.
+local function MakeBarBorder(bar, secondary)
+	local textures = {}
+	bar.borderTextures = textures
+	for _, thickness in ipairs({ 2, 1.5, 1 }) do
+		local top = secondary and (2 - thickness) or thickness
+		local function Edge()
+			local texture = bar:CreateTexture(nil, "BACKGROUND", nil, -8)
+			texture:SetTexture(BLANK)
+			texture:SetVertexColor(0, 0, 0, 0.8 / 3)
+			textures[#textures + 1] = texture
+			return texture
+		end
+		local left, right, bottom = Edge(), Edge(), Edge()
+		left:SetWidth(thickness)
+		left:SetPoint("TOPRIGHT", bar, "TOPLEFT", 0, top)
+		left:SetPoint("BOTTOMRIGHT", bar, "BOTTOMLEFT", 0, -thickness)
+		right:SetWidth(thickness)
+		right:SetPoint("TOPLEFT", bar, "TOPRIGHT", 0, top)
+		right:SetPoint("BOTTOMLEFT", bar, "BOTTOMRIGHT", 0, -thickness)
+		bottom:SetHeight(thickness)
+		bottom:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, 0)
+		bottom:SetPoint("TOPRIGHT", bar, "BOTTOMRIGHT", 0, 0)
+		if not secondary then
+			local upper = Edge()
+			upper:SetHeight(thickness)
+			upper:SetPoint("BOTTOMLEFT", bar, "TOPLEFT", 0, 0)
+			upper:SetPoint("BOTTOMRIGHT", bar, "TOPRIGHT", 0, 0)
+		end
+	end
+end
+
+function module:GetBarTexture()
+	local cfg = self:Sub("plate")
+	return cfg and cfg.barTexture == "legion" and LEGION_BAR_TEX or BAR_TEX
+end
+
+function module:ApplyBarTexture(bar)
+	-- Explicit settings refresh: never treat a requested path as proof that the
+	-- client loaded it, or that another layer has not replaced the fill.
+	bar:SetStatusBarTexture(self:GetBarTexture())
+end
+
+function module:MakeBar(parent, secondary)
 	local pool = SarychUI.OptionsPool
 	local bar
 	if pool and pool.records[parent] then
@@ -135,14 +185,15 @@ function module:MakeBar(parent)
 	else
 		bar = CreateFrame("StatusBar", nil, parent)
 	end
-	bar:SetStatusBarTexture(BAR_TEX)
+	self:ApplyBarTexture(bar)
 	bar:SetMinMaxValues(0, 1)
 	bar:SetValue(1)
 	local bg = bar:CreateTexture(nil, "BACKGROUND")
 	bg:SetTexture(BLANK)
 	bg:SetAllPoints()
-	bg:SetVertexColor(0.1, 0.1, 0.1, 0.85)
+	bg:SetVertexColor(0.2, 0.2, 0.2, 0.85)
 	bar.bg = bg
+	MakeBarBorder(bar, secondary)
 	local text = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	text:SetPoint("RIGHT", -2, 0)
 	bar.text = text
@@ -151,12 +202,11 @@ end
 
 function module:SetBarColor(bar, r, g, b)
 	bar:SetStatusBarColor(r, g, b)
-	if bar.bg then
-		bar.bg:SetVertexColor(r * 0.25, g * 0.25, b * 0.25, 0.9)
-	end
 end
 
 function module:PowerRGB(powerType, powerToken)
+	-- ClassNameplateManaBar uses this explicit override in Legion.
+	if powerToken == "MANA" or powerType == 0 then return 0.1, 0.25, 1 end
 	local colors = PowerBarColor
 	local c = colors and ((powerToken and colors[powerToken]) or colors[powerType])
 	if c and c.r then
@@ -205,12 +255,8 @@ function module:Refresh()
 	if self.RefreshShield then
 		self:RefreshShield()
 	end
-	if self.RefreshRunes then
-		self:RefreshRunes()
-	end
-	if self.RefreshTotems then
-		self:RefreshTotems()
-	end
+	if self.ConfigureNativeResources then self:ConfigureNativeResources() end
+	if self.RefreshPersonalAuras then self:RefreshPersonalAuras() end
 end
 
 function module:Enable()
@@ -222,20 +268,30 @@ function module:Enable()
 end
 
 function module:Disable()
+	if self.DisablePersonalAuras then self:DisablePersonalAuras() end
+	if self.DisableComboPoints then self:DisableComboPoints() end
+	if self.DisableNativeRunes then self:DisableNativeRunes() end
 	if self.DisablePlate then
 		self:DisablePlate()
 	end
 	if self.DisableShield then
 		self:DisableShield()
 	end
-	if self.DisableRunes then
-		self:DisableRunes()
-	end
-	if self.DisableTotems then
-		self:DisableTotems()
-	end
+	if self.DisableNativeTotems then self:DisableNativeTotems() end
 end
 
 function module:RefreshConfig()
 	self:Refresh()
+end
+
+-- An explicit reset preset, not a migration of existing saved settings.
+function module:GetBlizzardResourceDefaults()
+	local defaults = CopyTable(SarychUI.defaults.profile.modules.player_resources)
+	local plate = defaults.plate
+	-- Geometry and native offsets come from the current user-approved defaults.
+	plate.healthColorMode, plate.healthColor = "custom", { 0, 1, 0 }
+	plate.showText, plate.showPower, plate.alwaysShow = 0, 1, 0
+	-- Keep the independent static position from defaults when resetting native art.
+	plate.nativeAnchor = 1
+	return defaults
 end

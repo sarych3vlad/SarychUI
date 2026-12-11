@@ -16,7 +16,6 @@ function module:GetItemOwnershipOptions()
             },
             altDetails = {
                 type = "group", name = "", order = 2, inline = true,
-                hidden = function() return module:GetDB().ownerTrackingEnabled == false end,
                 args = {
                     showOnAlt = {
                         type = "toggle", name = "ui.alt_0a202e3b", desc = "ui.alt_b8ac4fd2",

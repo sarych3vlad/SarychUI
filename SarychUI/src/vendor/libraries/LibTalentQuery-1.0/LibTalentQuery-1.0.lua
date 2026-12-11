@@ -27,7 +27,8 @@ Example Usage:
 	end
 ]]
 
-local MAJOR, MINOR = "LibTalentQuery-1.0", 90000 + tonumber(("$Rev: 84 $"):match("(%d+)"))
+-- SUI policy revision: queued background requests share native inspect ownership.
+local MAJOR, MINOR = "LibTalentQuery-1.0", 90085
 
 local lib = LibStub:NewLibrary(MAJOR, MINOR)
 if not lib then return end
@@ -166,6 +167,17 @@ function lib:Query(unit)
 	end
 end
 
+-- Also used by SUI inventory requests while this queue's frame is hidden.
+-- Timeout ownership stays with the library that owns pending talent results.
+function lib:HasPendingInspect(now)
+	if self.inspectResultDispatching then return true end
+	now = now or GetTime()
+	if (not self.lastInspectTime or self.lastInspectTime < now - INSPECTTIMEOUT) then
+		self.lastInspectPending = 0
+	end
+	return (self.lastInspectPending or 0) > 0
+end
+
 -- CheckInspectQueue
 -- Originally, it would wait until no pending NotifyInspect() were expected, and then do it's own.
 -- It was also only bother looking at ready results if it had triggered the Notify for that occasion.
@@ -178,11 +190,7 @@ function lib:CheckInspectQueue()
 		return
 	end
 
-	if (not self.lastInspectTime or self.lastInspectTime < GetTime() - INSPECTTIMEOUT) then
-		self.lastInspectPending = 0
-	end
-
-	if (self.lastInspectPending > 0 or not enteredWorld) then
+	if (self:HasPendingInspect() or not enteredWorld) then
 		return
 	end
 
@@ -203,7 +211,12 @@ function lib:CheckInspectQueue()
 			inspectQueue[name] = nil
 		else
 			if (UnitIsVisible(unit) and UnitIsConnected(unit) and not UnitCanAttack("player", unit) and not UnitCanAttack(unit, "player") and CanInspect(unit) and UnitClass(unit)) then
-				NotifyInspect(unit)
+				local inspection = SarychUI and SarychUI.Inspection
+				if inspection then
+					if not inspection:Request(unit, 1, guid) then return end
+				else
+					NotifyInspect(unit)
+				end
 				break
 			else
 				garbageQueue[name] = guid	-- Not available, throw into secondary queue and continue
@@ -229,10 +242,11 @@ end
 if not lib.NotifyInspect then -- don't hook twice
 	hooksecurefunc("NotifyInspect", function(...) return lib:NotifyInspect(...) end)
 end
-function lib:NotifyInspect(unit)
+local function NotifyInspectBody(self, unit)
 	if (not (UnitExists(unit) and UnitIsVisible(unit) and UnitIsConnected(unit) and CheckInteractDistance(unit, 4))) then
 		return
 	end
+	self.inspectSerial = (self.inspectSerial or 0) + 1
 	self.lastInspectUnit = unit
 	self.lastInspectGUID = UnitGUID(unit)
 	self.lastInspectTime = GetTime()
@@ -241,6 +255,8 @@ function lib:NotifyInspect(unit)
 	local isnotplayer = not UnitIsUnit("player", unit)
 	self.lastInspectTree = GetTalentTabInfo(1, isnotplayer)		-- Talent tree names are available immediately
 end
+
+lib.NotifyInspect = NotifyInspectBody
 
 -- Reset
 function lib:Reset()
@@ -258,6 +274,7 @@ function lib:INSPECT_TALENT_READY()
 
 	-- Results are valid only when we have received as many events as we have posted notifies
 	if (self.lastInspectName and self.lastInspectPending == 0) then
+		local inspectSerial = self.inspectSerial
 		-- Check unit ID is still pointing to same actual unit
 		if (UnitGUID(self.lastInspectUnit) == self.lastInspectGUID) then
 			local guid = inspectQueue[self.lastInspectName]
@@ -292,21 +309,23 @@ function lib:INSPECT_TALENT_READY()
 			local tree2, _, spent2 = GetTalentTabInfo(2, isnotplayer, nil, group)
 			local tree3, _, spent3 = GetTalentTabInfo(3, isnotplayer, nil, group)
 			if ((spent1 or 0) + (spent2 or 0) + (spent3 or 0) > 0) then
-				if (guid) then
-					-- It was in our queue
-					self.events:Fire("TalentQuery_Ready", name, realm, self.lastInspectUnit)
-				else
-					-- Also notify of non-expected ones, as it's entirely useful to refresh them if they're there
-					-- It is up to the receiving applicating to determine whether they want to receive the information
-					self.events:Fire("TalentQuery_Ready_Outsider", name, realm, self.lastInspectUnit)
-				end
+				-- Result callbacks share native state with the next request. Do not
+				-- let background consumers start another inspect before finalization.
+				local wasDispatching = self.inspectResultDispatching
+				self.inspectResultDispatching = true
+				local readyEvent = guid and "TalentQuery_Ready" or "TalentQuery_Ready_Outsider"
+				local ok, err = pcall(self.events.Fire, self.events, readyEvent, name, realm, self.lastInspectUnit)
+				self.inspectResultDispatching = wasDispatching
+				if not ok then error(err, 0) end
 			else
 				-- Tree came back with zero points spent, probably an issue while logging in
 				garbageQueue[self.lastInspectName] = guid
 			end
 		end
 
-		self:Reset()
+		-- A callback may explicitly start a manual native inspect. Preserve its
+		-- new ownership instead of resetting it with the completed old result.
+		if self.inspectSerial == inspectSerial then self:Reset() end
 		self:CheckInspectQueue()
 	end
 end

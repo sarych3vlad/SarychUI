@@ -18,6 +18,27 @@ local RESIZE_VERTICAL_OUTSETS = 7;
 function CompactRaidFrameManager_OnLoad(self)
     self.container = CompactRaidFrameContainer;
     self.container:SetParent(self);
+    -- Keep the control panel independent of the protected raid-frame manager.
+    -- Its buttons can then be shown in combat without moving unit frames.
+    self.displayFrame:SetParent(UIParent);
+    -- Reparenting must not lift the panel above the LOW-strata manager tab.
+    self.displayFrame:SetFrameStrata(self:GetFrameStrata());
+    self.toggleButton:SetFrameLevel(self.displayFrame:GetFrameLevel() + 10);
+    self.displayFrame:ClearAllPoints();
+    self.displayFrame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -7, -140);
+    self.displayFrame:SetSize(self:GetSize());
+    self.displayFrame.combatBackground = self.displayFrame:CreateTexture(nil, "BACKGROUND");
+    self.displayFrame.combatBackground:SetAllPoints();
+    self.displayFrame.combatBackground:SetTexture("Interface\\Tooltips\\UI-Tooltip-Background");
+    self.displayFrame.combatBackground:SetVertexColor(0.08, 0.08, 0.08, 0.96);
+    self.displayFrame.combatBackground:Hide();
+    self:HookScript("OnHide", function(manager) manager.displayFrame:Hide() end);
+    self:HookScript("OnShow", function(manager)
+        local db = SarychUI.db and SarychUI.db.profile.modules.group_frames;
+        if not manager.collapsed and (not db or db.showQuickControls ~= false) then
+            manager.displayFrame:Show();
+        end
+    end);
 
     self:RegisterEvent("DISPLAY_SIZE_CHANGED");
     self:RegisterEvent("UI_SCALE_CHANGED");
@@ -57,6 +78,8 @@ function CompactRaidFrameManager_OnEvent(self, event, ...)
     end
 
     if ( event == "PLAYER_REGEN_ENABLED" ) then
+        if self.collapsed then CompactRaidFrameManager_Collapse(self)
+        else CompactRaidFrameManager_Expand(self) end
         CompactRaidFrameManager_UpdateShown(self);
         CompactRaidFrameManager_UpdateDisplayCounts(self);
         CompactRaidFrameManager_UpdateOptionsFlowContainer(self);
@@ -118,12 +141,17 @@ function CompactRaidFrameManagerDisplayFrameProfileSelector_OnClick(self)
 end
 
 function CompactRaidFrameManager_UpdateShown(self)
-    if CompactRaidFrameEnabled == false then self:Hide(); return end
+    if CompactRaidFrameEnabled == false then
+        self:Hide();
+        self.displayFrame:Hide();
+        return;
+    end
     local testModule = SarychUI and SarychUI.modules and SarychUI.modules.group_frames;
     if ( SarychUI.Compat.GetDisplayedAllyFrames() or (testModule and testModule.testCount) ) then
         self:Show();
     else
         self:Hide();
+        self.displayFrame:Hide();
     end
     CompactRaidFrameManager_UpdateOptionsFlowContainer(self);
     CompactRaidFrameManager_UpdateContainerVisibility();
@@ -147,20 +175,35 @@ end
 
 function CompactRaidFrameManager_Expand(self)
     self.collapsed = false;
-    self:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -7, -140);
+    if not InCombatLockdown() then
+        self:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -7, -140);
+    else
+        self:RegisterEvent("PLAYER_REGEN_ENABLED");
+    end
     self.displayFrame:Show();
+    if InCombatLockdown() and self:GetLeft() and self:GetLeft() < -100 then
+        self.displayFrame.combatBackground:Show();
+    else
+        self.displayFrame.combatBackground:Hide();
+    end
     self.toggleButton:GetNormalTexture():SetTexCoord(0.5, 1, 0, 1);
 end
 
 function CompactRaidFrameManager_Collapse(self)
     self.collapsed = true;
-    self:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -182, -140);
+    if not InCombatLockdown() then
+        self:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -182, -140);
+    else
+        self:RegisterEvent("PLAYER_REGEN_ENABLED");
+    end
     self.displayFrame:Hide();
+    self.displayFrame.combatBackground:Hide();
     self.toggleButton:GetNormalTexture():SetTexCoord(0, 0.5, 0, 1);
 end
 
 function CompactRaidFrameManager_UpdateOptionsFlowContainer(self)
     local container = self.displayFrame.optionsFlowContainer;
+    local groupModule = SarychUI.modules and SarychUI.modules.group_frames;
 
     FlowContainer_RemoveAllObjects(container);
     FlowContainer_PauseUpdates(container);
@@ -172,7 +215,8 @@ function CompactRaidFrameManager_UpdateOptionsFlowContainer(self)
         self.displayFrame.profileSelector:Hide();
     end
 
-    if ( SarychUI.Compat.IsInRaid() ) then
+    if ( SarychUI.Compat.IsInRaid() or (groupModule and groupModule.testCount
+        and CUF_CVar and CUF_CVar:GetCVarBool("useCompactPartyFrames")) ) then
         FlowContainer_AddObject(container, self.displayFrame.filterOptions);
         self.displayFrame.filterOptions:Show();
     else
@@ -184,6 +228,14 @@ function CompactRaidFrameManager_UpdateOptionsFlowContainer(self)
         self.displayFrame.raidMarkers:Show();
     else
         self.displayFrame.raidMarkers:Hide();
+    end
+
+    if ( SarychUI.Compat.GetDisplayedAllyFrames() or (groupModule and groupModule.testCount) ) then
+        FlowContainer_AddObject(container, self.displayFrame.magnetismOptions);
+        self.displayFrame.magnetismOptions:Show();
+        CompactRaidFrameManager_UpdateMagnetismToggle(self.displayFrame.magnetismOptions.toggle);
+    else
+        self.displayFrame.magnetismOptions:Hide();
     end
 
     if ( not SarychUI.Compat.IsInRaid() or SarychUI.Compat.UnitIsGroupLeader("player") or SarychUI.Compat.UnitIsGroupAssistant("player") ) then
@@ -202,7 +254,7 @@ function CompactRaidFrameManager_UpdateOptionsFlowContainer(self)
         self.displayFrame.convertToRaid:Hide();
     end
 
-    if ( SarychUI.Compat.GetDisplayedAllyFrames() == "raid" ) then
+    if ( SarychUI.Compat.GetDisplayedAllyFrames() or (groupModule and groupModule.testCount) ) then
         FlowContainer_AddLineBreak(container);
         FlowContainer_AddSpacer(container, 20);
         FlowContainer_AddObject(container, self.displayFrame.lockedModeToggle);
@@ -226,6 +278,7 @@ function CompactRaidFrameManager_UpdateOptionsFlowContainer(self)
 
     local usedX, usedY = FlowContainer_GetUsedBounds(container);
     self:SetHeight(usedY + 40);
+    self.displayFrame:SetHeight(usedY + 40);
 
     --Then, we update which specific buttons are enabled.
 
@@ -341,7 +394,9 @@ end
 
 function CompactRaidFrameManager_UpdateGroupFilterButton(button, usedGroups)
     local group = button:GetID();
-    if ( usedGroups[group] ) then
+    if ( SarychUI.Compat.IsInRaid() or (SarychUI.modules.group_frames
+        and SarychUI.modules.group_frames.testCount and CUF_CVar
+        and CUF_CVar:GetCVarBool("useCompactPartyFrames")) ) then
         button:Enable();
         button:SetAlpha(1);
         local isFiltered = CRF_GetFilterGroup(group);
@@ -361,6 +416,8 @@ function CompactRaidFrameManager_ToggleGroupFilter(group)
     CRF_SetFilterGroup(group, not CRF_GetFilterGroup(group));
     CompactRaidFrameManager_UpdateFilterInfo(CompactRaidFrameManager);
     CompactRaidFrameContainer_TryUpdate(CompactRaidFrameContainer);
+    local module = SarychUI.modules and SarychUI.modules.group_frames;
+    if module and module.RefreshPresetButtons then module:RefreshPresetButtons() end
 end
 
 function CompactRaidFrameManager_UpdateRaidIcons()
@@ -601,7 +658,8 @@ function CompactRaidFrameManager_UpdateContainerBounds(self) --Hah, "Bounds" ins
 end
 
 function CompactRaidFrameManager_UpdateContainerLockVisibility(self)
-    if ( SarychUI.Compat.GetDisplayedAllyFrames() ~= "raid" or not CompactRaidFrameManagerDisplayFrameLockedModeToggle.lockMode ) then
+    local groupModule = SarychUI.modules and SarychUI.modules.group_frames;
+    if ( (not SarychUI.Compat.GetDisplayedAllyFrames() and not (groupModule and groupModule.testCount)) or not CompactRaidFrameManagerDisplayFrameLockedModeToggle.lockMode ) then
         CompactRaidFrameManager_LockContainer(self);
     else
         CompactRaidFrameManager_UnlockContainer(self);
@@ -672,8 +730,24 @@ function CompactRaidFrameManager_ResizeFrame_UpdateContainerSize(manager)
     end
 end
 
-local MAGNETIC_FIELD_RANGE = 10;
+function CompactRaidFrameManager_UpdateMagnetismToggle(self)
+    local db = SarychUI.db and SarychUI.db.profile.modules.group_frames;
+    self:SetChecked(db and db.snapToPanel == true or false);
+    self.text:SetText(SarychUI:T("ui.group_frames.snap_to_panel"));
+end
+
+function CompactRaidFrameManager_MagnetismToggle_OnClick(self)
+    local db = SarychUI.db and SarychUI.db.profile.modules.group_frames;
+    if not db then return end
+    db.snapToPanel = self:GetChecked() and true or false;
+    local module = SarychUI.modules and SarychUI.modules.group_frames;
+    if module and module.RefreshPresetButtons then module:RefreshPresetButtons() end
+end
+
+local MAGNETIC_FIELD_RANGE = 30;
 function CompactRaidFrameManager_ResizeFrame_CheckMagnetism(manager)
+    local db = SarychUI.db and SarychUI.db.profile.modules.group_frames;
+    if not db or db.snapToPanel ~= true then return end
     if ( abs(manager.containerResizeFrame:GetLeft() - manager:GetRight()) < MAGNETIC_FIELD_RANGE and
         manager.containerResizeFrame:GetTop() > manager:GetBottom() and manager.containerResizeFrame:GetBottom() < manager:GetTop() ) then
         manager.containerResizeFrame:ClearAllPoints();
@@ -853,9 +927,9 @@ local filterOptions = {
     [3] = true,
     [4] = true,
     [5] = true,
-    [6] = true,
-    [7] = true,
-    [8] = true,
+    [6] = false,
+    [7] = false,
+    [8] = false,
     displayRoleNONE = true;
     displayRoleTANK = true;
     displayRoleHEALER = true;
@@ -873,10 +947,19 @@ end
 function CRF_SetFilterGroup(group, show)
     assert(type(group) == "number");
     filterOptions[group] = show;
+    local db = SarychUI.db and SarychUI.db.profile.modules.group_frames;
+    if db then
+        db.groupVisibility = db.groupVisibility or {};
+        db.groupVisibility[group] = show;
+    end
 end
 
 function CRF_GetFilterGroup(group)
     assert(type(group) == "number");
+    local db = SarychUI.db and SarychUI.db.profile.modules.group_frames;
+    if db and db.groupVisibility and db.groupVisibility[group] ~= nil then
+        return db.groupVisibility[group];
+    end
     return filterOptions[group];
 end
 
@@ -898,7 +981,7 @@ function CRFFlowFilterFunc(token)
 
     if ( raidID ) then
         local name, rank, subgroup, level, class, fileName, zone, online, isDead, raidRole, isML = GetRaidRosterInfo(raidID + 1);
-        if ( not filterOptions[subgroup] ) then
+        if ( not CRF_GetFilterGroup(subgroup) ) then
             return false;
         end
 
@@ -912,7 +995,7 @@ function CRFFlowFilterFunc(token)
 end
 
 function CRFGroupFilterFunc(groupNum)
-    return filterOptions[groupNum];
+    return CRF_GetFilterGroup(groupNum);
 end
 --Counting functions
 RaidInfoCounts = {

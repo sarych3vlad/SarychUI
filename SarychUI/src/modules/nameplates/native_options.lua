@@ -86,5 +86,10 @@ function module:GetNativeNameplateOptions()
     local args = {}
     for order, entry in ipairs(controls) do args[entry[1]] = Option(entry, order) end
     return {type="group", name="ui.nameplates.native_settings", order=3,
-        inline=true, suiTwoCol=true, args=args}
+        inline=true, suiTwoCol=true, suiTitleAccent=true,
+        suiHeaderNote="ui.unit_frames.blizzard_settings_note",
+        suiHeaderNoteClick=function()
+            SarychUI.WindowChrome:OpenBlizzardOptions(InterfaceOptionsNamesPanel)
+        end,
+        args=args}
 end

@@ -74,6 +74,17 @@ function module:GetAutolosProfileMode()
 	return SarychUI:GetNameplateMode()
 end
 
+function module:ResetAutolosProfile(mode)
+	if mode ~= "classic" and mode ~= "elvui" and mode ~= "legion" then return false end
+	if not (_G.Autolos and _G.Autolos.GetDefaultProfile) then return false end
+	self:EnsureAutolosProfiles()
+	local db = GetAutolosDB()
+	if not db or not db.profiles then return false end
+	db.profiles[mode] = _G.Autolos.GetDefaultProfile(mode)
+	self:ApplyAutolosSettings()
+	return true
+end
+
 function module:ApplyAutolosTextStyle()
 	if _G.Autolos and _G.Autolos.ApplyTextStylesAll then
 		_G.Autolos.ApplyTextStylesAll()
@@ -94,22 +105,20 @@ end
 
 function module:RefreshConfig()
     self:ApplyNamePlates(SarychUI:GetNameplateMode() == "elvui")
+    -- Applyautolos already ensures profiles and applies the active settings.
     self:Applyautolos()
-	self:EnsureAutolosProfiles()
-	self:ApplyAutolosSettings()
 	if self.ApplyNameplateScale then
 		self:ApplyNameplateScale()
 	end
     if self.RefreshPetIcons then self:RefreshPetIcons() end
-    if self.RefreshTotems then self:RefreshTotems() end
-    if self.RefreshFriendlyClassNames then self:RefreshFriendlyClassNames() end
+    -- ApplyNamePlates refreshes totems and friendly names for the selected mode.
+    if self.RefreshGCD then self:RefreshGCD() end
+    if self.RefreshNameplateLayers then self:RefreshNameplateLayers() end
 end
 
 function module:Initialize()
     if self.InitializeNativeNameplateOptions then self:InitializeNativeNameplateOptions() end
     self:Applyautolos(true)
-	self:EnsureAutolosProfiles()
-	self:ApplyAutolosSettings()
 	if self.InitializeNameplateScale then
 		self:InitializeNameplateScale()
 	end
@@ -118,7 +127,11 @@ end
 function module:Enable() self:RefreshConfig() end
 
 function module:Disable()
+    if self.DisableNameplateLayers then self:DisableNameplateLayers() end
+    if self.DisableGCD then self:DisableGCD() end
+    if self.DisableNameplateCombo then self:DisableNameplateCombo() end
     if self.DisablePetIcons then self:DisablePetIcons() end
+    if self.RestoreLegionPlates then self:RestoreLegionPlates() end
     self:ApplyNamePlates(false)
     self:Applyautolos(true)
     if self.StopNameplateScale then self:StopNameplateScale() end

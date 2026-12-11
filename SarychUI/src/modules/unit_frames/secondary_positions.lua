@@ -18,6 +18,39 @@ local function NativeAnchor(def)
     return { "BOTTOMRIGHT", _G[def.parent], "BOTTOMRIGHT", small and -13 or -35, small and -17 or -10 }
 end
 
+function module:ApplySecondaryFrameScale(reset)
+    if InCombatLockdown() then
+        self._pendingFrameScale = true
+        return
+    end
+    self._secondaryScaleOriginal = self._secondaryScaleOriginal or {}
+    for _, def in ipairs(self.secondaryPositionFrames) do
+        local frame, parent = _G[def.frame], _G[def.parent]
+        if frame and parent then
+            local original = self._secondaryScaleOriginal[frame]
+            local small = def.parent == "FocusFrame" and parent.smallSize and true or false
+            if original and original.small ~= small then
+                -- FrameXML changes the target-of-focus scale with focus size.
+                original.scale, original.small = small and 1.333 or 1, small
+            end
+            if not reset and self._secondaryPositionsActive and DB().enabled and self:IsFrameScaleEnabled(def.id) then
+                if not original then
+                    original = { scale = frame:GetScale(), small = small }
+                    self._secondaryScaleOriginal[frame] = original
+                end
+                -- Like the pet frame, an independently scaled child compensates
+                -- for its parent's scale instead of multiplying it a second time.
+                local scale = self:GetFrameScaleValue(def.id)
+                if frame:GetParent() == parent then scale = scale / parent:GetScale() end
+                if frame:GetScale() ~= scale then frame:SetScale(scale) end
+            elseif original then
+                frame:SetScale(original.scale)
+                self._secondaryScaleOriginal[frame] = nil
+            end
+        end
+    end
+end
+
 function module:ApplySecondaryFramePositions(reset)
     if InCombatLockdown() then
         self._pendingSecondaryPositions = true
@@ -25,8 +58,9 @@ function module:ApplySecondaryFramePositions(reset)
     end
     self._pendingSecondaryPositions = nil
     local db = DB()
-    local enabled = not reset and self._secondaryPositionsActive and db.enabled and db.changePositions == 1
+    local active = not reset and self._secondaryPositionsActive and db.enabled
     for _, def in ipairs(self.secondaryPositionFrames) do
+        local enabled = active and self:IsFramePositionEnabled(def.id)
         positions:Apply(def.id, _G[def.frame], NativeAnchor(def),
             enabled and (db[def.id .. "X"] or 0) or 0,
             enabled and (db[def.id .. "Y"] or 0) or 0)
@@ -60,7 +94,10 @@ function module:RegisterSecondaryPositionFrames()
     if not self._secondaryPositionHooked then
         self._secondaryPositionHooked = true
         hooksecurefunc("FocusFrame_SetSmallSize", function()
-            if module._secondaryPositionsActive and DB().enabled then module:ApplySecondaryFramePositions() end
+            if module._secondaryPositionsActive and DB().enabled then
+                if module.ApplyFrameScale then module:ApplyFrameScale() end
+                module:ApplySecondaryFramePositions()
+            end
         end)
     end
 end
@@ -73,9 +110,10 @@ function module:ApplySecondaryPositionDragMode(disable)
         return false
     end
     self._pendingSecondaryDrag = nil
-    local enabled = not disable and self._secondaryPositionsActive and db.enabled and db.changePositions == 1
+    local active = not disable and self._secondaryPositionsActive and db.enabled
     local showGrid = false
     for _, def in ipairs(self.secondaryPositionFrames) do
+        local enabled = active and self:IsFramePositionEnabled(def.id)
         local show = enabled and (db[def.dragFlag] == 1 or db.showPositionDragFrame == 1)
         SarychUI.DragMode:EnableEditMode(def.id, enabled, show, show)
         showGrid = showGrid or show

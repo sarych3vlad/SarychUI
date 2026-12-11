@@ -178,6 +178,7 @@ function Range:Refresh()
     for frame in pairs(self.frames) do self:Update(frame) end
 end
 
+local emptyColors = {}
 local ticker = CreateFrame("Frame")
 ticker:RegisterEvent("SPELLS_CHANGED")
 ticker:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -199,8 +200,14 @@ ticker:SetScript("OnUpdate", function(self, elapsed)
     for frame, entry in pairs(Range.frames) do
         if entry.outside and entry.options.colorFade and frame:IsVisible() then
             local factor = Range:ColorFactorForOutside(true)
-            for bar, color in pairs(frame._suiLayerBarColors or {}) do
-                if bar.GetStatusBarColor then
+            local colors = frame._suiLayerBarColors
+            for bar, color in pairs(colors or emptyColors) do
+                if layers.IsBarColorCurrent then
+                    if not layers:IsBarColorCurrent(frame, bar, color) then
+                        layers:SetRangeColorFactor(frame, factor)
+                        break
+                    end
+                elseif bar.GetStatusBarColor then
                     local r, g, b = bar:GetStatusBarColor()
                     if math.abs(r - color[1] * factor) > 0.0001
                         or math.abs(g - color[2] * factor) > 0.0001

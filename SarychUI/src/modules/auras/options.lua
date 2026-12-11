@@ -36,21 +36,27 @@ end
 
 function module:SetConsolidationException(value, enabled, listKey)
     listKey = listKey or "consolidationExceptions"
-    if listKey ~= "consolidationExceptions" and listKey ~= "playerBuffBlacklist" and listKey ~= "playerDebuffBlacklist" and listKey ~= "frameBuffBlacklist" and listKey ~= "frameDebuffBlacklist" and listKey ~= "groupBuffBlacklist" and listKey ~= "groupDebuffBlacklist" and listKey ~= "groupDispelExceptions" then return false end
+    if listKey ~= "consolidationExceptions" and listKey ~= "playerBuffBlacklist" and listKey ~= "playerDebuffBlacklist" and listKey ~= "frameBuffBlacklist" and listKey ~= "frameDebuffBlacklist" and listKey ~= "groupBuffBlacklist" and listKey ~= "groupDebuffBlacklist" and listKey ~= "groupDispelExceptions" and listKey ~= "personalAuraBlacklist" then return false end
     local id = tonumber(value)
     if not id or id <= 0 or id ~= math.floor(id) or id > 2147483647 then
         return false, SarychUI:T("ui.auras.invalid_id")
     end
     local db = (listKey == "groupBuffBlacklist" or listKey == "groupDebuffBlacklist" or listKey == "groupDispelExceptions")
-        and SarychUI:GetModuleProfile("group_frames") or DB()
+        and SarychUI:GetModuleProfile("group_frames")
+        or listKey == "personalAuraBlacklist" and SarychUI:GetModuleProfile("player_resources") or DB()
     if not db then return false, SarychUI:T("ui.auras.no_profile") end
     db[listKey] = db[listKey] or {}
     if enabled and SarychUI.AuraTracking:ResolveSpell(db[listKey], id, SarychUI.AuraTracking:BuildSpellIndex(db[listKey])) then return false, SarychUI:T("ui.auras.duplicate") end
     db[listKey][id] = enabled and true or nil
+    if listKey == "personalAuraBlacklist" then
+        SarychUI.modules.player_resources:OnPersonalAuraBlacklistChanged()
+        return true
+    end
     self._playerAuraBlacklistIndexes = nil
     self._consolidationExceptionIndex = nil
     if listKey == "groupBuffBlacklist" or listKey == "groupDebuffBlacklist" or listKey == "groupDispelExceptions" then
         SarychUI.modules.group_frames:ApplyAuraBlacklist()
+        SarychUI.modules.group_frames:AutoSaveActivePreset()
         return true
     end
     if self.RefreshAuraLayout then self:RefreshAuraLayout() elseif BuffFrame_Update then BuffFrame_Update() end
@@ -60,9 +66,13 @@ end
 function module:OpenConsolidationExceptions(listKey)
     listKey = listKey or "consolidationExceptions"
     local db = (listKey == "groupBuffBlacklist" or listKey == "groupDebuffBlacklist" or listKey == "groupDispelExceptions")
-        and SarychUI:GetModuleProfile("group_frames") or DB()
+        and SarychUI:GetModuleProfile("group_frames")
+        or listKey == "personalAuraBlacklist" and SarychUI:GetModuleProfile("player_resources") or DB()
     if not (db and db.enabled) then return end
-    if listKey == "consolidationExceptions" then
+    if listKey == "personalAuraBlacklist" then
+        local enabled=db.plate and db.plate.showPersonalAuras
+        if enabled~=1 and enabled~=true then return end
+    elseif listKey == "consolidationExceptions" then
         if not (db.consolidateForeignBuffs and GetCVar("consolidateBuffs") == "1") then return end
     elseif listKey == "playerBuffBlacklist" or listKey == "playerDebuffBlacklist" then
         if not db.playerAuraBlacklistEnabled then return end
@@ -127,6 +137,7 @@ function module:OpenConsolidationExceptions(listKey)
             scroll:SetVerticalScroll(math.max(0, math.min(limit, scroll:GetVerticalScroll() - delta * T.sizes.scrollStep)))
         end)
         function f:GetListProfile()
+            if self.listKey == "personalAuraBlacklist" then return SUI:GetModuleProfile("player_resources") end
             if self.listKey == "groupBuffBlacklist" or self.listKey == "groupDebuffBlacklist" or self.listKey == "groupDispelExceptions" then
                 return SUI:GetModuleProfile("group_frames")
             end
@@ -186,7 +197,7 @@ function module:OpenConsolidationExceptions(listKey)
     end
     f:Hide()
     f.profile, f.listKey = db, listKey
-    f.title:SetText(listKey == "groupDispelExceptions" and SarychUI:T("ui.options_ea65534c79") or (listKey == "playerBuffBlacklist" or listKey == "frameBuffBlacklist" or listKey == "groupBuffBlacklist") and SarychUI:T("ui.auras.buff_blacklist")
+    f.title:SetText(listKey == "personalAuraBlacklist" and SarychUI:T("ui.visibility.blacklist") or listKey == "groupDispelExceptions" and SarychUI:T("ui.options_ea65534c79") or (listKey == "playerBuffBlacklist" or listKey == "frameBuffBlacklist" or listKey == "groupBuffBlacklist") and SarychUI:T("ui.auras.buff_blacklist")
         or (listKey == "playerDebuffBlacklist" or listKey == "frameDebuffBlacklist" or listKey == "groupDebuffBlacklist") and SarychUI:T("ui.auras.debuff_blacklist") or SarychUI:T("ui.auras.consolidation_exceptions"))
     f:Show(); f:RefreshList(); f:Raise()
 end
@@ -274,7 +285,7 @@ local function ResetPlayerAuraDefaults(frameId, xKey, yKey, xFallback, yFallback
 end
 
 function module:GetOptions()
-	return {
+	local options = {
 		type = "group",
 		name = L and (L["Auras"] or SarychUI:T("ui.options_f00ebe5721")) or SarychUI:T("ui.options_f00ebe5721"),
 		desc = L and (L["Auras_Description"] or SarychUI:T("ui.options_683a24c4cc")) or SarychUI:T("ui.options_683a24c4cc"),
@@ -1040,4 +1051,74 @@ function module:GetOptions()
 			},
 		},
 	}
+
+	local frame = options.args.frameAuras
+	local character = options.args.characterAuras
+	frame.args.hideAurasBox.args.enabled = {
+		type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+		get = function() return DB().frameAuraHidingEnabled ~= false end,
+		set = function(_, value)
+			DB().frameAuraHidingEnabled = value == true
+			if module.RefreshAuraLayout then module:RefreshAuraLayout() end
+			if module.ForceUpdateAuras then module:ForceUpdateAuras() end
+		end,
+	}
+	-- Section masters dim their controls rather than removing the saved values.
+	frame.args.growUpBox.args.frameAurasGrowUpY.hidden = nil
+	for _, key in ipairs({"frameAuraOtherSize", "frameAuraSelfSize", "frameAuraRowWidth"}) do
+		frame.args.auraSizeBox.args[key].hidden = nil
+	end
+	character.args.buffRowBox.args.playerBuffsPerRow.hidden = nil
+	local layout = character.args.buff_management.args
+	layout.playerAuraPositionMode.hidden = nil
+	for _, key in ipairs({"buffFrameX", "buffFrameY", "buffFrameScale", "playerAuraGrowthDirection", "showBuffDragFrame"}) do
+		layout[key].hidden = SeparatePlayerAuras
+	end
+	layout.separateBuffs.hidden = function() return not SeparatePlayerAuras() end
+	layout.separateDebuffs.hidden = layout.separateBuffs.hidden
+	for _, block in ipairs({frame.args.frameAuraBlacklist, character.args.playerAuraBlacklist}) do
+		block.args.buffs.hidden, block.args.debuffs.hidden = nil, nil
+	end
+	character.args.consolidation.args.foreignOnly.hidden = nil
+	character.args.consolidation.args.exceptions.hidden = function() return not DB().consolidateForeignBuffs end
+
+	local function TwoPane(tab, entries)
+		tab.childGroups = "tree"
+		tab.suiTwoPane, tab.suiTitleAccent, tab.suiShowEnabledState = true, true, true
+		tab.suiListSort = "order"
+		for order, entry in ipairs(entries) do
+			local key, toggleKey = entry[1], entry[2]
+			local settings = tab.args[key]
+			local title = settings.name
+			local enabled = settings.args[toggleKey]
+			settings.args[toggleKey] = nil
+			settings.name, settings.order = "", 1
+			enabled.name, enabled.order = "ui.enable_a54eaf37", 0
+			local set = enabled.set
+			enabled.set = function(info, value)
+				set(info, value)
+				local preview = SarychUI.AurasPreview
+				if preview and preview.ClearLiveValue then preview:ClearLiveValue() end
+				NotifyAurasPreview()
+				RefreshConfig()
+				if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+			end
+			tab.args[key] = {
+				type = "group", name = title, order = order + 1,
+				suiBodyDisabled = function() return not enabled.get() end,
+				args = { enabled = enabled, settings = next(settings.args) and settings or nil },
+			}
+		end
+	end
+	TwoPane(frame, {
+		{"hideAurasBox", "enabled"}, {"growUpBox", "frameAurasGrowUp"},
+		{"dispelBox", "enableDispelHighlight"}, {"auraSizeBox", "changeFrameAuraSize"},
+		{"frameAuraBlacklist", "enabled"},
+	})
+	TwoPane(character, {
+		{"buff_management", "manageBuffs"}, {"buffRowBox", "changePlayerBuffRow"},
+		{"poisonIconsBox", "showPoisonIcons"}, {"playerAuraBlacklist", "enabled"},
+		{"consolidation", "enabled"},
+	})
+	return options
 end

@@ -5,7 +5,6 @@ local Round = CompatMath.Round
 ------------------------------------------------------------------------
 --######################################################################
 
-local HealComm = SarychUI.UnitFrameLayers.healComm;
 local UFL = SarychUI.UnitFrameLayers;
 
 -- Read the shared framework setting.
@@ -53,6 +52,8 @@ function UpdateHealthBarColor(frame)
         return
     end
 
+    local groups = SarychUI.modules and SarychUI.modules.group_frames
+    if groups and groups.ApplyClassicHealthColor and groups:ApplyClassicHealthColor(frame) then return end
     -- General health colors belong to the character-frame module.
     if not UFL:AreUnitFrameColorsEnabled() then return end
 
@@ -144,7 +145,7 @@ end
 
 local MAX_INCOMING_HEAL_OVERFLOW = 1.0;
 local function UnitFrameHealPredictionBars_Update(frame)
-	if not IsEnabled() then
+	if not UFL:IsFrameEffectsEnabled(frame) then
 		return;
 	end
 	if ( not frame.myHealPredictionBar ) then
@@ -444,6 +445,11 @@ function UnitFrameLayers_SetHealPredictionEnabled(frame, enabled)
 		return;
 	end
 	frame.uflDisabled = not enabled;
+    local framework = SarychUI.UnitFrameLayers;
+    if frame._suiLayerCallbackOwner then
+        if enabled then framework.RegisterLibraryCallbacks(frame);
+        elseif framework.UnregisterLibraryCallbacks then framework.UnregisterLibraryCallbacks(frame); end
+    end
 	if not enabled and frame._suiResourceGain then frame._suiResourceGain:Hide() end
 	if ( enabled ) then
 		UnitFrameHealPredictionBars_Update(frame);
@@ -464,11 +470,12 @@ end
 -- Never replace FrameXML's global handler: Blizzard_ArenaUI reads it while
 -- constructing secure arena buttons, and an addon-owned value taints OnLoad.
 local function UnitFrameLayers_HealthBar_OnUpdate(self, unitFrame)
-	if not IsEnabled() then
+	if not UFL:IsFrameEffectsEnabled(unitFrame or self:GetParent()) then
 		return;
 	end
 	local testIndex = ArenaTestIndex(unitFrame)
 	if testIndex and testIndex > 1 then return end
+	local values = UFL:BarValues(self)
 	if ( not self.disconnected and not self.lockValues) or testIndex == 1 then
 		local visualUnit = testIndex == 1 and "player" or self.unit
 		local currValue = UnitHealth(visualUnit);
@@ -488,10 +495,10 @@ local function UnitFrameLayers_HealthBar_OnUpdate(self, unitFrame)
 				animatedLossBar:UpdateHealth(currValue, oldValue);
 			end
 			self._uflPrevHealth = currValue
-			if currValue ~= self.currValue then
-				self:SetValue(currValue);
-				self.currValue = currValue;
-				TextStatusBar_UpdateTextString(self);
+			if currValue ~= values.currValue then
+				if not UFL:IsNativeVehicleBar(self) then self:SetValue(currValue) end
+				values.currValue = currValue;
+				UFL:RefreshBarText(self);
 			end
 			UnitFrameHealPredictionBars_Update(unitFrame or self:GetParent());
 		end
@@ -502,22 +509,23 @@ local function UnitFrameLayers_HealthBar_OnUpdate(self, unitFrame)
 end
 
 local function UnitFrameLayers_ManaBar_OnUpdate(self, unitFrame)
-	if not IsEnabled() then
+	if not UFL:IsFrameEffectsEnabled(unitFrame or self:GetParent()) then
 		return;
 	end
 	-- Test bars are populated by the arena preview; their arena unit tokens do
 	-- not exist outside an arena and would otherwise reset the sample power.
 	if ArenaTestIndex(unitFrame or self:GetParent()) then return end
+	local values = UFL:BarValues(self)
 	if ( not self.disconnected and not self.lockValues ) then
 		local predictedCost = (unitFrame or self:GetParent()).predictedPowerCost;
-		local actualValue = UnitPower(self.unit, self.powerType);
+		local actualValue = UnitPower(self.unit, values.powerType);
 		local currValue = actualValue;
 		if (predictedCost) then
 			currValue = currValue - Round(predictedCost);
 		end
 		local oldValue = self._uflPrev;
 		if ( oldValue ~= nil and oldValue ~= actualValue and (not self.ignoreNoUnit or UnitGUID(self.unit)) ) then
-			if ( self.FeedbackFrame ) then
+			if ( self.FeedbackFrame and UFL:AreResourceEffectsEnabled() ) then
 				local maxValue = self.FeedbackFrame.maxValue or 0;
 				if ( maxValue > 0 and math.abs(actualValue - oldValue) / maxValue > 0.1 ) then
 					self.FeedbackFrame:StartFeedbackAnim(oldValue, actualValue);
@@ -528,12 +536,12 @@ local function UnitFrameLayers_ManaBar_OnUpdate(self, unitFrame)
 			end
 		end
 		self._uflPrev = actualValue;
-		if ( currValue ~= self.currValue or self.forceUpdate ) then
-			self.forceUpdate = nil;
+		if ( currValue ~= values.currValue or values.forceUpdate ) then
+			values.forceUpdate = nil;
 			if ( not self.ignoreNoUnit or UnitGUID(self.unit) ) then
-				self:SetValue(currValue);
-				self.currValue = currValue;
-				TextStatusBar_UpdateTextString(self);
+				if not UFL:IsNativeVehicleBar(self) then self:SetValue(currValue) end
+				values.currValue = currValue;
+				UFL:RefreshBarText(self);
 			end
 		end
 	end
@@ -549,32 +557,39 @@ UnitFrameManaBar_Update = function(statusbar, unit)
 	if ( not statusbar or statusbar.lockValues ) then
 		return;
 	end
+	local values = UFL:BarValues(statusbar)
 	if ( unit == statusbar.unit ) then
 		-- be sure to update the power type before grabbing the max power!
 		UnitFrameManaBar_UpdateType(statusbar);
-		local maxValue = UnitPowerMax(unit, statusbar.powerType);
-		statusbar:SetMinMaxValues(0, maxValue);
-		statusbar.disconnected = not UnitIsConnected(unit);
-		if ( statusbar.disconnected ) then
-			statusbar:SetValue(maxValue);
-			statusbar.currValue = maxValue;
+		local maxValue = UnitPowerMax(unit, values.powerType);
+		if not UFL:IsNativeVehicleBar(statusbar) then statusbar:SetMinMaxValues(0, maxValue) end
+		values.disconnected = not UnitIsConnected(unit);
+		if ( values.disconnected ) then
+			if not UFL:IsNativeVehicleBar(statusbar) then statusbar:SetValue(maxValue) end
+			values.currValue = maxValue;
 			if ( not statusbar.lockColor ) then
 				UFL:SetBarColor(statusbar:GetParent(), statusbar, 0.5, 0.5, 0.5);
 			end
 		else
 			local predictedCost = statusbar:GetParent().predictedPowerCost;
-			local currValue = UnitPower(unit, statusbar.powerType);
+			local currValue = UnitPower(unit, values.powerType);
 			if (predictedCost) then
 				currValue = currValue - predictedCost;
 			end
 			if ( statusbar.FullPowerFrame ) then
 				statusbar.FullPowerFrame:SetMaxValue(maxValue);
 			end
-			statusbar:SetValue(currValue);
-			statusbar.forceUpdate = true;
+			-- The real bar remains Blizzard-owned in native vehicle mode. Cost,
+			-- gain and loss overlays still render; don't feed an addon value into
+			-- the stock OnValueChanged -> TextStatusBar security path.
+			if not UFL:IsNativeVehicleBar(statusbar) then statusbar:SetValue(currValue) end
+			values.forceUpdate = true;
+            if statusbar.FullPowerFrame and statusbar.FullPowerFrame.active then
+                statusbar.FullPowerFrame:StartAnimIfFull(currValue, currValue)
+            end
 		end
 	end
-	TextStatusBar_UpdateTextString(statusbar);
+	UFL:RefreshBarText(statusbar);
 end
 
 local function UnitFrameUtil_UpdateManaFillBar(frame, previousTexture, bar, amount, barOffsetXPercent)
@@ -619,6 +634,7 @@ UnitFrameManaBar_UpdateType = function(manaBar)
 		return;
 	end
 	local unitFrame = manaBar:GetParent();
+	local values = UFL:BarValues(manaBar)
 	local powerType, powerToken, altR, altG, altB = UnitPowerType(manaBar.unit);
 	local prefix = _G[powerToken];
 	local info = PowerBarColor[powerToken];
@@ -642,7 +658,7 @@ UnitFrameManaBar_UpdateType = function(manaBar)
 			manaBar.FeedbackFrame:Initialize(info, manaBar.unit, powerType);
 		end
 		if ( manaBar.FullPowerFrame ) then
-			manaBar.FullPowerFrame:Initialize(info.fullPowerAnim);
+			manaBar.FullPowerFrame:Initialize(info.fullPowerAnim and UFL:AreResourceEffectsEnabled());
 		end
 	else
 		if ( not altR) then
@@ -654,17 +670,17 @@ UnitFrameManaBar_UpdateType = function(manaBar)
 			end
 		end
 	end
-	if ( manaBar.powerType ~= powerType or manaBar.powerToken ~= powerToken ) then
-		manaBar.powerType = powerType;
-		manaBar.powerToken = powerToken;
+	if ( values.powerType ~= powerType or values.powerToken ~= powerToken ) then
+		values.powerType = powerType;
+		values.powerToken = powerToken;
 		if ( manaBar.FullPowerFrame ) then
 			manaBar.FullPowerFrame:RemoveAnims();
 		end
 		if manaBar.FeedbackFrame then
 			manaBar.FeedbackFrame:StopFeedbackAnim();
 		end
-		manaBar.currValue = UnitPower(manaBar.unit, powerType);
-		manaBar._uflPrev = manaBar.currValue;
+		values.currValue = UnitPower(manaBar.unit, powerType);
+		manaBar._uflPrev = values.currValue;
 		if unitFrame.myManaCostPredictionBar then
 			unitFrame.myManaCostPredictionBar:Hide();
 		end
@@ -672,18 +688,18 @@ UnitFrameManaBar_UpdateType = function(manaBar)
 	end
 
 	-- Update the manabar text
-	if ( not unitFrame.noTextPrefix ) then
+	if ( not UFL:IsNativeVehicleBar(manaBar) and not unitFrame.noTextPrefix ) then
 		SetTextStatusBarTextPrefix(manaBar, prefix);
 	end
-	TextStatusBar_UpdateTextString(manaBar);
+	UFL:RefreshBarText(manaBar);
 	-- Setup newbie tooltip
 	if ( manaBar.unit ~= "pet") then
 		if ( unitFrame:GetName() == "PlayerFrame" ) then
-			manaBar.tooltipTitle = prefix;
-			manaBar.tooltipText = _G["NEWBIE_TOOLTIP_MANABAR_"..powerType];
+			values.tooltipTitle = prefix;
+			values.tooltipText = _G["NEWBIE_TOOLTIP_MANABAR_"..powerType];
 		else
-			manaBar.tooltipTitle = nil;
-			manaBar.tooltipText = nil;
+			values.tooltipTitle = nil;
+			values.tooltipText = nil;
 		end
 	end
 end
@@ -711,6 +727,11 @@ local function RefreshUnitFrameLayers(self, event, ...)
 	if not IsEnabled() or not self or IsBlizzardPartyFrame(self) then
 		return
 	end
+	if not UFL:IsFrameEffectsEnabled(self) then
+        UFL:ClearFrameEffects(self)
+        UpdateHealthBarColor(self)
+        return
+    end
 	if self.unit and self.unit:match("^arena%d+$") then
 		-- Blizzard's arena buttons are protected. Build the visual children only
 		-- outside combat and drive them from UFL's own event/update frame.
@@ -725,20 +746,26 @@ local function RefreshUnitFrameLayers(self, event, ...)
 		return
 	end
 
-	if not self.myHealPredictionBar and self.GetName and self:GetName() and self.healthbar then
+	if not self.myHealPredictionBar and self.GetName and self:GetName() and self.healthbar
+        and not (InCombatLockdown and InCombatLockdown()) then
 		UnitFrameLayers_AttachHealPrediction(self, self.uflSkipColor == true)
 	end
 	if self.myHealPredictionBar then
 		UnitFrameLayers_UpdatePredictionLevel(self)
 	end
-	if self.unit == "player" and self.manabar and not self.manabar.FeedbackFrame then
+	local refreshPower = event == "UFL_SETTINGS"
+	if self.unit == "player" and self.manabar and not self.manabar.FeedbackFrame
+        and not (InCombatLockdown and InCombatLockdown()) then
 		local manaBar = self.manabar
 		manaBar.FeedbackFrame = CreateFrame("Frame", nil, manaBar, "BuilderSpenderFrame")
 		manaBar.FeedbackFrame:SetAllPoints(manaBar)
 		manaBar.FullPowerFrame = CreateFrame("Frame", nil, manaBar, "FullPowerFrameTemplate")
 		UnitFrameLayers_UpdatePlayerPowerFXLevel(manaBar)
-		UnitFrameManaBar_Update(manaBar, self.unit)
+        refreshPower = true
 	end
+    if refreshPower and self.unit == "player" and self.manabar then
+        UnitFrameManaBar_Update(self.manabar, self.unit)
+    end
 
 	if self.healthbar and self.healthbar.AnimatedLossBar then
 		self.healthbar.AnimatedLossBar:UpdateHealthMinMax()
@@ -765,6 +792,7 @@ local UFL = SarychUI.UnitFrameLayers
 UFL.RefreshFrame = RefreshUnitFrameLayers
 UFL.UpdateHealthBar = UnitFrameLayers_HealthBar_OnUpdate
 UFL.UpdateManaBar = UnitFrameLayers_ManaBar_OnUpdate
+UFL.UpdatePowerBarVisual = UnitFrameManaBar_Update
 UFL.UpdatePredictionLevel = UnitFrameLayers_UpdatePredictionLevel
 UFL.UpdatePredictionBars = UnitFrameHealPredictionBars_Update
 UFL.UpdatePowerFXLevel = UnitFrameLayers_UpdatePlayerPowerFXLevel

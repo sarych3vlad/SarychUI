@@ -52,6 +52,7 @@ Register("announcements", "ui.options_118f9a2bd1", "GetAnnouncementOptions", fun
     SarychUI.modules.announcements:ApplyAltCD()
     SarychUI.modules.announcements:ApplyAltUnitBars()
     SarychUI.modules.announcements:ApplyAltAuras()
+    SarychUI.modules.announcements:ApplyAltPartyAbilities()
     SarychUI.modules.announcements:ApplyInterruptAnnouncement()
     SarychUI.modules.focus_assignment:ApplyFocuser()
 end)

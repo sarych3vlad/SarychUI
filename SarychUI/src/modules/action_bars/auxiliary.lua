@@ -1,15 +1,63 @@
 -- Independent visibility and position controls for the stock button chains.
 local module = SarychUI.modules.mainmenubar
+
+-- Initial geometry for the freely movable side panels only.
+function module:GetSidePanelLayoutPoint(x)
+    return "RIGHT", MultiBarRight, "BOTTOMRIGHT", x, UIParent:GetHeight()/2 - 70 - 98
+end
+
+-- Offset only the visible button chains. Native bar anchors still own X,
+-- frame-manager adjustments and the horizontal vehicle animation.
+function module:LayoutPresetSidePanels(style)
+    local offsetY = math.max(-100, math.min(100, tonumber(self:GetAppearanceSetting("sidePanelsOffsetY", 50)) or 0))
+    if not self:GetAppearanceSetting("sidePanelsOffsetEnabled", true) or offsetY == 0 then
+        self:RestorePresetSidePanels(style)
+        return
+    end
+    style.sideOriginal = style.sideOriginal or {}
+    local height = 12*36 + 11*6
+    for _, spec in ipairs({{"MultiBarRight", "rightHolder"}, {"MultiBarLeft", "leftHolder"}}) do
+        local bar, key = _G[spec[1]], spec[2]
+        local button = _G[spec[1] .. "Button1"]
+        if bar and button then
+            if not style.sideOriginal[bar] then
+                local saved = {button=button, mouse=bar:IsMouseEnabled(), points={}}
+                for i=1,button:GetNumPoints() do saved.points[i] = {button:GetPoint(i)} end
+                style.sideOriginal[bar] = saved
+            end
+            local holder = style[key] or CreateFrame("Frame", nil, bar)
+            style[key] = holder
+            holder:ClearAllPoints()
+            holder:SetPoint("TOPRIGHT", bar, "TOPRIGHT", 0, offsetY)
+            holder:SetSize(bar:GetWidth(), height)
+            holder:SetFrameLevel(bar:GetFrameLevel())
+            holder:EnableMouse(true); holder:Show(); bar:EnableMouse(false)
+            button:ClearAllPoints(); button:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, 0)
+        end
+    end
+end
+
+function module:RestorePresetSidePanels(style)
+    for bar, saved in pairs(style.sideOriginal or {}) do
+        bar:EnableMouse(saved.mouse)
+        saved.button:ClearAllPoints()
+        for _, point in ipairs(saved.points) do saved.button:SetPoint(unpack(point)) end
+    end
+    style.sideOriginal = nil
+    if style.rightHolder then style.rightHolder:Hide() end
+    if style.leftHolder then style.leftHolder:Hide() end
+end
+
 local groups = {
     bags = {
         root = "MainMenuBarBackpackButton", shown = "bagsShown", position = "bagPosition",
-        title = "ui.bags_a5b99f75", id = "ActionBarBags",
+        title = "ui.bags_a5b99f75", id = "ActionBarBags", scalePrefix = "bagGroup",
         buttons = { "MainMenuBarBackpackButton", "CharacterBag0Slot", "CharacterBag1Slot",
             "CharacterBag2Slot", "CharacterBag3Slot", "KeyRingButton" },
     },
     micro = {
         root = "CharacterMicroButton", shown = "microMenuShown", position = "microMenuPosition",
-        title = "ui.micro_menu_0fc8f435", id = "ActionBarMicroMenu",
+        title = "ui.micro_menu_0fc8f435", id = "ActionBarMicroMenu", scalePrefix = "microMenu",
         buttons = { "CharacterMicroButton", "SpellbookMicroButton", "TalentMicroButton",
             "AchievementMicroButton", "QuestLogMicroButton", "SocialsMicroButton", "PVPMicroButton",
             "LFDMicroButton", "MainMenuMicroButton", "HelpMicroButton", "ParagonMicroButton",
@@ -20,6 +68,7 @@ local active, applying, stopping, restoringDefaults
 local parents, hooked = {}, {}
 local hiddenParent
 local backpackBaseScale, backpackClassicPoint, backpackClassicBagPoint
+local groupBaseScales = {}
 local watcher = CreateFrame("Frame")
 watcher:Hide()
 
@@ -46,6 +95,12 @@ local function DB()
     return SarychUI.db.profile.modules.mainmenubar
 end
 
+local function Setting(key)
+    local db = DB()
+    if module.ResolveAppearanceSetting then return module:ResolveAppearanceSetting(key, db[key], db) end
+    return db[key]
+end
+
 function module:GetAuxiliaryPosition(group)
     local key = groups[group].position
     local db = DB()
@@ -58,6 +113,19 @@ local function CloseEditor(def)
     if drag and panel and drag:IsPositionEditorOpen(def.id) then panel:Close(true) end
 end
 
+function module:GetAuxiliaryScale(group)
+    if restoringDefaults or stopping or self:GetBootBarStyle() == "classic" then return 1 end
+    local prefix = groups[group].scalePrefix
+    if not Setting(prefix .. "ScaleEnabled") then return 1 end
+    return math.max(0.5, math.min(2, tonumber(DB()[prefix .. "Scale"]) or 1))
+end
+
+function module:RestoreAuxiliaryGroupScales()
+    if InCombatLockdown() then return end
+    for button, scale in pairs(groupBaseScales) do button:SetScale(scale) end
+    groupBaseScales = {}
+end
+
 -- Layout owners pass their native anchor here before setting the button position.
 -- DragMode writes the same saved coordinates; there is no second positioning pass.
 local anchorOffset = {
@@ -68,12 +136,12 @@ local anchorOffset = {
 
 local function BackpackScaleFactor()
     local db = DB()
-    if db.backpackScaleEnabled ~= true then return 1 end
+    if Setting("backpackScaleEnabled") ~= true then return 1 end
     return math.max(0.5, math.min(2, tonumber(db.backpackScale) or 1))
 end
 
 -- Measure the row in the original backpack's units. Classic bags are centred
--- on its left edge; BFA/Dragon use a slightly lower row of 95%-scale slots.
+-- on its left edge; the other layouts align the bottom edges.
 local function BackpackRowGeometry()
     local root, bag = MainMenuBarBackpackButton, CharacterBag0Slot
     if not root or not bag then return 0, 1 end
@@ -88,7 +156,11 @@ local function BackpackRowGeometry()
         end
         if relative ~= root then return 0, 1 end
     else
-        point, relativePoint, y, bagScale = "BOTTOMLEFT", "CENTER", -20, 0.95
+        local framework = SarychUI.ActionBars
+        local style = framework:GetStyle(module)
+        local preset = style and style.auxiliaryLayout or framework.AuxiliaryLayouts.bottomRight
+        point, relativePoint, y, bagScale = preset.firstBag.point,
+            preset.firstBag.relativePoint, preset.firstBag.y, preset.bagScale
     end
     local ratio = bagScale / base
     local rowY = anchorOffset[relativePoint][2] * root:GetHeight()
@@ -110,7 +182,7 @@ end
 
 local function ScaledBackpackPoint(point, x, y)
     local root = MainMenuBarBackpackButton
-    local ratio = (backpackBaseScale or root:GetScale()) / root:GetScale()
+    local ratio = ((backpackBaseScale or root:GetScale()) * module:GetAuxiliaryScale("bags")) / root:GetScale()
     local dx, dy = BackpackScaleShift(1 / ratio)
     local offset = anchorOffset[point]
     return x * ratio + offset[1] * root:GetWidth() * (1 - ratio) + dx * ratio,
@@ -121,7 +193,7 @@ end
 -- original geometry. Scaling the backpack must not drag the whole row along.
 function module:GetBackpackSlotPoint(frame, point, relativePoint, x, y)
     local root = MainMenuBarBackpackButton
-    local factor = root:GetScale() / (backpackBaseScale or root:GetScale())
+    local factor = root:GetScale() / ((backpackBaseScale or root:GetScale()) * module:GetAuxiliaryScale("bags"))
     local dx, dy = BackpackScaleShift(factor)
     local offset = anchorOffset[relativePoint]
     local ratio = root:GetEffectiveScale() / factor / frame:GetEffectiveScale()
@@ -130,11 +202,16 @@ function module:GetBackpackSlotPoint(frame, point, relativePoint, x, y)
         y + (offset[2] * root:GetHeight() * (1 - factor) - dy) * ratio
 end
 
+function module:GetBackpackBaseScale()
+    backpackBaseScale = backpackBaseScale or (MainMenuBarBackpackButton and MainMenuBarBackpackButton:GetScale()) or 1
+    return backpackBaseScale
+end
+
 local function ApplyBackpackScale(restore)
     local root = MainMenuBarBackpackButton
     if not root then return end
-    backpackBaseScale = backpackBaseScale or root:GetScale()
-    local scale = backpackBaseScale * (restore and 1 or BackpackScaleFactor())
+    module:GetBackpackBaseScale()
+    local scale = backpackBaseScale * (restore and 1 or (BackpackScaleFactor() * module:GetAuxiliaryScale("bags")))
     if root:GetScale() == scale then return end
     CloseEditor(groups.bags)
     if module:GetBootBarStyle() == "classic" and not backpackClassicPoint then
@@ -158,16 +235,44 @@ local function ApplyBackpackScale(restore)
     end
 end
 
+-- Layouts call this after their native slot scales are set and before anchoring.
+function module:ApplyAuxiliaryGroupScales()
+    if InCombatLockdown() or VehicleOwnsMicroMenu() then return end
+    ApplyBackpackScale(restoringDefaults or stopping)
+    for key, def in pairs(groups) do
+        local factor = self:GetAuxiliaryScale(key)
+        local members = {}
+        for _, name in ipairs(def.buttons) do
+            if name ~= "SarychUIMicroMenu" and _G[name] then members[_G[name]] = true end
+        end
+        for button in pairs(members) do
+            if button ~= MainMenuBarBackpackButton then
+                local base = groupBaseScales[button] or button:GetScale()
+                groupBaseScales[button] = base
+                local parent, inherited = button:GetParent(), false
+                while parent do
+                    if members[parent] then inherited = true; break end
+                    parent = parent:GetParent()
+                end
+                button:SetScale(base * (inherited and 1 or factor))
+            end
+        end
+    end
+end
+
 local function CustomPosition(group)
     if restoringDefaults or module:GetBootBarStyle() == "classic" then return end
+    if not module:IsAppearanceSectionEnabled(group == "micro" and "microMenu" or "bags") then return end
     local cfg = module:GetAuxiliaryPosition(group)
     if cfg.enabled and type(cfg.x) == "number" and type(cfg.y) == "number" then return cfg end
 end
 
-function module:GetAuxiliaryLayoutPoint(group, point, relative, relativePoint, x, y)
+function module:GetAuxiliaryLayoutPoint(group, point, relative, relativePoint, x, y, defaultsOnly)
     groups[group].defaultPoint = {point, relative, relativePoint, x, y}
-    local cfg = CustomPosition(group)
+    local cfg = not defaultsOnly and CustomPosition(group)
     if cfg then
+        local anchor = SarychUI.ActionBars:GetPlayerBarAnchor()
+        if anchor then return cfg.point or "CENTER", anchor, cfg.relativePoint or "CENTER", cfg.x, cfg.y end
         -- Saved/editor coordinates use UIParent, but the live buttons must ride
         -- MainMenuBar's native Vehicle slide. Both layouts rest at BOTTOM (0, 0).
         -- Convert against that resting position, never against an animation's
@@ -191,6 +296,8 @@ function module:GetAuxiliaryLayoutPoint(group, point, relative, relativePoint, x
             bagDefault[4] + (to[1] - from[1]) * root:GetWidth() + x,
             bagDefault[5] + (to[2] - from[2]) * root:GetHeight() + y
     end
+    local groupScale = self:GetAuxiliaryScale(group)
+    x, y = x / groupScale, y / groupScale
     if group == "bags" then x, y = ScaledBackpackPoint(point, x, y) end
     return point, relative, relativePoint, x, y
 end
@@ -245,29 +352,53 @@ local function CurrentCoordinates(root)
     return (x or 0) - cx / scale, (y or 0) - cy / scale
 end
 
+local function DefaultCoordinates(key, root)
+    local saved = groups[key].defaultPoint
+    if not saved then return CurrentCoordinates(root) end
+    local point, relative, relativePoint, x, y = module:GetAuxiliaryLayoutPoint(
+        key, saved[1], saved[2], saved[3], saved[4], saved[5], true)
+    local rootScale = root:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local relativeScale = relative:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local cx, cy = relative:GetCenter()
+    local ux, uy = UIParent:GetCenter()
+    local p, r = anchorOffset[point], anchorOffset[relativePoint]
+    return ((cx + r[1]*relative:GetWidth())*relativeScale - ux)/rootScale + x - p[1]*root:GetWidth(),
+        ((cy + r[2]*relative:GetHeight())*relativeScale - uy)/rootScale + y - p[2]*root:GetHeight(), "CENTER", "CENTER"
+end
+
 local function GroupBounds(def)
     local left, bottom, right, top
+    local anchor, anchorLeft, anchorBottom
     for _, name in ipairs(def.buttons) do
         local button = _G[name]
         -- The compatibility holder is not artwork; its rectangle may cover
         -- unrelated bars. Measure the concrete buttons inside the group.
         if button and name ~= "SarychUIMicroMenu" and button:IsVisible() then
-            -- Micro art can be much smaller than its mouse hit area. Bag rims
-            -- have transparent padding, so use their icon (or the slot itself).
-            local art = def == groups.micro and button.GetNormalTexture and button:GetNormalTexture()
-                or _G[name .. "IconTexture"]
+            -- Micro art is smaller than its mouse area. Bags use the button
+            -- rectangles themselves: icon/rim textures can report oversized
+            -- dimensions even with anchors. In the default bag row the union
+            -- ends exactly at the backpack's top/right edges.
+            local art
+            if def == groups.micro then
+                art = button.GetNormalTexture and button:GetNormalTexture()
+                    or _G[name .. "IconTexture"]
+            end
             local x, y, w, h
+            local region = button
             -- A pressed/disabled button temporarily hides its normal texture;
             -- the artwork's geometry still describes the same button.
             if art and (def == groups.micro or art:IsShown()) then
                 x, y, w, h = art:GetLeft(), art:GetBottom(), art:GetWidth(), art:GetHeight()
+                region = art
             end
             if not (x and y and w and h and w > 0 and h > 0) then
                 x, y, w, h = button:GetRect()
+                region = button
             end
             if x and y and w and h and w > 0 and h > 0 then
                 local ratio = button:GetEffectiveScale() / UIParent:GetEffectiveScale()
                 x, y, w, h = x * ratio, y * ratio, w * ratio, h * ratio
+                if not anchor then anchor, anchorLeft, anchorBottom = region, x, y end
                 left = left and math.min(left, x) or x
                 bottom = bottom and math.min(bottom, y) or y
                 right = right and math.max(right, x + w) or x + w
@@ -275,11 +406,24 @@ local function GroupBounds(def)
             end
         end
     end
-    return left, bottom, right, top
+    -- Keep an actual artwork anchor and its coordinates from this same sample.
+    -- The moved holder may already report its next position while child texture
+    -- coordinates still describe the previous layout pass.
+    return left, bottom, right, top, anchor, anchorLeft, anchorBottom
+end
+
+function module:GetAuxiliaryGroupBounds(key)
+    local def = groups[key]
+    if def then return GroupBounds(def) end
 end
 
 function module:ApplyAuxiliaryControls()
     if not active or applying or stopping then return end
+    local adapter = SarychUI.ActionBars:GetActiveStyle(self)
+    if adapter and adapter.ownsAuxiliaryControls then
+        adapter:LayoutBagsAndMicroMenu()
+        return
+    end
     if InCombatLockdown() then
         watcher:RegisterEvent("PLAYER_REGEN_ENABLED")
         return
@@ -300,19 +444,21 @@ function module:ApplyAuxiliaryControls()
     EnsureGroup(groups.micro)
     ApplyBackpackScale()
     ApplyPlayerLayout()
-    local positioningAllowed = self:GetBootBarStyle() ~= "classic"
     for _, key in ipairs({ "bags", "micro" }) do
+        local style = self:GetBootBarStyle()
+        local positioningAllowed = style ~= "classic"
+            and self:IsAppearanceSectionEnabled(key == "micro" and "microMenu" or "bags")
         local def = groups[key]
         local root = _G[def.root]
         if root then
             local cfg = self:GetAuxiliaryPosition(key)
-            local shown = DB()[def.shown] ~= false
+            local shown = Setting(def.shown) ~= false
             if not shown or not cfg.enabled or not positioningAllowed then CloseEditor(def) end
             for _, name in ipairs(def.buttons) do
                 local button = _G[name]
                 if button then
                     local buttonShown = shown and not (key == "bags"
-                        and DB().backpackOnly == true and name ~= def.root)
+                        and Setting("backpackOnly") == true and name ~= def.root)
                     local parent = buttonShown and parents[button] or hiddenParent
                     if button:GetParent() ~= parent then button:SetParent(parent) end
                 end
@@ -327,10 +473,12 @@ function module:ApplyAuxiliaryControls()
                     drag:RegisterPositionEditor(def.id, root, {
                         title = def.title,
                         getConfig = function() return module:GetAuxiliaryPosition(key) end,
+                        getDefaultPosition = function() return DefaultCoordinates(key, root) end,
                         onApply = Refresh, onClosed = Refresh, notifyPreview = Refresh,
                     }, {
                         clampToScreen = false,
-                        getDragBounds = function() return GroupBounds(def) end,
+                        getDragBounds = function() return module:GetAuxiliaryGroupBounds(key) end,
+                        liveDragBounds = true,
                     })
                     if drag.RefreshDragOverlay then drag:RefreshDragOverlay(def.id) end
                 elseif drag then
@@ -369,6 +517,19 @@ function module:SetBackpackScale(enabled, value)
         cfg.y = cfg.y * ratio + offset[2] * root:GetHeight() * (1 - ratio)
             + (newY - oldY) / BackpackScaleFactor()
     end
+    self:ApplyAuxiliaryControls()
+end
+
+function module:SetAuxiliaryScale(group, enabled, value)
+    if InCombatLockdown() then return end
+    local def = groups[group]
+    CloseEditor(def)
+    local old = self:GetAuxiliaryScale(group)
+    if enabled ~= nil then DB()[def.scalePrefix .. "ScaleEnabled"] = enabled == true end
+    if value ~= nil then DB()[def.scalePrefix .. "Scale"] = math.max(0.5, math.min(2, tonumber(value) or 1)) end
+    local ratio = old / self:GetAuxiliaryScale(group)
+    local cfg = self:GetAuxiliaryPosition(group)
+    if cfg.enabled and cfg.x and cfg.y then cfg.x, cfg.y = cfg.x * ratio, cfg.y * ratio end
     self:ApplyAuxiliaryControls()
 end
 
@@ -426,6 +587,13 @@ function module:EnableAuxiliaryControls()
 end
 
 function module:DisableAuxiliaryControls()
+    local adapter = SarychUI.ActionBars:GetActiveStyle(self)
+    if adapter and adapter.ownsAuxiliaryControls then
+        active = false
+        watcher:UnregisterAllEvents()
+        watcher:Hide()
+        return
+    end
     if InCombatLockdown() then
         stopping = true
         watcher:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -437,6 +605,7 @@ function module:DisableAuxiliaryControls()
         if SarychUI.DragMode then SarychUI.DragMode:UnregisterFrame(def.id) end
     end
     ApplyBackpackScale(true)
+    self:RestoreAuxiliaryGroupScales()
     if not VehicleOwnsMicroMenu() and not LayoutAnimating() then
         restoringDefaults = true
         ApplyPlayerLayout()
@@ -455,6 +624,8 @@ watcher:SetScript("OnEvent", function(_, event, unit)
     if event == "UNIT_ENTERING_VEHICLE" and not InCombatLockdown() then
         applying = true
         for _, def in pairs(groups) do CloseEditor(def) end
+        module:RestoreAuxiliaryGroupScales()
+        ApplyBackpackScale(true)
         applying = false
     end
     if event == "PLAYER_REGEN_ENABLED" then

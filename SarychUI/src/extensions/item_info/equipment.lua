@@ -14,6 +14,21 @@ local weights = {
 local high = {[2] = {73, 1}, [3] = {81.375, .8125}, [4] = {91.45, .65}}
 local low = {[2] = {8, 2}, [3] = {.75, 1.8}, [4] = {26, 1.2}}
 local cache, cacheSize = {}, 0
+local pendingItems, pendingNames, pendingUnits = {}, {}, {}
+local function ItemID(link)
+    return tonumber(link) or type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+end
+
+function owner:IsPendingItemInfo(itemID)
+    return pendingItems[tonumber(itemID)] or next(pendingNames) ~= nil or next(pendingUnits) ~= nil
+end
+
+function owner:ResetPendingItemInfoFallbacks()
+    -- A full visible-view refresh rebuilds interest in misses without an ID.
+    -- Closed/replaced unit views must not keep admitting unrelated completions.
+    for key in pairs(pendingNames) do pendingNames[key] = nil end
+    for unit in pairs(pendingUnits) do pendingUnits[unit] = nil end
+end
 local colors = {{.55,.55,.55}, {1,1,1}, {.12,1,0}, {0,.5,1}, {.69,.28,.97}, {.94,.47,0}, {1,0,0}}
 local colorSteps = {{.45,.45,.45}, {-.88,0,-1}, {-.12,-.5,1}, {.69,-.22,-.03}, {.25,.19,-.96}, {.06,-.47,0}}
 
@@ -23,7 +38,12 @@ function owner:GetItemData(link)
     if not link then return end
     if cache[link] then return cache[link] end
     local name, _, quality, level, _, _, _, _, location = GetItemInfo(link)
-    if not name or not quality or not level or not location then return end
+    local id = ItemID(link)
+    if not name or not quality or not level or not location then
+        if id then pendingItems[id] = true else pendingNames[link] = true end
+        return
+    end
+    if id then pendingItems[id] = nil else pendingNames[link] = nil end
     if cacheSize >= 512 then cache, cacheSize = {}, 0 end
     local item = {name = name, quality = quality, level = level, location = location}
     cache[link], cacheSize = item, cacheSize + 1
@@ -64,6 +84,7 @@ end
 function owner:GetUnitEquipment(unit)
     if self.unitSnapshots and self.unitSnapshots[unit] then return self.unitSnapshots[unit] end
     local result = {slots = {}, count = 0, scoreCount = 0, score = 0, average = 0}
+    if unit then pendingUnits[unit] = nil end
     if not unit or not UnitIsPlayer(unit) then return result end
     local _, class = UnitClass(unit)
     local total = 0
@@ -78,6 +99,9 @@ function owner:GetUnitEquipment(unit)
                 else result.pending = true end
             elseif GetInventoryItemTexture and GetInventoryItemTexture(unit, slot) then
                 result.pending = true
+                -- Native inventory may expose the texture before its link/ID.
+                -- Retain completion recovery until a later scan resolves it.
+                pendingUnits[unit] = true
             end
         end
     end

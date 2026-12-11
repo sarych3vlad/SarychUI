@@ -31,7 +31,9 @@ local function SetRuntimeEnabledInDB(enable)
 end
 
 local function ApplyRaidRollRuntime(enable)
+	if SarychUI_RaidRollTest then SarychUI_RaidRollTest:StopTestMode() end
 	RaidRollEnabled = enable and true or false
+	if SarychUI_SetRaidRollRuntimeActive then SarychUI_SetRaidRollRuntimeActive(RaidRollEnabled) end
 	if not enable then
 		if RR_RollFrame and RR_RollFrame.Hide then RR_RollFrame:Hide() end
 		if RR_LOOT_FRAME and RR_LOOT_FRAME.Hide then RR_LOOT_FRAME:Hide() end
@@ -84,6 +86,18 @@ function wrapper:GetOptions()
             get=function() return wrapper:IsRuntimeEnabled() end,
             set=function(_,value) wrapper:SetRuntimeEnabled(value) end},
     }}
+    result.suiTabBarExtra = {
+        type = "execute", name = "ui.options_ec1868c5a7",
+        suiTestActive = function() return SarychUI_RaidRollTest:IsTestModeEnabled() end,
+        disabled = function() return not wrapper:IsRuntimeEnabled() end,
+        func = function()
+            if SarychUI_RaidRollTest:IsTestModeEnabled() then
+                SarychUI_RaidRollTest:StopTestMode()
+            else
+                SarychUI_RaidRollTest:StartTestMode()
+            end
+        end,
+    }
     for key,group in pairs(SarychUI_GetRaidRollOptions()) do
         group.hidden=function() return not wrapper:IsRuntimeEnabled() end
         result.args[key]=group

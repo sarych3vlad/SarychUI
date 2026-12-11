@@ -6,7 +6,12 @@ local V = { hosts = {}, widgets = {}, pool = {}, editing = false, testing = fals
 tracker.Standalone = V
 local names = { Aesa = "Aesa/Afflicted", OmniBar = "OmniBar" }
 local trackedUnits = { "target", "focus", "arena1", "arena2", "arena3" }
-local unitNames = { target = "Цель", focus = "Фокус", arena1 = "Арена 1", arena2 = "Арена 2", arena3 = "Арена 3" }
+local unitKeys = { target = "ui.target_1d6ae787", focus = "ui.focus_1913a1d2" }
+local function UnitLabel(unit)
+    local number = tonumber(string.match(unit, "^arena(%d+)$"))
+    if number then return SUI:T("ui.arena.unit_number", number) end
+    return unitKeys[unit] and SUI:T(unitKeys[unit]) or nil
+end
 local function DefaultY(group)
     local offsets = { target = 0, focus = -180, arena1 = 240, arena2 = 80, arena3 = -80, separateInterrupts = -100 }
     return offsets[group] or 0
@@ -131,7 +136,8 @@ local function Host(style, group)
     host:SetFrameStrata("MEDIUM")
     host:SetSize(180, 40)
     host:SetClampedToScreen(true)
-    local label = (style == "Interrupts" and "Прерывания" or names[style]) .. (unitNames[group] and " — " .. unitNames[group] or "")
+    local unitLabel = UnitLabel(group)
+    local label = (style == "Interrupts" and SUI:T("interrupts") or names[style]) .. (unitLabel and " — " .. unitLabel or "")
     host.dragID = "cooldownTracking" .. key
     host.style, host.group = style, group
     local cfg = DB().enemyViews[style]
@@ -150,7 +156,7 @@ local function Host(style, group)
     SUI.PositionDragPanel:RegisterFrame(host.dragID, {
         moduleKey = "party_abilities", subKey = "enemyViews." .. style .. ".positions." .. group,
         title = label, xKey = "x", yKey = "y", aKey = "point", rKey = "relativePoint",
-        defaultX = pos.x, defaultY = pos.y, defaultA = "CENTER", defaultR = "CENTER",
+        defaultX = 200, defaultY = DefaultY(group), defaultA = "CENTER", defaultR = "CENTER",
         dragFlag = "moving",
         onClosed = function() V.editing = false; V.editHost = nil; V._layoutValid = false end,
     })
@@ -213,20 +219,20 @@ local function Samples()
     local now = GetTime()
     local result = {}
     local samples = {
-        {45438, "test-target", "Цель"}, {48792, "test-focus", "Фокус"},
-        {12043, "test-target", "Цель"}, {48707, "test-focus", "Фокус"},
-        {12472, "test-target", "Цель"}, {49028, "test-focus", "Фокус"},
-        {2139, "test-target", "Цель"}, {6552, "test-focus", "Фокус"},
-        {1766, "test-target", "Цель"},
-        {45438, "test-arena1", "Арена 1"}, {2139, "test-arena1", "Арена 1"},
-        {48792, "test-arena2", "Арена 2"}, {47528, "test-arena2", "Арена 2"},
-        {31224, "test-arena3", "Арена 3"}, {1766, "test-arena3", "Арена 3"},
+        {45438, "test-target", "target"}, {48792, "test-focus", "focus"},
+        {12043, "test-target", "target"}, {48707, "test-focus", "focus"},
+        {12472, "test-target", "target"}, {49028, "test-focus", "focus"},
+        {2139, "test-target", "target"}, {6552, "test-focus", "focus"},
+        {1766, "test-target", "target"},
+        {45438, "test-arena1", "arena1"}, {2139, "test-arena1", "arena1"},
+        {48792, "test-arena2", "arena2"}, {47528, "test-arena2", "arena2"},
+        {31224, "test-arena3", "arena3"}, {1766, "test-arena3", "arena3"},
     }
     for i, sample in ipairs(samples) do
         local id = sample[1]
         local record = SUI.Data.EnemyAbilities.Catalog[id]
         result[i] = {key="test"..i,guid=sample[2],id=id,
-            name=sample[3],class=record.class,start=now-((now%20)+3),duration=record.base,
+            name=UnitLabel(sample[3]),class=record.class,start=now-((now%20)+3),duration=record.base,
             texture=select(3,GetSpellInfo(id)),data={enabled=true}}
     end
     return result
@@ -448,22 +454,22 @@ function tracker:AddEnemyDisplayOptions(group)
         return { type="group", name=name, inline=true, order=order, args=args or {} }
     end
     group.args.general.args = {
-        display = Section("Отображение", 1, {
-            mode={type="select",name="Размещение",order=1,
-                values={arena="На рамках арены",standalone="Отдельно на экране",__order={"arena","standalone"}},
+        display = Section("ui.tooltip.mode", 1, {
+            mode={type="select",name="ui.cooldown_tracking.placement",order=1,
+                values={arena="ui.cooldown_tracking.on_arena_frames",standalone="ui.cooldown_tracking.standalone",__order={"arena","standalone"}},
                 get=function()return DB().enemyMode end,set=function(_,v)DB().enemyMode=v;Refresh()end},
-            style={type="select",name="Внешний вид",order=2,
+            style={type="select",name="ui.appearance_c407960b",order=2,
                 hidden=function()return DB().enemyMode~="standalone" end,
                 values={Aesa="Aesa/Afflicted",OmniBar="OmniBar",__order={"Aesa","OmniBar"}},
                 get=function()return DB().enemyStyle end,set=function(_,v)DB().enemyStyle=v;Refresh()end},
         }),
-        interrupts = Section("Отдельное отображение прерываний", 2, {
-            enabled={type="toggle",name="Включить",order=1,
+        interrupts = Section("ui.cooldown_tracking.separate_interrupts", 2, {
+            enabled={type="toggle",name="ui.enable_a54eaf37",order=1,
                 get=function()return DB().separateInterrupts==true end,
                 set=function(_,v)DB().separateInterrupts=v;Refresh()end},
-            appearance={type="select",name="Внешний вид",order=2,
+            appearance={type="select",name="ui.appearance_c407960b",order=2,
                 hidden=function()return not DB().separateInterrupts end,
-                values={current="Текущий стиль внешнего вида",original="Оригинальный InterruptBar",__order={"current","original"}},
+                values={current="ui.cooldown_tracking.current_style",original="ui.cooldown_tracking.original_interruptbar",__order={"current","original"}},
                 get=function()return DB().interruptAppearance or "current" end,
                 set=function(_,v)DB().interruptAppearance=v;Refresh()end},
         }),
@@ -490,7 +496,7 @@ function tracker:AddEnemyDisplayOptions(group)
         end
         local function Move(positionGroup, label, order)
             return {type="execute",name=function()
-                return label .. (V.editHost and V.editHost.style==current and V.editHost.group==positionGroup and " |cff00ff00(вкл)|r" or "")
+                return SUI:T(label) .. (V.editHost and V.editHost.style==current and V.editHost.group==positionGroup and SUI:T("ui.options_86bab9d866") or "")
             end,order=order,width="full",
                 disabled=function()return current=="Aesa" and C()[positionGroup.."Enabled"]==false end,
                 func=function()
@@ -507,70 +513,70 @@ function tracker:AddEnemyDisplayOptions(group)
                 end}
         end
         local args={}
-        group.args[current]={type="group",name=extra and "Настройки прерываний" or "Настройки "..names[current],order=extra and 21 or 20,
+        group.args[current]={type="group",name=extra and "ui.cooldown_tracking.interrupt_settings" or SUI:T("ui.cooldown_tracking.style_settings", names[current]),order=extra and 21 or 20,
             hidden=function()
                 if extra then return not SeparateInterrupts(DB()) end
                 return DB().enemyMode~="standalone" or DB().enemyStyle~=current
             end,args=args}
         if current=="Aesa" then
-            args.units=Section("У кого показывать",1)
+            args.units=Section("ui.cooldown_tracking.show_for",1)
             args.units.suiThreeCol=true
             for index,unit in ipairs(trackedUnits) do
-                args.units.args[unit]=Toggle(unit.."Enabled",unitNames[unit],true,index)
+                args.units.args[unit]=Toggle(unit.."Enabled",UnitLabel(unit),true,index)
             end
         end
-        args.appearance=Section("Внешний вид",current=="Aesa" and 3 or 1)
+        args.appearance=Section("ui.appearance_c407960b",current=="Aesa" and 3 or 1)
         local appearance=args.appearance.args
         if current=="Aesa" then
-            appearance.display=Select("display","Отображение",{bars="Полоска",icons="Иконка",__order={"bars","icons"}},"bars",1)
+            appearance.display=Select("display","ui.tooltip.mode",{bars="ui.arena.timer_bars",icons="ui.arena.timer_icons",__order={"bars","icons"}},"bars",1)
         end
         appearance.size=Slider("size",function()
-            return current=="Aesa" and C().display~="icons" and "Высота полоски" or "Размер иконки"
+            return current=="Aesa" and C().display~="icons" and "ui.arena.timer_bar_height" or "ui.attack.icon_size"
         end,12,64,2)
-        appearance.rows=Slider("rows","Максимум таймеров",1,40,4)
-        appearance.spacing=Slider("spacing","Отступ",0,20,5)
+        appearance.rows=Slider("rows","ui.cooldown_tracking.max_timers",1,40,4)
+        appearance.spacing=Slider("spacing","ui.options_7a88372d69",0,20,5)
         if current=="Aesa" then
             local function Icons()return C().display=="icons" end
-            appearance.width=Slider("width","Ширина полоски",80,400,3)
+            appearance.width=Slider("width","ui.arena.timer_bar_width",80,400,3)
             appearance.width.hidden=Icons
-            appearance.perColumn=Slider("perColumn","Иконок в столбце",1,40,3.1)
+            appearance.perColumn=Slider("perColumn","ui.cooldown_tracking.icons_per_column",1,40,3.1)
             appearance.perColumn.hidden=function()return not Icons()end
-            appearance.columnDirection=Select("columnDirection","Направление столбцов",
-                {right="Вправо",left="Влево",__order={"right","left"}},"right",3.2)
+            appearance.columnDirection=Select("columnDirection","ui.cooldown_tracking.column_direction",
+                {right="ui.options_85d9486df1",left="ui.options_b52750122c",__order={"right","left"}},"right",3.2)
             appearance.columnDirection.hidden=function()return not Icons()end
-            appearance.iconSide=Select("iconSide","Положение иконки",{left="Слева",right="Справа",__order={"left","right"}},"left",6)
-            appearance.sort=Select("sort","Порядок перезарядок",{first="Истекающие сверху",last="Истекающие снизу",__order={"first","last"}},"first",7)
-            args.bars=Section("Оформление полоски",4,{
-                texture=Select("texture","Текстура",TextureChoices,"SarychUI Aesa - Steel",1),
-                colorMode=Select("colorMode","Цвет полоски",{original="Стиль аддона",class="По классу",custom="Свой цвет",remaining="По оставшемуся времени",__order={"original","class","custom","remaining"}},"original",2),
-                color={type="color",name="Свой цвет",order=3,
+            appearance.iconSide=Select("iconSide","ui.cooldown_tracking.icon_position",{left="ui.attack.position.left",right="ui.attack.position.right",__order={"left","right"}},"left",6)
+            appearance.sort=Select("sort","ui.cooldown_tracking.cooldown_order",{first="ui.cooldown_tracking.expiring_top",last="ui.cooldown_tracking.expiring_bottom",__order={"first","last"}},"first",7)
+            args.bars=Section("ui.cooldown_tracking.bar_appearance",4,{
+                texture=Select("texture","ui.texture",TextureChoices,"SarychUI Aesa - Steel",1),
+                colorMode=Select("colorMode","ui.cooldown_tracking.bar_color",{original="ui.cooldown_tracking.addon_style",class="ui.by_class",custom="ui.options_e51629dea7",remaining="ui.cooldown_tracking.by_time",__order={"original","class","custom","remaining"}},"original",2),
+                color={type="color",name="ui.options_e51629dea7",order=3,
                     hidden=function()return C().colorMode~="custom" end,
                     get=function()return unpack(C().color)end,
                     set=function(_,r,g,b)C().color={r,g,b};V:Refresh()end},
-                highlightNew=Toggle("highlightNew","Выделять новую перезарядку",true,4),
+                highlightNew=Toggle("highlightNew","ui.cooldown_tracking.highlight_new",true,4),
             })
             args.bars.hidden=Icons
             args.bars.args.highlightNew.hidden=function() return (C().colorMode or "original")~="original" end
         else
-            appearance.perRow=Slider("perRow","Иконок в ряду",1,20,3)
+            appearance.perRow=Slider("perRow","ui.cooldown_tracking.icons_per_row",1,20,3)
         end
         if not extra then
-            appearance.alpha=Slider("alpha","Прозрачность",0.1,1,8);appearance.alpha.step=0.05
-            appearance.growUp=Toggle("growUp","Рост вверх",current=="OmniBar",9)
+            appearance.alpha=Slider("alpha","ui.transparency_94a43d8b",0.1,1,8);appearance.alpha.step=0.05
+            appearance.growUp=Toggle("growUp","ui.cooldown_tracking.grow_up",current=="OmniBar",9)
             if current=="OmniBar" then
-                appearance.names=Toggle("names","Имена противников",false,6)
-                appearance.align=Select("align","Рост иконок",{left="Слева направо",center="От центра",right="Справа налево",__order={"left","center","right"}},"left",7)
+                appearance.names=Toggle("names","ui.cooldown_tracking.enemy_names",false,6)
+                appearance.align=Select("align","ui.cooldown_tracking.icon_growth",{left="ui.options_f80a0cc7d0",center="ui.cooldown_tracking.from_center",right="ui.options_79b471d2d2",__order={"left","center","right"}},"left",7)
             end
         else
             args.appearance.hidden=function()return DB().interruptAppearance~="original" end
         end
-        args.position=Section("Расположение",2)
+        args.position=Section("ui.position_a70a9ff4",2)
         if current=="Aesa" then
             for index,unit in ipairs(trackedUnits) do
-                args.position.args[unit]=Move(unit,"Свободное перемещение — "..unitNames[unit],index)
+                args.position.args[unit]=Move(unit,SUI:T("ui.move_named", UnitLabel(unit)),index)
             end
         else
-            args.position.args.move=Move(extra and "separateInterrupts" or "all",extra and "Свободное перемещение — Прерывания" or "Свободное перемещение",extra and 6 or 1)
+            args.position.args.move=Move(extra and "separateInterrupts" or "all",extra and SUI:T("ui.move_named", SUI:T("interrupts")) or "ui.arena.timer_move",extra and 6 or 1)
         end
     end
     local testButton={type="execute",

@@ -34,6 +34,23 @@ local UnitAffectingCombat = UnitAffectingCombat;
 local GetSchoolString = GetSchoolString;
 local GetSpellInfo = GetSpellInfo;
 
+-- These cooldowns belong only to this display. Reusing the same native timer
+-- every render frame restarts setup/hooks without changing its absolute expiry.
+local function SetDisplayCooldown(cooldown, startTime, duration)
+	if not startTime or not duration or duration <= 0 then startTime, duration = 0, 0; end
+	if cooldown.locStartTime == startTime and cooldown.locDuration == duration then
+		-- The entrance animation temporarily hides a configured sweep. Once its
+		-- caller permits it, restore native visibility without restarting time.
+		if startTime > 0 and duration > 0 then
+			if not cooldown:IsShown() then cooldown:Show(); end
+		elseif cooldown:IsShown() then cooldown:Hide(); end
+		return;
+	end
+	CooldownFrame_SetTimer(cooldown, startTime, duration, 1);
+	if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(cooldown, startTime, duration, 1, "auraTracking"); end
+	cooldown.locStartTime, cooldown.locDuration = startTime, duration;
+end
+
 local MECHANIC_CHARM			= 1;
 local MECHANIC_DISORIENTED      = 2;
 local MECHANIC_DISARM           = 3;
@@ -187,10 +204,14 @@ local function CaptureFontDefaults(self)
 end
 
 local function SetFontExact(fs, path, size, flags)
-	if not fs then return; end
+	if not fs then return false; end
 	path = path or "Fonts\\FRIZQT__.TTF";
 	flags = type(flags) == "string" and flags or "";
 	size = tonumber(size) or 12;
+	local appliedPath, appliedSize, appliedFlags = fs:GetFont();
+	if fs.locFontRequestPath == path and fs.locFontRequestSize == size and fs.locFontRequestFlags == flags
+		and appliedPath == fs.locFontAppliedPath and appliedSize == fs.locFontAppliedSize
+		and appliedFlags == fs.locFontAppliedFlags and appliedPath and appliedSize then return false; end
 	CaptureTextStyle(fs);
 	-- XML font objects (MovieSubtitleFont / GameFontNormalHuge) keep their own
 	-- size and put it back when the test frame is shown. Detach first.
@@ -205,6 +226,12 @@ local function SetFontExact(fs, path, size, flags)
 		fs:SetFont("Fonts\\FRIZQT__.TTF", size, "");
 	end
 	RestoreTextStyle(fs);
+	appliedPath, appliedSize, appliedFlags = fs:GetFont();
+	if appliedPath and appliedSize and math.abs(appliedSize - size) <= 0.5 then
+		fs.locFontRequestPath, fs.locFontRequestSize, fs.locFontRequestFlags = path, size, flags;
+		fs.locFontAppliedPath, fs.locFontAppliedSize, fs.locFontAppliedFlags = appliedPath, appliedSize, appliedFlags;
+	end
+	return true;
 end
 
 local function ApplyTextSizes()
@@ -214,13 +241,14 @@ local function ApplyTextSizes()
 	local timerSize = GetTimerFontSize();
 	self.locNameFontSize = nameSize;
 	self.locTimerFontSize = timerSize;
-	SetFontExact(self.AbilityName, nameFontPath, nameSize, nameFontFlags);
-	self.AbilityName:SetHeight(math.max(nameSize, 20));
+	local changed = SetFontExact(self.AbilityName, nameFontPath, nameSize, nameFontFlags);
 
 	local timeLeft = self.TimeLeft;
 	if not timeLeft or not timerFontPath then return; end
-	SetFontExact(timeLeft.NumberText, timerFontPath, timerSize, timerFontFlags);
-	SetFontExact(timeLeft.SecondsText, timerFontPath, timerSize, timerFontFlags);
+	changed = SetFontExact(timeLeft.NumberText, timerFontPath, timerSize, timerFontFlags) or changed;
+	changed = SetFontExact(timeLeft.SecondsText, timerFontPath, timerSize, timerFontFlags) or changed;
+	if not changed and self.locTextSizesApplied then return; end
+	self.AbilityName:SetHeight(math.max(nameSize, 20));
 	timeLeft.NumberText:SetHeight(math.max(timerSize, 20));
 	timeLeft.SecondsText:SetHeight(math.max(timerSize, 20));
 	timeLeft:SetHeight(math.max(timerSize, 20));
@@ -234,6 +262,7 @@ local function ApplyTextSizes()
 	timeLeft.NumberText:SetText(previousNumber or "");
 	timeLeft.secondsWidth = timeLeft.SecondsText:GetStringWidth();
 	timeLeft.baseNumberWidth = timeLeft.NumberText:GetStringWidth() + LOSS_OF_CONTROL_TIME_OFFSET;
+	self.locTextSizesApplied = true;
 end
 
 local function LayoutSingleTexts(self)
@@ -434,28 +463,28 @@ local function ShowMultipleEffects(self, effects, animate)
 		local holder = GetMultiIcon(i);
 		holder:ClearAllPoints();
 		holder:SetPoint("LEFT", self, "CENTER", -totalWidth / 2 + (i - 1) * (MULTI_ICON_SIZE + MULTI_ICON_GAP), 0);
-		holder.Icon:SetTexture(effect.iconTexture);
-		if effect.duration and effect.duration > 0 then
-			CooldownFrame_SetTimer(holder.Cooldown, effect.startTime, effect.duration, 1);
-			if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(holder.Cooldown, effect.startTime, effect.duration, 1, "auraTracking") end
+		holder.Icon.SetTexture(holder.Icon, effect.iconTexture);
+		if effect.startTime and effect.duration and effect.duration > 0 and effect.expirationTime and effect.expirationTime > 0 then
+			SetDisplayCooldown(holder.Cooldown, effect.startTime, effect.duration);
 			holder.Cooldown:Show();
 		else
+			SetDisplayCooldown(holder.Cooldown, nil, 0);
 			holder.Cooldown:Hide();
 		end
-		holder:Show();
-		if animate and holder.Anim then holder.Anim:Play(); end
+		holder.Show(holder);
+		if animate and holder.Anim then holder.Anim.Play(holder.Anim); end
 	end
 	if animate then
 		local style = GetLineStyle();
 		if style == "default" then
-			self.RedLineTop.Anim:Play();
-			self.RedLineBottom.Anim:Play();
+			self.RedLineTop.Anim.Play(self.RedLineTop.Anim);
+			self.RedLineBottom.Anim.Play(self.RedLineBottom.Anim);
 		elseif style == "thin" then
 			self.thinLineAnim = 0;
 			SetThinLineWidth(self, THIN_LINE_HALF_WIDTH * 0.1);
 		end
 	end
-	self:Show();
+	self.Show(self);
 end
 
 -- animation
@@ -611,7 +640,9 @@ local function LossOfControlFrame_UpdateData(animate)
 
 	local self = LossOfControlFrame;
 	local eventCount = #lossOfControlData;
-	if multipleMode and eventCount > 1 then
+    local options = GetOptionsDB();
+    local compactSingle = options and options.compactSingle == true and not unlockData;
+    if multipleMode and (eventCount > 1 or (eventCount == 1 and compactSingle)) then
 		self.fadeTime = nil;
 		ShowMultipleEffects(self, lossOfControlData, animate ~= false);
 		return;
@@ -704,7 +735,7 @@ function LossOfControlGetEventInfo(index)
 	return locType, spellID, text, iconTexture, startTime, timeRemaining, duration, lockoutSchool, priority, displayType;
 end
 
-local function LossOfControlAddOrUpdateDebuff(spellID, name, icon, duration, expirationTime)
+local function LossOfControlAddOrUpdateDebuff(spellID, name, icon, duration, expirationTime, deferDisplay)
 	if not IsEnabled() then
 		return;
 	end
@@ -712,7 +743,16 @@ local function LossOfControlAddOrUpdateDebuff(spellID, name, icon, duration, exp
 	-- The catalog includes ranks explicitly; only exact IDs qualify here.
 	local LOCSpellMechanic = LOC_DATA[spellID];
 	if LOCSpellMechanic and MECHANIC_OPTION[LOCSpellMechanic] then
-		local startTime = expirationTime and duration and expirationTime > 0 and (expirationTime - duration) or GetTime();
+		duration = type(duration) == "number" and duration >= 0 and duration or 0;
+		expirationTime = type(expirationTime) == "number" and expirationTime >= 0 and expirationTime or 0;
+		local previous = tempLossOfControlData[spellID];
+		if previous and previous.duration == duration and previous.expirationTime == expirationTime
+			and previous.name == name and previous.iconTexture == icon then return false; end
+		local knownStart = duration > 0 and expirationTime > 0;
+		local startTime = knownStart and (expirationTime - duration) or nil;
+		-- Native timing corrections can shorten an existing control. Only a new
+		-- ID or a later, known application start warrants another sound/pop.
+		local newInstance = not previous or (knownStart and previous.knownStart and startTime > previous.startTime);
 		local priority = LOCMechanicData[LOCSpellMechanic][2] or 0;
 		local text = LOCMechanicData[LOCSpellMechanic][1] or name;
 
@@ -723,55 +763,61 @@ local function LossOfControlAddOrUpdateDebuff(spellID, name, icon, duration, exp
 			name 			= name,
 			iconTexture 	= icon,
 			startTime 		= startTime,
+			knownStart      = knownStart,
 			duration 		= duration,
 			priority 		= priority,
 			expirationTime  = expirationTime,
 			displayType 	= DISPLAY_TYPE_FULL
 		};
-		LossOfControlFrame_UpdateData();
+		if not deferDisplay then LossOfControlFrame_UpdateData(newInstance); end
+		return true, newInstance;
 	end
 end
 
-local function LossOfControlRemoveDebuff(spellID)
+local function LossOfControlRemoveDebuff(spellID, deferDisplay)
 	if not IsEnabled() then
 		return;
 	end
+	local existed = tempLossOfControlData[spellID] ~= nil;
 	tempLossOfControlData[spellID] = nil;
-	LossOfControlFrame_UpdateData();
+	-- Explicit calls also close the unlock preview. Aura scans refresh once,
+	-- only when a displayed control actually changed, without replaying sound.
+	if not deferDisplay then LossOfControlFrame_UpdateData(false); end
+	return existed;
 end
 
 local auraTrackerStorage = {};
+local function ScanPlayerDebuffs()
+	local changed, added = false, false;
+	for i=1, 40 do
+		local name, _, icon, _, _, duration, expirationTime, _, _, _, spellID = UnitAura("player", i, "HARMFUL");
+		if not name then break; end
+		if name and spellID then
+			local updated, newInstance = LossOfControlAddOrUpdateDebuff(spellID, name, icon, duration, expirationTime, true);
+			if updated then changed, added = true, added or newInstance; end
+			-- Track only controls admitted by this display, not every damage debuff.
+			if tempLossOfControlData[spellID] then auraTrackerStorage[spellID] = false; end
+		end
+	end
+
+	for spellID, seenLastScan in pairs(auraTrackerStorage) do
+		if not seenLastScan then
+			auraTrackerStorage[spellID] = true;
+		else
+			if LossOfControlRemoveDebuff(spellID, true) then changed = true; end
+			auraTrackerStorage[spellID] = nil;
+		end
+	end
+	return changed, added;
+end
+
 function LossOfControlFrame_OnEvent(self, event, unit)
 	if not IsEnabled() then
 		return;
 	end
 	if event == "UNIT_AURA" and unit == "player" then
-		for i=1, 40 do
-			local name, _, icon, _, _, duration, expirationTime, _, _, _, spellID = UnitAura("player", i, "HARMFUL");
-			if name and spellID then
-				local hasAura = auraTrackerStorage[spellID] and auraTrackerStorage[spellID][1];
-				if hasAura == nil then
-					LossOfControlAddOrUpdateDebuff(spellID, name, icon, duration, expirationTime);
-				else
-					local saveDuration = auraTrackerStorage[spellID][2] - GetTime();
-					local newBuffDuation = expirationTime - GetTime();
-
-					if newBuffDuation > saveDuration then
-						LossOfControlAddOrUpdateDebuff(spellID, name, icon, duration, expirationTime);
-					end
-				end
-				auraTrackerStorage[spellID] = {false, expirationTime};
-			end
-		end
-
-		for spellID, auraData in pairs(auraTrackerStorage) do
-			if not auraData[1] then
-				auraTrackerStorage[spellID][1] = true;
-			else
-				LossOfControlRemoveDebuff(spellID);
-				auraTrackerStorage[spellID] = nil;
-			end
-		end
+		local changed, added = ScanPlayerDebuffs();
+		if changed then LossOfControlFrame_UpdateData(added); end
 	end
 	
 	if event == "VARIABLES_LOADED" then
@@ -856,15 +902,14 @@ function LossOfControlFrame_SetUpDisplay(self, animate, locType, spellID, text, 
 			end
 		end
 		ApplyTextSizes();
-		self.AbilityName:SetText(text);
-		self.Icon:SetTexture(iconTexture);
+		self.AbilityName.SetText(self.AbilityName, text);
+		self.Icon.SetTexture(self.Icon, iconTexture);
 		
 		local timeLeftFrame = self.TimeLeft;
 		if (displayType == DISPLAY_TYPE_ALERT) then
 			timeRemaining = duration;
-		elseif startTime then
-			CooldownFrame_SetTimer(self.Cooldown, startTime, duration, 1);
-			if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(self.Cooldown, startTime, duration, 1, "auraTracking") end
+		else
+			SetDisplayCooldown(self.Cooldown, startTime, duration);
 		end
 		LossOfControlSetTimeLeft(timeLeftFrame, timeRemaining);
 		LayoutSingleTexts(self);
@@ -873,18 +918,18 @@ function LossOfControlFrame_SetUpDisplay(self, animate, locType, spellID, text, 
 			if (displayType == DISPLAY_TYPE_ALERT) then
 				self.fadeTime = 1.5;
 			end
-			self:AnimStop();
+			self.AnimStop(self);
 			self.AbilityName.scrollTime = 0;
 			self.TimeLeft.NumberText.scrollTime = 0;
 			self.TimeLeft.SecondsText.scrollTime = 0;
 			self.Cooldown:Hide();
-			self:AnimPlay();
+			self.AnimPlay(self);
 			PlaySound(34468);
 		end
 		self.priority = priority;
 		self.spellID = spellID;
 		self.startTime = startTime;
-		self:Show();
+		self.Show(self);
 		-- Show() can restore the inherited font size. Put the saved sizes back.
 		ApplyTextSizes();
 		LossOfControlSetTimeLeft(timeLeftFrame, timeRemaining);
@@ -902,13 +947,28 @@ function LossOfControlFrame_UpdateDisplay(self)
 		if (spellID ~= self.spellID or startTime ~= self.startTime) then
 			LossOfControlFrame_SetUpDisplay(self, false, locType, spellID, text, iconTexture, startTime, timeRemaining, duration, lockoutSchool, priority, displayType);
 		end
-		if (not self:AnimIsPlaying() and startTime) then
-			CooldownFrame_SetTimer(self.Cooldown, startTime, duration, 1);
-			if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(self.Cooldown, startTime, duration, 1, "auraTracking") end
+		if (not self:AnimIsPlaying()) then
+			SetDisplayCooldown(self.Cooldown, startTime, duration);
 		end
 		LossOfControlSetTimeLeft(self.TimeLeft, timeRemaining);
 	else
 		self:Hide();
+	end
+end
+
+-- Animation completion can arrive after a control disappeared or the display
+-- switched to multiple icons. Never revive the old native timer in that case.
+function LossOfControlFrame_OnAnimationFinished(self)
+	if not IsEnabled() or not self:IsShown() or self.multiMode or self.fadeTime then
+		self.Cooldown:Hide();
+		return;
+	end
+	local _, _, _, _, startTime, timeRemaining, duration, _, _, displayType = LossOfControlGetEventInfo(ACTIVE_INDEX);
+	if displayType == DISPLAY_TYPE_FULL and startTime and startTime > 0 and duration and duration > 0
+		and timeRemaining and timeRemaining > 0 then
+		SetDisplayCooldown(self.Cooldown, startTime, duration);
+	else
+		self.Cooldown:Hide();
 	end
 end
 
@@ -921,10 +981,19 @@ function LossOfControlSetTimeLeft(self, timeRemaining)
 			self.NumberText:SetTextColor(unpack(extension:GetTimerColor(timeRemaining, self.NumberText.locColor)));
 			self.SecondsText:SetTextColor(unpack(extension:GetTimerColor(timeRemaining, self.SecondsText.locColor)));
 		end
-		if (timeRemaining >= 10) then
+		local compact = SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(timeRemaining);
+		if compact then
+			self.NumberText:SetText(" "..compact.." ");
+			self.SecondsText:Hide();
+			self._ccCompactMinutes = true;
+		elseif (timeRemaining >= 10) then
 			self.NumberText:SetFormattedText(" %d ", timeRemaining);
 		elseif (timeRemaining < 9.95) then
 			self.NumberText:SetFormattedText(" %.1F ", timeRemaining);
+		end
+		if not compact and self._ccCompactMinutes then
+			self._ccCompactMinutes = nil;
+			self.SecondsText:Show();
 		end
 		if (timeRemaining > 0) then
 			self:Show();
@@ -934,7 +1003,7 @@ function LossOfControlSetTimeLeft(self, timeRemaining)
 		
 		self.timeRemaining = timeRemaining;
 		self.numberWidth = self.NumberText:GetStringWidth() + LOSS_OF_CONTROL_TIME_OFFSET;
-		local secondsWidth = self.SecondsText:GetStringWidth();
+		local secondsWidth = compact and 0 or self.SecondsText:GetStringWidth();
 		self.secondsWidth = secondsWidth;
 		self:SetWidth(math.max(1, self.numberWidth + secondsWidth));
 	else

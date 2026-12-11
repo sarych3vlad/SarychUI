@@ -1,6 +1,11 @@
 local module = SarychUI.modules.health_indicators
 local function DB() return SarychUI:GetModuleProfile("health_indicators") end
 
+local function Refresh()
+    module:RefreshPetIcons()
+    if SarychUI.NameplateDistancePreview then SarychUI.NameplateDistancePreview:RefreshAll() end
+end
+
 function module:GetPetOptions(mode, order)
     local choices = {}
     for index, kind in ipairs(module.NameplatePetOrder or {}) do
@@ -19,7 +24,7 @@ function module:GetPetOptions(mode, order)
                 local db=DB(); if not db then return end
                 db.petEnabled = db.petEnabled or {}
                 db.petEnabled[key] = value and true or false
-                module:RefreshPetIcons()
+                Refresh()
             end,
         }
         choices[key] = {
@@ -39,7 +44,7 @@ function module:GetPetOptions(mode, order)
                         local db=DB(); if not db then return end
                         db.petFallback = db.petFallback or {}
                         db.petFallback[key] = value
-                        module:RefreshPetIcons()
+                        Refresh()
                     end,
                 },
             },
@@ -59,7 +64,7 @@ function module:GetPetOptions(mode, order)
                     local db=DB(); if not db then return end
                     db.petDisplay=value
                     db.petIcons=value == "icons" -- Keep the existing profile flag in sync.
-                    module:RefreshPetIcons()
+                    Refresh()
                 end,
             },
             selection={type="group", name="", inline=true, order=2, suiTwoCol=true, args=choices},
@@ -70,7 +75,7 @@ function module:GetPetOptions(mode, order)
                 set=function(_, value)
                     local db=DB(); if not db then return end
                     db.petIconCastBars=value and true or false
-                    module:RefreshPetIcons()
+                    Refresh()
                 end,
             },
             targetPlate={
@@ -80,7 +85,7 @@ function module:GetPetOptions(mode, order)
                 set=function(_, value)
                     local db=DB(); if not db then return end
                     db.petPlateOnTarget=value and true or false
-                    module:RefreshPetIcons()
+                    Refresh()
                 end,
             },
             lifetime={
@@ -90,7 +95,7 @@ function module:GetPetOptions(mode, order)
                 set=function(_, value)
                     local db=DB(); if not db then return end
                     db.petIconLifetime=value and true or false
-                    module:RefreshPetIcons()
+                    Refresh()
                 end,
             },
         },

@@ -4,12 +4,6 @@
 local moduleName = "mainmenubar"
 local L = SarychUI.L
 
-local function InterfaceStyleActive()
-	local style = _G.SarychUI_InterfaceStyle
-	local db = style and style:GetDB()
-	return db and db.enabled == true or false
-end
-
 local function NotifyOptionsChange()
 	if SarychUI.NotifySarychUIOptionsChange then
 		SarychUI:NotifySarychUIOptionsChange()
@@ -29,6 +23,9 @@ local function ToolsFpsEnabled()
 end
 
 local function RefreshStylePreviews()
+	if SarychUI.ActionBarOverviewPreview and SarychUI.ActionBarOverviewPreview.RefreshAll then
+		SarychUI.ActionBarOverviewPreview:RefreshAll()
+	end
 	if SarychUI.ActionBarAppearancePreview and SarychUI.ActionBarAppearancePreview.RefreshAll then
 		SarychUI.ActionBarAppearancePreview:RefreshAll()
 	end
@@ -41,55 +38,8 @@ local function TextDB()
     return SarychUI.db.profile.modules.mainmenubar
 end
 
-local function HotkeyTextEnabled()
-    local db = TextDB()
-    if db.hotkeyTextEnabled ~= nil then return db.hotkeyTextEnabled end
-    if db.hotkeyTextMode == "custom" then return true end
-    return db.hideHotkeysEnabled
-end
-
-local function MacroTextEnabled()
-    local db = TextDB()
-    if db.macroTextEnabled ~= nil then return db.macroTextEnabled end
-    if db.macroTextMode == "custom" then return true end
-    return db.hideMacroNames
-end
-
-local function HideHotkeyOptions()
-    return not HotkeyTextEnabled()
-end
-
 local function HideHotkeyVisibilityOptions()
-    return not HotkeyTextEnabled() or TextDB().hotkeyTextMode ~= "hide"
-end
-
-local function HideHotkeyStyleOptions()
-    return not HotkeyTextEnabled() or TextDB().hotkeyTextMode ~= "custom"
-end
-
-local function HideMacroOptions()
-    return not MacroTextEnabled()
-end
-
-local function HideMacroStyleOptions()
-    return not MacroTextEnabled() or TextDB().macroTextMode ~= "custom"
-end
-
-local function GetTextFontValues()
-    local values = {}
-    if SarychUI.Media and SarychUI.Media.GetFonts then
-        for _, name in ipairs(SarychUI.Media.GetFonts()) do values[name] = name end
-    end
-    if not next(values) then values["Friz Quadrata TT"] = "Friz Quadrata TT" end
-    return values
-end
-
-local function GetTextOutlineValues()
-    if SarychUI_FontOutlineValues and SarychUI_FontOutlineValues.GetSelectValues then
-        return SarychUI_FontOutlineValues.GetSelectValues(L)
-    end
-    return { NONE = SarychUI:T("ui.options_ce7c59f91a"), OUTLINE = "OUTLINE", THICKOUTLINE = "THICKOUTLINE",
-        MONOCHROMEOUTLINE = "MONOCHROMEOUTLINE" }
+    return not TextDB().hideHotkeysEnabled
 end
 
 local function RefreshActionBarText()
@@ -103,29 +53,64 @@ local function RefreshActionBarText()
     end
 end
 
-local INDICATION_COLOR_DEFAULTS = {
-    colorCooldownColor = { 0.4, 0.4, 0.4, 0.6 },
-    colorManaColor = { 0.1, 0.1, 1.0, 1.0 },
-    colorRangeColor = { 0.8, 0.2, 0.2, 1.0 },
-    colorUnusableColor = { 0.2, 0.2, 0.2, 1.0 },
-}
+local function ButtonTextOptions()
+    local function FontValues()
+        local values = {}
+        if SarychUI.Media and SarychUI.Media.GetFonts then
+            for _, name in ipairs(SarychUI.Media.GetFonts()) do values[name] = name end
+        end
+        if not next(values) then values["Friz Quadrata TT"] = "Friz Quadrata TT" end
+        return values
+    end
+    local function OutlineValues()
+        if SarychUI_FontOutlineValues and SarychUI_FontOutlineValues.GetSelectValues then
+            return SarychUI_FontOutlineValues.GetSelectValues(L)
+        end
+        return { NONE = SarychUI:T("ui.options_ce7c59f91a"), OUTLINE = "OUTLINE",
+            THICKOUTLINE = "THICKOUTLINE", MONOCHROMEOUTLINE = "MONOCHROMEOUTLINE" }
+    end
+    local function FontGroup(prefix, name, order)
+        local function Control(kind, label, suffix, fallback, position)
+            return {
+                type = kind, name = label, order = position, width = "full",
+                get = function() return TextDB()[prefix .. suffix] or fallback end,
+                set = function(_, value)
+                    TextDB()[prefix .. suffix] = value
+                    RefreshActionBarText()
+                end,
+            }
+        end
+        local font = Control("select", "ui.font_23997845", "Font", "Friz Quadrata TT", 1)
+        font.values = FontValues
+        local size = Control("range", "ui.text_fbbfdb37", "FontSize", 12, 2)
+        size.min, size.max, size.step = 6, 32, 1
+        local outline = Control("select", "ui.text_854b2110", "FontOutline",
+            prefix == "macro" and "OUTLINE" or "NONE", 3)
+        outline.values = OutlineValues
+        return { type = "group", name = name, order = order, inline = true,
+            args = { font = font, fontSize = size, fontOutline = outline } }
+    end
+    return {
+        type = "group", name = "ui.action_bars.text", order = 40,
+        suiDetailTitle = "ui.action_bars.text_settings", suiTitleAccent = true,
+        args = {
+            enabled = {
+                type = "toggle", name = "ui.enable_a54eaf37", order = 1,
+                get = function() return TextDB().buttonTextStyleEnabled == true end,
+                set = function(_, value)
+                    TextDB().buttonTextStyleEnabled = value
+                    RefreshActionBarText()
+                    NotifyOptionsChange()
+                end,
+            },
+            hotkeys = FontGroup("hotkey", "ui.action_bars.hotkey_text", 10),
+            macros = FontGroup("macro", "ui.action_bars.macro_text", 20),
+        },
+    }
+end
 
 local function GetIndicationColor(key)
-    local db = SarychUI.db.profile.modules.mainmenubar
-    local color = db[key]
-    local defaults = INDICATION_COLOR_DEFAULTS[key]
-    local r = type(color) == "table" and color[1] or nil
-    local g = type(color) == "table" and color[2] or nil
-    local b = type(color) == "table" and color[3] or nil
-    local a = type(color) == "table" and color[4] or nil
-    if r == nil then r = defaults[1] end
-    if g == nil then g = defaults[2] end
-    if b == nil then b = defaults[3] end
-    if a == nil and key == "colorCooldownColor" then
-        a = db.colorCooldownAlpha
-    end
-    if a == nil then a = defaults[4] end
-    return r, g, b, a
+    return SarychUI.ActionBars.GetIndicationColor(SarychUI.db.profile.modules.mainmenubar, key)
 end
 
 local function SetIndicationColor(key, r, g, b, a)
@@ -145,35 +130,28 @@ local function SetIndicationColor(key, r, g, b, a)
 end
 
 -- Get options table for this module
-local function AuxiliaryOptions(group, title, order, shownKey, alphaPrefix, frameId)
+local function AuxiliaryOptions(group, title, order, alphaPrefix, frameId)
     local function Bars() return SarychUI.modules.mainmenubar end
     local function Position() return Bars():GetAuxiliaryPosition(group) end
-    local function Hidden() return TextDB()[shownKey] == false end
+    local function AlphaHidden() return not TextDB()[alphaPrefix .. "AlphaEnabled"] end
     local function PositionHidden()
-        return Hidden() or (TextDB().barStyle or "classic") == "classic"
+        return (TextDB().barStyle or "classic") == "classic"
     end
     local function BackpackHidden()
         return group ~= "bags" or PositionHidden()
     end
     local function Apply()
-        Bars():ApplyAppearanceSettings()
+        -- Opacity/hover changes are allowed during combat. A full appearance
+        -- pass also shows protected bar parents and rebuilds unrelated layout.
+        if group == "micro" then Bars():ApplyMicroMenuAlpha()
+        else Bars():ApplyBagAlpha() end
+        Bars():UpdateTransparencyHover()
         NotifyOptionsChange()
     end
     local function Combat() return InCombatLockdown() end
     return {
         type = "group", name = title, inline = true, order = order,
         args = {
-            visibility = {
-                type = "select", name = "ui.display_205c4b9e", order = 1,
-                values = { __order = { "show", "hide" },
-                    show = SarychUI:T("ui.show_d61d6efc"), hide = SarychUI:T("ui.common.hide") },
-                disabled = Combat,
-                get = function() return Hidden() and "hide" or "show" end,
-                set = function(_, value)
-                    Bars():SetAuxiliaryShown(group, value == "show")
-                    NotifyOptionsChange()
-                end,
-            },
             backpackOnly = {
                 type = "toggle", name = "ui.action_bars.backpack_only", order = 1.5,
                 desc = "ui.action_bars.backpack_only_desc", width = "full",
@@ -207,22 +185,39 @@ local function AuxiliaryOptions(group, title, order, shownKey, alphaPrefix, fram
             },
             alphaEnabled = {
                 type = "toggle", name = "ui.enable_transparency_33d8cb9a",
-                order = 2, width = "full", hidden = Hidden,
+                order = 2, width = "full",
                 get = function() return TextDB()[alphaPrefix .. "AlphaEnabled"] end,
                 set = function(_, value) TextDB()[alphaPrefix .. "AlphaEnabled"] = value; Apply() end,
             },
             alpha = {
                 type = "range", name = "ui.transparency_94a43d8b", order = 3,
-                min = 0, max = 1, step = 0.05, width = "full", hidden = Hidden,
+                min = 0, max = 1, step = 0.05, width = "full", hidden = AlphaHidden,
                 disabled = function() return not TextDB()[alphaPrefix .. "AlphaEnabled"] end,
                 get = function() return TextDB()[alphaPrefix .. "Alpha"] end,
                 set = function(_, value) TextDB()[alphaPrefix .. "Alpha"] = value; Apply() end,
             },
+            showOnAlt = {
+                type="toggle", name="ui.show_while_holding_cffffd700alt_r_59389ba9", order=3.5, width="full",
+                desc="ui.action_bars.show_panel_on_modifier_desc", suiHelpIcon=SarychUI.DOTA_ALT_HELP_ICON,
+                hidden=AlphaHidden,
+                get=function() return TextDB()[alphaPrefix .. "ShowOnAlt"] == true end,
+                set=function(_, value) TextDB()[alphaPrefix .. "ShowOnAlt"]=value; Apply() end,
+            },
             mouseover = {
-                type = "toggle", name = "ui.text_f3cc55ce", order = 4, width = "full", hidden = Hidden,
+                type = "toggle", name = "ui.text_f3cc55ce", order = 4, width = "full", hidden = AlphaHidden,
                 disabled = function() return not TextDB()[alphaPrefix .. "AlphaEnabled"] end,
                 get = function() return TextDB()[alphaPrefix .. "ShowOnMouseover"] == true end,
                 set = function(_, value) TextDB()[alphaPrefix .. "ShowOnMouseover"] = value; Apply() end,
+            },
+            hoverFadeTime = {
+                type = "range", name = "ui.animation_time_sec_c17fb702", order = 4.1,
+                min = 0, max = 2, step = 0.05, width = "full",
+                hidden = function()
+                    return AlphaHidden() or not TextDB()[alphaPrefix .. "ShowOnMouseover"]
+                end,
+                disabled = function() return not TextDB()[alphaPrefix .. "AlphaEnabled"] end,
+                get = function() return TextDB()[alphaPrefix .. "HoverFadeTime"] or 0.2 end,
+                set = function(_, value) TextDB()[alphaPrefix .. "HoverFadeTime"] = value; Apply() end,
             },
             changePosition = {
                 type = "toggle", name = "ui.action_bars.change_position", order = 5,
@@ -277,14 +272,14 @@ local function RefreshButtonBorders()
     elseif menu.ApplyButtonBorderAlpha then
         menu:ApplyButtonBorderAlpha()
     end
-    for _, preview in ipairs({"ActionBarAppearancePreview", "ActionBarColorPreview", "ActionBarTransparencyPreview"}) do
+    for _, preview in ipairs({"ActionBarAppearancePreview", "ActionBarColorPreview", "ActionBarTransparencyPreview", "ActionBarTextPreview"}) do
         local owner = SarychUI[preview]
         if owner and owner.RefreshAll then owner:RefreshAll() end
     end
     NotifyOptionsChange()
 end
 
--- One option definition and one saved value, presented by the active owner.
+-- One option definition and one saved value shared with interface styling.
 local function ButtonBorderOptions(order, hidden)
     return {
         type = "group", name = L["Button_Border_Alpha"], order = order,
@@ -297,13 +292,14 @@ local function ButtonBorderOptions(order, hidden)
                 set = function(_, value)
                     TextDB().buttonBorderAlphaEnabled = value
                     RefreshButtonBorders()
+                    NotifyOptionsChange()
                 end,
             },
             button_border_alpha = {
                 type = "range", name = "ui.outline_transparency_c422cce3",
                 desc = "ui.button_outline_transparency_0_invisible_1_fully__73691cd0",
                 order = 2, min = 0, max = 1, step = 0.05, width = "full",
-                disabled = function() return not TextDB().buttonBorderAlphaEnabled end,
+                hidden = function() return not TextDB().buttonBorderAlphaEnabled end,
                 get = function() return TextDB().buttonBorderAlpha end,
                 set = function(_, value)
                     TextDB().buttonBorderAlpha = value
@@ -323,11 +319,20 @@ local function GetOptions()
         type = "group",
         desc = L and (L["MainMenuBar_Description"] or SarychUI:T("ui.options_1ad4dd9c28")) or SarychUI:T("ui.options_1ad4dd9c28"),
         childGroups = "tab",
+        suiTabBarExtra = {
+            type="execute", suiTabBarTabSize=true, suiTabBarTextPad=7, suiTabBarGlow="blizzard",
+            name=function()
+                return SarychUI:T("ui.bindings.title")
+            end,
+            desc="ui.bindings.help",
+            disabled=function() return InCombatLockdown() or not TextDB().enabled end,
+            func=function() SarychUI.modules.mainmenubar:ToggleBindingMode() end,
+        },
         args = {
             -- General tab
             general = {
                 type = "group",
-                name = L["General"],
+                name = "ui.general_b250a3d6",
                 order = 1,
                 args = {
 						enabled = {
@@ -351,6 +356,10 @@ local function GetOptions()
                             NotifyOptionsChange()
 						end,
 					},
+					preview = {
+						type = "description", name = "", order = 5, width = "full",
+						suiPreview = "ActionBarOverviewPreview",
+					},
 					typeRow = {
 						type = "group",
 						name = "ui.bar_type_34b0f3c3",
@@ -363,10 +372,11 @@ local function GetOptions()
 								desc = "ui.reload_aeb62c69",
 								order = 1,
 								values = {
-									__order = { "classic", "bfa", "dragon" },
-									classic = SarychUI:T("ui.options_03ced8ccad"),
-									bfa = SarychUI:T("ui.options_b7a531d730"),
-									dragon = SarychUI:T("ui.options_7d7d01ff2c"),
+									__order = { "classic", "bfa", "dragon", "free" },
+									classic = "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. "|r",
+									bfa = "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. " (BFA)|r",
+									dragon = "|cffffd700" .. SarychUI:T("ui.action_bars.central_multilevel") .. "|r",
+									free = "|cffffffff" .. SarychUI:T("ui.action_bars.free") .. "|r",
 								},
 								get = function()
 									return SarychUI.db.profile.modules.mainmenubar.barStyle or "classic"
@@ -394,21 +404,27 @@ local function GetOptions()
 							},
 						},
 					},
-					nativeBars = SarychUI.modules.mainmenubar:GetNativeActionBarOptions(),
+					nativeBars = {
+						type = "group", name = "", inline = true, order = 20,
+						args = {
+							bars = SarychUI.modules.mainmenubar:GetNativeActionBarOptions(),
+						},
+					},
 					modeHint = {
 						type = "description",
 						name = "ui.cffffd700warning_r_changing_the_bar_type_require_330931fc",
+						suiWarningCursor = true,
 						order = 15,
 						width = "full",
 					},
 				},
 			},
 
-            -- Visual / Text tab
+            -- Button borders and label visibility.
             visual = {
                 type = "group",
-                name = L["Visual"],
-                order = 2,
+                name = "ui.action_bars.buttons",
+                order = 3,
                 disabled = function() return not SarychUI.db.profile.modules.mainmenubar.enabled end,
                 args = {
                     preview = {
@@ -421,39 +437,24 @@ local function GetOptions()
 
                     hotkeysBox = {
                         type = "group",
-                        name = L["Hotkeys"],
+                        name = "ui.options_db3d93669b",
                         order = 10,
                         inline = true,
+                        suiHideBodyWhenDisabled = true,
                         args = {
                             enabled = {
                                 type = "toggle",
                                 name = "ui.text_17440b8e",
                                 order = 1,
                                 width = "full",
-                                get = HotkeyTextEnabled,
+                                get = function()
+                                    local db = TextDB()
+                                    return db.hotkeyTextEnabled ~= false and db.hideHotkeysEnabled == true
+                                end,
                                 set = function(_, value)
                                     local db = TextDB()
                                     db.hotkeyTextEnabled = value
-                                    db.hideHotkeysEnabled = value and db.hotkeyTextMode == "hide"
-                                    RefreshActionBarText()
-                                    NotifyOptionsChange()
-                                end,
-                            },
-                            hide_hotkeys = {
-                                type = "select",
-                                name = "ui.text_8c4299ef",
-                                order = 2,
-                                values = { __order = { "hide", "custom" },
-                                    hide = SarychUI:T("ui.options_db3d93669b"), custom = SarychUI:T("ui.options_5a4c6186b6") },
-                                hidden = HideHotkeyOptions,
-                                get = function()
-                                    return TextDB().hotkeyTextMode or "hide"
-                                end,
-                                set = function(_, value)
-                                    local db = TextDB()
-                                    db.hotkeyTextEnabled = true
-                                    db.hotkeyTextMode = value
-                                    db.hideHotkeysEnabled = value == "hide"
+                                    db.hideHotkeysEnabled = value
                                     RefreshActionBarText()
                                     NotifyOptionsChange()
                                 end,
@@ -462,7 +463,7 @@ local function GetOptions()
                                 type = "toggle",
                                 name = L["Show_In_Combat"],
                                 desc = L["Show_In_Combat_Desc"],
-                                order = 3,
+                                order = 5,
                                 width = "full",
                                 hidden = HideHotkeyVisibilityOptions,
                                 get = function(info)
@@ -473,13 +474,14 @@ local function GetOptions()
                                     if SarychUI.modules and SarychUI.modules.mainmenubar then
                                         SarychUI.modules.mainmenubar:UpdateAllHotkeys()
                                     end
+                                    NotifyOptionsChange()
                                 end,
                             },
                             show_on_alt = {
                                 type = "toggle",
                                 name = L["Show_On_Alt"],
                                 desc = L["Show_On_Alt_Desc"],
-                                order = 4,
+                                order = 3,
                                 width = "full",
                                 suiHelpIcon = SarychUI.DOTA_ALT_HELP_ICON,
                                 hidden = HideHotkeyVisibilityOptions,
@@ -497,7 +499,7 @@ local function GetOptions()
                                 type = "toggle",
                                 name = L["Show_With_Target"],
                                 desc = L["Show_With_Target_Desc"],
-                                order = 5,
+                                order = 4,
                                 width = "full",
                                 hidden = HideHotkeyVisibilityOptions,
                                 get = function(info)
@@ -516,7 +518,9 @@ local function GetOptions()
                                 desc = L["Fade_After_Combat_Desc"],
                                 order = 6,
                                 width = "full",
-                                hidden = HideHotkeyVisibilityOptions,
+                                hidden = function()
+                                    return HideHotkeyVisibilityOptions() or not TextDB().showHotkeysInCombat
+                                end,
                                 get = function(info)
                                     return SarychUI.db.profile.modules.mainmenubar.hotkeysFadeAfterCombat
                                 end,
@@ -537,7 +541,8 @@ local function GetOptions()
                                 max = 2.0,
                                 step = 0.1,
                                 hidden = function()
-                                    return HideHotkeyVisibilityOptions() or not TextDB().hotkeysFadeAfterCombat
+                                    return HideHotkeyVisibilityOptions() or not TextDB().showHotkeysInCombat
+                                        or not TextDB().hotkeysFadeAfterCombat
                                 end,
                                 get = function(info)
                                     return SarychUI.db.profile.modules.mainmenubar.hotkeysFadeTime
@@ -549,90 +554,49 @@ local function GetOptions()
                                     end
                                 end,
                             },
-                            font = {
-                                type = "select", name = "ui.font_23997845", order = 8,
-                                values = GetTextFontValues, hidden = HideHotkeyStyleOptions,
-                                get = function() return TextDB().hotkeyFont end,
-                                set = function(_, value) TextDB().hotkeyFont = value; RefreshActionBarText() end,
-                            },
-                            fontSize = {
-                                type = "range", name = "ui.text_fbbfdb37", order = 9,
-                                min = 6, max = 32, step = 1, hidden = HideHotkeyStyleOptions,
-                                get = function() return TextDB().hotkeyFontSize end,
-                                set = function(_, value) TextDB().hotkeyFontSize = value; RefreshActionBarText() end,
-                            },
-                            fontOutline = {
-                                type = "select", name = "ui.text_854b2110", order = 10,
-                                values = GetTextOutlineValues, hidden = HideHotkeyStyleOptions,
-                                get = function() return TextDB().hotkeyFontOutline end,
-                                set = function(_, value) TextDB().hotkeyFontOutline = value; RefreshActionBarText() end,
-                            },
                         },
                     },
 
+                    equipmentSetsBox = {
+                        type = "group",
+                        name = "ui.action_bars.hide_equipment_set_names",
+                        order = 30,
+                        args = {
+                            enabled = {
+                                type = "toggle", name = "ui.enable_a54eaf37", order = 1, width = "full",
+                                get = function()
+                                    local db = TextDB()
+                                    return db.equipmentSetTextEnabled == true and db.hideEquipmentSetNames == true
+                                end,
+                                set = function(_, value)
+                                    local db = TextDB()
+                                    db.equipmentSetTextEnabled = value
+                                    db.hideEquipmentSetNames = value
+                                    RefreshActionBarText()
+                                    NotifyOptionsChange()
+                                end,
+                            },
+                        },
+                    },
                     macrosBox = {
                         type = "group",
-                        name = L["Macros"],
+                        name = "ui.options_8f8f9fd6cf",
                         order = 20,
                         inline = true,
                         args = {
                             enabled = {
                                 type = "toggle", name = "ui.text_e314385b",
                                 order = 1, width = "full",
-                                get = MacroTextEnabled,
+                                get = function()
+                                    local db = TextDB()
+                                    return db.macroTextEnabled ~= false and db.hideMacroNames == true
+                                end,
                                 set = function(_, value)
                                     local db = TextDB()
                                     db.macroTextEnabled = value
-                                    db.hideMacroNames = value and db.macroTextMode == "hide"
+                                    db.hideMacroNames = value
                                     RefreshActionBarText()
                                     NotifyOptionsChange()
-                                end,
-                            },
-                            hide_macro_names = {
-                                type = "select", name = "ui.text_41b082f8", order = 2,
-                                values = { __order = { "hide", "custom" },
-                                    hide = SarychUI:T("ui.options_8f8f9fd6cf"), custom = SarychUI:T("ui.options_9b456fc919") },
-                                hidden = HideMacroOptions,
-                                get = function()
-                                    return TextDB().macroTextMode or "hide"
-                                end,
-                                set = function(_, value)
-                                    local db = TextDB()
-                                    db.macroTextEnabled = true
-                                    db.macroTextMode = value
-                                    db.hideMacroNames = value == "hide"
-                                    RefreshActionBarText()
-                                    NotifyOptionsChange()
-                                end,
-                            },
-                            font = {
-                                type = "select", name = "ui.font_23997845", order = 3,
-                                values = GetTextFontValues, hidden = HideMacroStyleOptions,
-                                get = function() return TextDB().macroFont end,
-                                set = function(_, value) TextDB().macroFont = value; RefreshActionBarText() end,
-                            },
-                            fontSize = {
-                                type = "range", name = "ui.text_fbbfdb37", order = 4,
-                                min = 6, max = 32, step = 1, hidden = HideMacroStyleOptions,
-                                get = function() return TextDB().macroFontSize end,
-                                set = function(_, value) TextDB().macroFontSize = value; RefreshActionBarText() end,
-                            },
-                            fontOutline = {
-                                type = "select", name = "ui.text_854b2110", order = 5,
-                                values = GetTextOutlineValues, hidden = HideMacroStyleOptions,
-                                get = function() return TextDB().macroFontOutline end,
-                                set = function(_, value) TextDB().macroFontOutline = value; RefreshActionBarText() end,
-                            },
-                            fontColor = {
-                                type = "color", name = "ui.text_d76a10ce", order = 6,
-                                hasAlpha = true, hidden = HideMacroStyleOptions,
-                                get = function()
-                                    local c = TextDB().macroFontColor or { 1, 1, 1, 1 }
-                                    return c[1], c[2], c[3], c[4]
-                                end,
-                                set = function(_, r, g, b, a)
-                                    TextDB().macroFontColor = { r, g, b, a }
-                                    RefreshActionBarText()
                                 end,
                             },
                         },
@@ -644,7 +608,7 @@ local function GetOptions()
                 colorIndication = {
                     type = "group",
                     name = L["Color Indication"],
-                    order = 3,
+                    order = 4,
                     disabled = function() return not SarychUI.db.profile.modules.mainmenubar.enabled end,
                     args = {
                         preview = {
@@ -660,6 +624,7 @@ local function GetOptions()
                             name = L["Color_Cooldown_Enabled"],
                             order = 10,
                             inline = true,
+                            suiToggleColor = {toggle="color_cooldown_enabled", color="color_cooldown_color"},
                             args = {
                                 color_cooldown_enabled = {
                                     type = "toggle",
@@ -705,6 +670,7 @@ local function GetOptions()
                             name = L["Color_Mana_Enabled"],
                             order = 20,
                             inline = true,
+                            suiToggleColor = {toggle="color_mana_enabled", color="color_mana_color"},
                             args = {
                                 color_mana_enabled = {
                                     type = "toggle",
@@ -750,6 +716,7 @@ local function GetOptions()
                             name = L["Color_Range_Enabled"],
                             order = 30,
                             inline = true,
+                            suiToggleColor = {toggle="color_range_enabled", color="color_range_color"},
                             args = {
                                 color_range_enabled = {
                                     type = "toggle",
@@ -795,6 +762,7 @@ local function GetOptions()
                             name = L["Color_Unusable_Enabled"],
                             order = 40,
                             inline = true,
+                            suiToggleColor = {toggle="color_unusable_enabled", color="color_unusable_color"},
                             args = {
                                 color_unusable_enabled = {
                                     type = "toggle",
@@ -840,8 +808,8 @@ local function GetOptions()
                 -- Appearance tab
                 appearance = {
                     type = "group",
-                    name = L["Appearance"],
-                    order = 4,
+                    name = "ui.settings_985b5e0f",
+                    order = 2,
                     disabled = function() return not SarychUI.db.profile.modules.mainmenubar.enabled end,
                     childGroups = "tab",
                     args = {
@@ -928,7 +896,10 @@ local function GetOptions()
 											order = 2,
 											width = "full",
 											hidden = function()
-												return (SarychUI.db.profile.modules.mainmenubar.barStyle or "classic") ~= "bfa"
+												local db = TextDB()
+												return (db.barStyle or "classic") ~= "bfa"
+                                                    or SarychUI.modules.mainmenubar:ResolveAppearanceSetting(
+                                                        "microMenuStyle", db.microMenuStyle or "dragonflight", db, true) ~= "classic"
 											end,
 											get = function()
 												return SarychUI.db.profile.modules.mainmenubar.hideBagMicroMenuBackground == true
@@ -1012,6 +983,7 @@ local function GetOptions()
 												if bars and bars.ApplyExhaustionTickVisibility then
 													bars:ApplyExhaustionTickVisibility()
 												end
+												RefreshStylePreviews()
 											end,
 										},
 										hide_reputation_overlay_textures = {
@@ -1089,6 +1061,7 @@ local function GetOptions()
                                                 local previous = db.microMenuStyle or "dragonflight"
                                                 if previous == value then return end
                                                 db.microMenuStyle = value
+                                                RefreshStylePreviews()
                                                 if SarychUI.modules and SarychUI.modules.mainmenubar then
                                                     SarychUI.modules.mainmenubar:ApplyAppearanceSettings()
                                                 end
@@ -1099,6 +1072,7 @@ local function GetOptions()
                                                 local text = SarychUI:T("ui.options_1a2759db3f")
                                                 local function revert()
                                                     db.microMenuStyle = previous
+                                                    RefreshStylePreviews()
                                                     if SarychUI.modules and SarychUI.modules.mainmenubar then
                                                         SarychUI.modules.mainmenubar:ApplyAppearanceSettings()
                                                     end
@@ -1212,7 +1186,7 @@ local function GetOptions()
                                             type = "toggle",
                                             name = L["Show_Page_Numbers_In_Combat"],
                                             desc = L["Show_Page_Numbers_In_Combat_Desc"],
-                                            order = 2,
+                                            order = 3,
                                             width = "full",
                                             disabled = function()
                                                 return not SarychUI.db.profile.modules.mainmenubar.hidePageNumbers
@@ -1225,13 +1199,14 @@ local function GetOptions()
                                                 if SarychUI.modules and SarychUI.modules.mainmenubar then
                                                     SarychUI.modules.mainmenubar:ApplyAppearanceSettings()
                                                 end
+                                                NotifyOptionsChange()
                                             end,
                                         },
                                         show_page_numbers_on_alt = {
                                             type = "toggle",
                                             name = L["Show_Page_Numbers_On_Alt"],
                                             desc = L["Show_Page_Numbers_On_Alt_Desc"],
-                                            order = 3,
+                                            order = 2,
                                             width = "full",
                                             suiHelpIcon = SarychUI.DOTA_ALT_HELP_ICON,
                                             disabled = function()
@@ -1253,6 +1228,9 @@ local function GetOptions()
                                             desc = L["Page_Numbers_Fade_After_Combat_Desc"],
                                             order = 4,
                                             width = "full",
+                                            hidden = function()
+                                                return not TextDB().hidePageNumbers or not TextDB().showPageNumbersInCombat
+                                            end,
                                             disabled = function()
                                                 return not SarychUI.db.profile.modules.mainmenubar.hidePageNumbers
                                             end,
@@ -1276,6 +1254,10 @@ local function GetOptions()
                                             max = 2.0,
                                             step = 0.1,
                                             width = "full",
+                                            hidden = function()
+                                                return not TextDB().hidePageNumbers or not TextDB().showPageNumbersInCombat
+                                                    or not TextDB().pageNumbersFadeAfterCombat
+                                            end,
                                             disabled = function()
                                                 return not SarychUI.db.profile.modules.mainmenubar.hidePageNumbers
                                                     or not SarychUI.db.profile.modules.mainmenubar.pageNumbersFadeAfterCombat
@@ -1292,7 +1274,6 @@ local function GetOptions()
                                         },
                                     },
                                 },
-                                borderBox = ButtonBorderOptions(50, InterfaceStyleActive),
 
                             },
                         },
@@ -1303,9 +1284,9 @@ local function GetOptions()
                             order = 2,
                             args = {
                                 microBox = AuxiliaryOptions("micro", "ui.action_bars.micro_settings", 10,
-                                    "microMenuShown", "microMenu", "ActionBarMicroMenu"),
+                                    "microMenu", "ActionBarMicroMenu"),
                                 bagBox = AuxiliaryOptions("bags", "ui.action_bars.bags_settings", 20,
-                                    "bagsShown", "bag", "ActionBarBags"),
+                                    "bag", "ActionBarBags"),
                             },
                         },
                         
@@ -1356,7 +1337,7 @@ local function GetOptions()
                                             order = 2,
                                             width = "full",
                                             suiHelpIcon = SarychUI.DOTA_ALT_HELP_ICON,
-                                            disabled = function()
+                                            hidden = function()
                                                 return not SarychUI.db.profile.modules.mainmenubar.hideReputationBar
                                             end,
                                             get = function(info)
@@ -1375,7 +1356,7 @@ local function GetOptions()
                                             desc = L["Show_Reputation_Bar_On_Gain_Desc"],
                                             order = 3,
                                             width = "full",
-                                            disabled = function()
+                                            hidden = function()
                                                 return not SarychUI.db.profile.modules.mainmenubar.hideReputationBar
                                             end,
                                             get = function(info)
@@ -1398,7 +1379,7 @@ local function GetOptions()
                                             max = 2.0,
                                             step = 0.1,
                                             width = "full",
-                                            disabled = function()
+                                            hidden = function()
                                                 return not SarychUI.db.profile.modules.mainmenubar.hideReputationBar
                                                     or not SarychUI.db.profile.modules.mainmenubar.showReputationBarOnGain
                                             end,
@@ -1421,7 +1402,7 @@ local function GetOptions()
                                             max = 5.0,
                                             step = 0.1,
                                             width = "full",
-                                            disabled = function()
+                                            hidden = function()
                                                 return not SarychUI.db.profile.modules.mainmenubar.hideReputationBar
                                                     or not SarychUI.db.profile.modules.mainmenubar.showReputationBarOnGain
                                             end,
@@ -1471,7 +1452,7 @@ local function GetOptions()
                                             order = 2,
                                             width = "full",
                                             suiHelpIcon = SarychUI.DOTA_ALT_HELP_ICON,
-                                            disabled = function()
+                                            hidden = function()
                                                 return not SarychUI.db.profile.modules.mainmenubar.hideExperienceBar
                                             end,
                                             get = function(info)
@@ -1490,7 +1471,7 @@ local function GetOptions()
                                             desc = L["Show_Experience_Bar_On_Gain_Desc"],
                                             order = 3,
                                             width = "full",
-                                            disabled = function()
+                                            hidden = function()
                                                 return not SarychUI.db.profile.modules.mainmenubar.hideExperienceBar
                                             end,
                                             get = function(info)
@@ -1513,7 +1494,7 @@ local function GetOptions()
                                             max = 2.0,
                                             step = 0.1,
                                             width = "full",
-                                            disabled = function()
+                                            hidden = function()
                                                 return not SarychUI.db.profile.modules.mainmenubar.hideExperienceBar
                                                     or not SarychUI.db.profile.modules.mainmenubar.showExperienceBarOnGain
                                             end,
@@ -1536,7 +1517,7 @@ local function GetOptions()
                                             max = 5.0,
                                             step = 0.1,
                                             width = "full",
-                                            disabled = function()
+                                            hidden = function()
                                                 return not SarychUI.db.profile.modules.mainmenubar.hideExperienceBar
                                                     or not SarychUI.db.profile.modules.mainmenubar.showExperienceBarOnGain
                                             end,
@@ -1563,7 +1544,7 @@ local function GetOptions()
                             args = {
                                 fpsBox = {
                                     type = "group",
-                                    name = "ui.options_fce204ae55",
+                                    name = "ui.action_bars.frame_counter",
                                     desc = "ui.fps_indicator_settings_while_alt_is_held_5b753e01",
                                     order = 20,
                                     inline = true,
@@ -1615,8 +1596,7 @@ local function GetOptions()
                                             order = 3,
                                             min = -300, max = 300, step = 1,
                                             get = function()
-                                                local db = ToolsDB()
-                                                return (db and db.fpsExtraOffsetX) or 0
+                                                return (SarychUI.modules.mainmenubar:GetFpsOffsets())
                                             end,
                                             set = function(_, val)
                                                 local db = ToolsDB()
@@ -1634,8 +1614,8 @@ local function GetOptions()
                                             order = 4,
                                             min = -300, max = 300, step = 1,
                                             get = function()
-                                                local db = ToolsDB()
-                                                return (db and db.fpsExtraOffsetY) or 0
+                                                local _, y = SarychUI.modules.mainmenubar:GetFpsOffsets()
+                                                return y
                                             end,
                                             set = function(_, val)
                                                 local db = ToolsDB()
@@ -1691,6 +1671,28 @@ local function GetOptions()
                                                 end
                                             end,
                                         },
+                                        show_on_mouseover = {
+                                            type="toggle", name="ui.text_f3cc55ce", order=3, width="full",
+                                            hidden=function() return not TextDB().hideSidePanels end,
+                                            get=function() return TextDB().sidePanelsShowOnMouseover ~= false end,
+                                            set=function(_, value)
+                                                TextDB().sidePanelsShowOnMouseover=value
+                                                SarychUI.modules.mainmenubar:UpdateSidePanels()
+                                                NotifyOptionsChange()
+                                            end,
+                                        },
+                                        hover_fade_time = {
+                                            type="range", name="ui.animation_time_sec_c17fb702", order=4, width="full",
+                                            min=0, max=2, step=0.05,
+                                            hidden=function()
+                                                return not TextDB().hideSidePanels or TextDB().sidePanelsShowOnMouseover == false
+                                            end,
+                                            get=function() return TextDB().sidePanelsHoverFadeTime or 0.04 end,
+                                            set=function(_, value)
+                                                TextDB().sidePanelsHoverFadeTime=value
+                                                SarychUI.modules.mainmenubar:UpdateSidePanels()
+                                            end,
+                                        },
                                     },
                                 },
                             },
@@ -1700,6 +1702,188 @@ local function GetOptions()
             },
     }
 
+    local buttons = options.args.visual
+    buttons.childGroups = "tree"
+    buttons.suiTwoPane = true
+    buttons.suiListSort = "order"
+    buttons.suiShowEnabledState = true
+    buttons.args.borderBox = ButtonBorderOptions(2)
+    buttons.args.textBox = ButtonTextOptions()
+    for _, key in ipairs({"hotkeysBox", "macrosBox", "equipmentSetsBox", "textBox"}) do
+        local page = buttons.args[key]
+        page.inline = nil
+        local enabled = page.args.enabled
+        enabled.name = "ui.enable_a54eaf37"
+        page.suiBodyDisabled = function() return not enabled.get() end
+        local set = enabled.set
+        enabled.set = function(info, value)
+            set(info, value)
+            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+        end
+    end
+
+    local barStyle = TextDB().barStyle or "classic"
+    do
+        -- Reuse the extensions' two-pane renderer and the original controls.
+        -- All layouts share these sections and auxiliary controls.
+        local appearance = options.args.appearance
+        local capabilities = SarychUI.modules.mainmenubar:GetPanelSettingsCapabilities(barStyle)
+        local previous = appearance.args
+        local visual = previous.visual.args
+        local bars = previous.bars.args
+        local other = previous.other.args
+        local function Page(name, order, args)
+            return { type = "group", name = name, order = order, args = args }
+        end
+
+        local keyring = visual.interfaceBox.args.hide_keyring_button
+        visual.interfaceBox.args.hide_keyring_button = nil
+        visual.interfaceBox.name = "ui.action_bars.page_buttons"
+        visual.microMenuStyleBox.order = 1
+        visual.microMenuStyleBox.name = ""
+        appearance.childGroups = "tree"
+        appearance.suiTwoPane = true
+        appearance.suiListSort = "order"
+        appearance.suiShowEnabledState = true
+        appearance.args = {
+            textures = Page("|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates:20:20:0:0:256:128:0:38:45:81|t " .. SarychUI:T("ui.text_0d7f9c9f"), 1, {
+                preview = visual.preview,
+                gryphonsBox = visual.gryphonsBox,
+                backgroundsBox = visual.backgroundsBox,
+            }),
+            sidePanels = Page(other.sidePanelsBox.name, 2, { sidePanelsBox = other.sidePanelsBox }),
+            bags = Page("ui.bags_a5b99f75", 3, {
+                keyringBox = {
+                    type = "group", name = "",
+                    inline = true, order = 30,
+                    args = { hide_keyring_button = keyring },
+                },
+            }),
+            microMenu = Page("ui.micro_menu_0fc8f435", 4, {
+                microMenuStyleBox = visual.microMenuStyleBox,
+            }),
+            pages = Page("ui.action_bars.page_switching", 5, {
+                pageButtonsBox = visual.interfaceBox,
+                pageNumbersBox = visual.pageNumbersBox,
+            }),
+            experience = Page(bars.experienceBox.name, 6, { experienceBox = bars.experienceBox }),
+            reputation = Page(bars.reputationBox.name, 7, { reputationBox = bars.reputationBox }),
+            fps = Page(other.fpsBox.name, 8, { fpsBox = other.fpsBox }),
+        }
+        if not capabilities.textures then
+            appearance.args.textures = nil
+        end
+        if capabilities.spacing then
+            appearance.args.layout = Page(visual.dragonSpacingBox.name, 1, { spacingBox = visual.dragonSpacingBox })
+            visual.dragonSpacingBox.name = ""
+        end
+        if capabilities.auxiliary then
+            appearance.args.microMenu.args.microBox = previous.transparency.args.microBox
+            appearance.args.bags.args.bagBox = previous.transparency.args.bagBox
+            appearance.args.bags.args.keyringBox.name = "ui.action_bars.keyring"
+            for _, spec in ipairs({{"microMenu", "microBox", "micro", "microMenu"}, {"bags", "bagBox", "bags", "bagGroup"}}) do
+                local page = appearance.args[spec[1]]
+                local controls = page.args[spec[2]].args
+                local toggle, position = controls.changePosition, controls.position
+                controls.changePosition, controls.position = nil, nil
+                position.name = ""
+                local positionBox = {
+                    type = "group", name = "ui.position_a70a9ff4", inline = true, order = 40,
+                    hidden = toggle.hidden,
+                    args = { changePosition = toggle, position = position },
+                }
+                local group, prefix = spec[3], spec[4]
+                local scaleBox = {
+                    type = "group", name = "ui.scale_e037e967", inline = true, order = 10,
+                    args = {
+                        enabled = {
+                            type = "toggle", name = "ui.action_bars.change_scale", order = 1,
+                            disabled = InCombatLockdown,
+                            get = function() return TextDB()[prefix .. "ScaleEnabled"] == true end,
+                            set = function(_, value)
+                                SarychUI.modules.mainmenubar:SetAuxiliaryScale(group, value)
+                                NotifyOptionsChange()
+                            end,
+                        },
+                        scale = {
+                            type = "range", name = "ui.scale_e037e967", order = 2,
+                            min = 0.5, max = 2, step = 0.05, isPercent = true, width = "full",
+                            hidden = function() return TextDB()[prefix .. "ScaleEnabled"] ~= true end,
+                            disabled = InCombatLockdown,
+                            get = function() return TextDB()[prefix .. "Scale"] or 1 end,
+                            set = function(_, value) SarychUI.modules.mainmenubar:SetAuxiliaryScale(group, nil, value) end,
+                        },
+                    },
+                }
+                local layoutArgs = { positionBox = positionBox, scaleBox = scaleBox }
+                if group == "bags" then
+                    layoutArgs.backpackScaleBox = {
+                        type = "group", name = "ui.action_bars.backpack_scale_enabled", inline = true, order = 20,
+                        args = { backpackScaleEnabled = controls.backpackScaleEnabled, backpackScale = controls.backpackScale },
+                    }
+                    controls.backpackScaleEnabled, controls.backpackScale = nil, nil
+                end
+                page.childGroups = "tab"
+                page.args = {
+                    settings = { type = "group", name = "ui.settings_985b5e0f", order = 1, args = page.args },
+                    layout = { type = "group", name = "ui.action_bars.position_scale", order = 2, args = layoutArgs },
+                }
+            end
+        end
+        other.sidePanelsBox.name = ""
+        bars.experienceBox.name = ""
+        bars.reputationBox.name = ""
+        other.fpsBox.name = ""
+        local function RefreshAppearancePage()
+            RefreshStylePreviews()
+            if SarychUI.ActionBarTransparencyPreview then SarychUI.ActionBarTransparencyPreview:RefreshAll() end
+            NotifyOptionsChange()
+            -- Opacity and the input blocker require the same rebuild as extensions.
+            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+        end
+        local function AddSectionSwitch(key, page)
+            local enabled = {
+                type = "toggle", order = 0,
+                suiNativeCheckbox = key == "sidePanels" and "InterfaceOptionsActionBarsPanelRight" or nil,
+                disabled = InCombatLockdown,
+                get = function()
+                    return SarychUI.modules.mainmenubar:IsAppearanceSectionEnabled(key, TextDB())
+                end,
+                set = function(_, value)
+                    SarychUI.modules.mainmenubar:SetAppearanceSectionEnabled(key, value)
+                end,
+            }
+            enabled.name = "ui.enable_a54eaf37"
+            local set = enabled.set
+            enabled.set = function(info, value)
+                local wasEnabled = enabled.get()
+                set(info, value)
+                RefreshAppearancePage()
+                if key == "microMenu" and wasEnabled and not enabled.get()
+                    and (TextDB().microMenuStyle or "dragonflight") == "dragonflight"
+                    and SarychUI.ShowReloadPopup then
+                    SarychUI:ShowReloadPopup(SarychUI:T("ui.options_1a2759db3f"), function()
+                        set(info, wasEnabled)
+                        RefreshAppearancePage()
+                    end)
+                end
+            end
+            page.args.enabled = enabled
+            page.suiBodyDisabled = function() return not enabled.get() end
+        end
+        for key, page in pairs(appearance.args) do AddSectionSwitch(key, page) end
+        appearance.suiTitleAccent = true
+        appearance.args = SarychUI.modules.mainmenubar:GetPanelSettingsOptions(appearance.args, barStyle)
+        if capabilities.freePanels then
+            local native = options.args.general.args.nativeBars.args.bars.args
+            for _, key in ipairs({"bottomLeft", "bottomRight", "right", "rightTwo"}) do
+                native[key].hidden = true
+            end
+        end
+    end
+
+    local owner = SarychUI.modules.mainmenubar
+    if owner.GetCreatedPanelOptions then options.args.create = owner:GetCreatedPanelOptions() end
     return options
 end
 

@@ -26,4 +26,4 @@ _G["MAX_AURAS"] = 1
 -- 3 желтый
 -- 4 фиолетовый
 -- 5 синий
-_G["SPELL_DATA"] = SarychUI.Data.AuraTracking:CreateView("nameplates")
+_G["SPELL_DATA"], _G.sarPlatesAuras_SpellAliases = SarychUI.Data.AuraTracking:CreateNameplateView()

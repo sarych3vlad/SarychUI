@@ -28,7 +28,7 @@ local freeButtons = {
 local function updateScrollHeight(categoryFrame)
     local buttons = categoryFrame.buttons
     local numButtons = #buttons
-    local maxButtons = (categoryFrame:GetTop() - categoryFrame:GetBottom() - 8) / categoryFrame.buttonHeight
+    local maxButtons = math.max(1, math.floor((categoryFrame:GetTop() - categoryFrame:GetBottom() - 8) / categoryFrame.buttonHeight))
     local name = categoryFrame:GetName()
 
     if numButtons < maxButtons then
@@ -47,10 +47,9 @@ local function updateScrollHeight(categoryFrame)
                 button:SetWidth(button:GetWidth() - listwidth)
             end
             tinsert(buttons, button)
-            categoryFrame.update()
         end
-    else
-        for i = numButtons, maxButtons, -1 do
+    elseif numButtons > maxButtons then
+        for i = numButtons, maxButtons + 1, -1 do
             local button = tremove(buttons, i)
             button:Hide()
             local listwidth = InterfaceOptionsFrameAddOnsList:GetWidth()
@@ -58,9 +57,11 @@ local function updateScrollHeight(categoryFrame)
                 button:SetWidth(button:GetWidth() + listwidth)
             end
             freeButtons[categoryFrame][i] = button
-            categoryFrame.update()
         end
     end
+    -- Publish the complete button list once. Updating during each insertion or
+    -- removal repeatedly lays out the same native options tree while resizing.
+    if numButtons ~= maxButtons then categoryFrame.update() end
 end
 
 local grip = _G.BetterBlizzOptionsResizeGrip or

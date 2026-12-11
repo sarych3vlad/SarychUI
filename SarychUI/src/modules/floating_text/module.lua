@@ -11,6 +11,8 @@ function module:ApplyAll()
   local tools = Tools()
   if not tools then return end
   if self.ApplyArenaAnnouncementFilter then self:ApplyArenaAnnouncementFilter() end
+  if self.ApplyCombatEvents then self:ApplyCombatEvents() end
+  if self.ApplyNativeTextStyle then self:ApplyNativeTextStyle() end
   if SarychUI.modules.floating_text.ApplyErrorFilter then SarychUI.modules.floating_text:ApplyErrorFilter() end
   if SarychUI.modules.floating_text.ApplyCombatTextAdjust then SarychUI.modules.floating_text:ApplyCombatTextAdjust() end
   if SarychUI.modules.floating_text.ApplyRaidBossEmoteReposition then SarychUI.modules.floating_text:ApplyRaidBossEmoteReposition() end
@@ -39,6 +41,8 @@ function module:Enable()
 end
 
 function module:Disable()
+  if self.DisableNativeTextStyle then self:DisableNativeTextStyle() end
+  if self.DisableCombatEvents then self:DisableCombatEvents() end
   if self.DisableArenaAnnouncementFilter then self:DisableArenaAnnouncementFilter() end
   if self.StopTestMode then self:StopTestMode() end
   local panel = SarychUI and SarychUI.CombatTextDragPanel

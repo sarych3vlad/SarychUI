@@ -48,6 +48,7 @@ local function IsDataBarEnabled()
         return false
     end
     local db = GetChatDb()
+    if db and db.edgeLayoutEnabled then return false end
     if db and db.dataBarEnabled ~= nil then
         return db.dataBarEnabled == 1
     end
@@ -374,7 +375,10 @@ local function OnDriverUpdate(self, elapsed)
         else
             memoryElapsed = 0
             memoryPrimed = true
-            RefreshAddonMemory(true)
+            -- Periodic display updates use the client's last measurement.
+            -- A full heap scan belongs to login or an explicit tooltip hover,
+            -- not to pressing Alt or an idle timer during gameplay.
+            RefreshAddonMemory(false)
         end
     end
 end
@@ -539,10 +543,17 @@ local initFrame = CreateFrame("Frame")
 initFrame:RegisterEvent("PLAYER_LOGIN")
 initFrame:RegisterEvent("UPDATE_CHAT_WINDOWS")
 pcall(initFrame.RegisterEvent, initFrame, "CHAT_TAB_CHANGED")
-initFrame:SetScript("OnEvent", function()
+initFrame:SetScript("OnEvent", function(self, event)
     if IsDataBarEnabled() then
         if dataBarFrame then UpdateDataBar() else ApplyDataBarSettings() end
+        -- The first full addon-memory scan belongs to loading, not a forced
+        -- scan two seconds into gameplay. Keep the normal refresh interval.
+        if event == "PLAYER_LOGIN" and DT:HasKind("Memory") and not IsPlayerInCombat() then
+            RefreshAddonMemory(true)
+            memoryPrimed, memoryElapsed = true, 0
+        end
     end
+    if event == "PLAYER_LOGIN" then self:UnregisterEvent(event) end
 end)
 
 _G.EnableDataBar = EnableDataBar

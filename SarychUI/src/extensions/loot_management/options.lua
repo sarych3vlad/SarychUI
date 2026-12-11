@@ -78,7 +78,7 @@ function extension:GetOptions()
     args.loot = SarychUI.modules.loot_management:GetLootOptions()
     args.loot.order = 3
     args.adaptiveLoot = {
-        type = "group", name = "ui.loot_window", order = 4, inline = true,
+        type = "group", name = "ui.loot_adaptive_height", order = 4, inline = true,
         args = {
             enabled = {
                 type = "toggle", name = "ui.loot_adaptive_height", width = "full", order = 1,
@@ -91,7 +91,6 @@ function extension:GetOptions()
             maxItems = {
                 type = "range", name = "ui.loot_max_items", order = 2,
                 min = 2, max = 20, step = 1, width = "full",
-                hidden = function() return DB().adaptiveLootFrame ~= true end,
                 get = function() return DB().lootMaxItems or 12 end,
                 set = function(_, value)
                     DB().lootMaxItems = value

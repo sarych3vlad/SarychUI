@@ -804,6 +804,64 @@ function DR:Refresh()
 	self.eventFrame:Show()
 end
 
+-- A missed removal must not retain every departed combat-log GUID forever.
+-- This is an observation retention limit, not a guessed control duration.
+-- Positive native evidence refreshes it, including permanent/custom controls.
+local ACTIVE_OBSERVATION_TTL = 300
+local observationUnits = { "player", "target", "focus", "party1", "party2", "party3", "party4",
+	"arena1", "arena2", "arena3", "arena4", "arena5" }
+local observationTokens = {}
+local observationTokensReady = false
+
+local function ObservedUnit(guid)
+	if not observationTokensReady then
+		wipe(observationTokens)
+		for i = 1, #observationUnits do
+			local unit = observationUnits[i]
+			local unitGUID = UnitGUID(unit)
+			if unitGUID then observationTokens[unitGUID] = unit end
+		end
+		observationTokensReady = true
+	end
+	return observationTokens[guid]
+end
+
+local function RefreshActiveObservation(entry, guid, now)
+	if not entry.active then return end
+	entry.staleAt = entry.staleAt or (now + ACTIVE_OBSERVATION_TTL)
+	if entry.verifyAt and entry.verifyAt > now then return end
+	local unit = guid and ObservedUnit(guid)
+	local tracking = SarychUI and SarychUI.AuraTracking
+	local read = tracking and tracking.UnitDebuff or UnitDebuff
+	local found, permanent, deadline = false, false, nil
+	if unit and read then
+		for i = 1, 40 do
+			local name, _, _, _, _, duration, expires, _, _, _, id = read(unit, i)
+			if not name then break end
+			if entry.active[id] and (not expires or expires == 0 or expires > now) then
+				found = true
+				if not duration or duration == 0 or not expires or expires == 0 then permanent = true
+				elseif not deadline or expires > deadline then deadline = expires end
+			end
+		end
+	end
+	if found then
+		entry.staleAt = now + ACTIVE_OBSERVATION_TTL
+		entry.nativeEnd = not permanent and deadline or nil
+		entry.verifyAt = math.min(now + 30, entry.nativeEnd or now + 30)
+	elseif entry.nativeEnd and entry.nativeEnd <= now then
+		-- A previously observed native deadline supplies the actual DR start.
+		entry.active = nil
+		entry.startedAt = entry.nativeEnd
+		local db = DR:GetDB()
+		entry.expiresAt = entry.startedAt + (tonumber(db and db.duration) or 18)
+	elseif now >= entry.staleAt then
+		return true
+	else
+		entry.verifyAt = math.min(entry.staleAt, entry.nativeEnd or now + 30, now + 30)
+	end
+end
+
 local function ApplyAura(slot, event, spellID)
 	local category = DRSpellCategories[spellID]
 	if not category then return end
@@ -837,6 +895,10 @@ local function ApplyAura(slot, event, spellID)
 		state.expiresAt = nil
 		state.active = state.active or {}
 		state.active[spellID] = true
+		state.staleAt = now + ACTIVE_OBSERVATION_TTL
+		state.nativeEnd = nil
+		-- Native aura lists can lag the CLEU application in the same frame.
+		state.verifyAt = now + 1
 	end
 end
 
@@ -908,10 +970,11 @@ eventFrame:SetScript("OnUpdate", function(self, elapsed)
 	if self.elapsed < 0.1 then return end
 	self.elapsed = 0
 	local now = GetTime()
+	observationTokensReady = false
 	for guid, state in pairs(DR.guidStates) do
 		local hasCategory = false
 		for category, entry in pairs(state.categories) do
-			if entry.expiresAt and entry.expiresAt <= now then state.categories[category] = nil
+			if RefreshActiveObservation(entry, guid, now) or (entry.expiresAt and entry.expiresAt <= now) then state.categories[category] = nil
 			else hasCategory = true end
 		end
 		if not hasCategory then DR.guidStates[guid] = nil end
@@ -920,7 +983,7 @@ eventFrame:SetScript("OnUpdate", function(self, elapsed)
 		local slot = DR.slots[i]
 		if slot then
 			for category, state in pairs(slot.categories) do
-				if state.expiresAt and state.expiresAt <= now then slot.categories[category] = nil end
+				if RefreshActiveObservation(state, slot.guid, now) or (state.expiresAt and state.expiresAt <= now) then slot.categories[category] = nil end
 			end
 			DR:Render(i)
 		end

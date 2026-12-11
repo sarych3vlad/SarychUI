@@ -25,9 +25,23 @@ end
 SarychUI:RegisterModule(moduleName, module)
 local Framework = SarychUI.ActionBars
 Framework:RegisterStyle(module, "classic", {
-    Enable = function(self) self.active = true end,
-    Disable = function(self) self.active = false end,
-})
+    Enable = function(self)
+        self.active = true
+        self.runtime:Start()
+        self.runtime:ApplyLayout()
+    end,
+    Disable = function(self)
+        if InCombatLockdown() then return end
+        module:RestorePresetSidePanels(self)
+        self.active = false
+        self.runtime:Stop()
+    end,
+    Layout = function(self)
+        if not self.runtime:CanLayout() then return end
+        module:LayoutPresetSidePanels(self)
+        self.runtime:FinishLayout()
+    end,
+}, {layout="Layout", immediateNativeLayout=true})
 
 -- Enable module - COORDINATOR FUNCTION
 function module:Enable()
@@ -116,10 +130,16 @@ function module:Enable()
 	if style then style:Enable() end
 	self:ApplyBarVisibilitySettings()
 	if self.EnableAuxiliaryControls then self:EnableAuxiliaryControls() end
+    if self.CreatedPanels then self.CreatedPanels.stopped=nil; self.CreatedPanels:Refresh() end
+    if Framework.EnableSpellBookGrid then Framework:EnableSpellBookGrid() end
 end
 
 -- Disable module - COORDINATOR FUNCTION
 function module:Disable()
+    if self.CancelDeferredBarsLayout then self:CancelDeferredBarsLayout() end
+    if Framework.DisableSpellBookGrid then Framework:DisableSpellBookGrid() end
+    if self.CreatedPanels then self.CreatedPanels:Stop() end
+    if SarychUI.BindingMode and SarychUI.BindingMode:IsActive("mainmenubar") then SarychUI.BindingMode:Stop() end
     if self.DisableAuxiliaryControls then self:DisableAuxiliaryControls() end
     self:DisableAltFPS()
 	self:DisableBarVisibility()
@@ -129,6 +149,7 @@ function module:Disable()
 	if self.StopTransparencyHover then self:StopTransparencyHover() end
 	local style = Framework:GetActiveStyle(self)
 	if style then style:Disable() end
+	if self.RestoreMicroMenuAlpha then self:RestoreMicroMenuAlpha() end
 
 	-- Unregister Alt mode callback
     if SarychUI.AltMode then

@@ -100,6 +100,7 @@ local function Live(key, fallback)
 end
 
 local function LiveFlag(key, fallback)
+	if MinimapDB().elementVisibilityEnabled == false then return false end
 	local v = Live(key, fallback)
 	return v == 1 or v == true
 end
@@ -286,6 +287,7 @@ function Preview:Create(parent)
 	difficultyText:SetPoint("CENTER", instanceDifficulty, "CENTER", -1, -7)
 	difficultyText:SetJustifyH("CENTER")
 	difficultyText:SetText("25")
+	difficultyText:SetTextColor(1, 0.82, 0)
 
 	host._borderTop = borderTop
 	host._zoomIn = zoomIn

@@ -33,7 +33,7 @@ local COMBATLOG_OBJECT_TYPE_PLAYER = COMBATLOG_OBJECT_TYPE_PLAYER
 local tonumber = tonumber
 local strsplit = strsplit
 
-local MAJOR, MINOR = "LibAuraInfo-1.0", 7
+local MAJOR, MINOR = "LibAuraInfo-1.0", 8
 if not LibStub then error(MAJOR .. " requires LibStub.") return end
 
 local lib = LibStub:NewLibrary(MAJOR, MINOR)
@@ -45,6 +45,42 @@ if not lib.callbacks then	error(MAJOR .. " CallbackHandler-1.0.") return end
 lib.confirmedDur = {}
 
 lib.GUIDDurations = {}
+-- Caster-specific talent/glyph observations are useful while that caster is
+-- active or recent, but must not retain every GUID visited during a session.
+local durationCasters = {}
+local DURATION_HISTORY_SECONDS = 600
+function lib:RememberGUIDDuration(guid, spellID, duration)
+    if not guid then return end
+    local key = guid.."-"..spellID
+    local caster = durationCasters[guid]
+    if not caster then
+        caster = { seen = GetTime(), keys = {} }
+        durationCasters[guid] = caster
+    else caster.seen = GetTime() end
+    if self.GUIDDurations[key] == nil then caster.keys[#caster.keys + 1] = key end
+    self.GUIDDurations[key] = duration
+end
+
+function lib:PruneDurationHistory(now)
+    if not next(durationCasters) then return end
+    -- An active aura can outlive the ordinary recent-caster window.
+    for _, auras in pairs(self.GUIDAuras) do
+        for _, aura in ipairs(auras) do
+            local caster = aura.srcGUID and durationCasters[aura.srcGUID]
+            if caster and (aura.expirationTime == 0 or aura.expirationTime >= now) then
+                caster.seen = now
+            end
+        end
+    end
+    for guid, caster in pairs(durationCasters) do
+        local seen = self.GUIDData_seen and self.GUIDData_seen[guid]
+        if seen and seen > caster.seen then caster.seen = seen end
+        if now - caster.seen > DURATION_HISTORY_SECONDS then
+            for _, key in ipairs(caster.keys) do self.GUIDDurations[key] = nil end
+            durationCasters[guid] = nil
+        end
+    end
+end
 
 local DEBUG = false
 --[===[@debug@
@@ -121,6 +157,7 @@ function lib.callbacks:OnUnused(target, eventname)
 		return
 	end
 	lib.trackAuras = false
+    lib:ReleaseAuraBuffers()
     local shared = _G.SarychUI and _G.SarychUI.AuraTracking
     if shared then shared:Unsubscribe("LibAuraInfo"); shared:UnsubscribeCombat("LibAuraInfo") end
 	lib.frame:UnregisterEvent('COMBAT_LOG_EVENT_UNFILTERED')
@@ -139,32 +176,86 @@ local function Round(num, zeros)
 	return math_floor( num * 10 ^ (zeros or 0) + 0.5 ) / 10 ^ (zeros or 0)
 end
 
-local function ResetUnitAuras(unitID)
-	if lib.trackAuras  == true then
-		local dstGUID = UnitGUID(unitID)
-		lib:RemoveAllAurasFromGUID(dstGUID)
+-- Consumers may scope tracking to their visible display surface. Any callback
+-- owner without a predicate retains the historical global-library semantics.
+local trackingPredicates = {}
+function lib:SetTrackingPredicate(owner, predicate)
+	trackingPredicates[owner] = predicate
+end
+function lib:IsTrackingGUID(guid, name, unit)
+	if not guid then return false end
+	if not next(trackingPredicates) then return true end
+	local registry = self.callbacks and self.callbacks.events
+	if registry then
+		local previousOwner
+		for _, callbacks in pairs(registry) do
+			for owner in pairs(callbacks) do
+				if owner ~= previousOwner then
+					previousOwner = owner
+					local predicate = trackingPredicates[owner]
+					if not predicate or predicate(guid, name, unit) then return true end
+				end
+			end
+		end
+		return false
 	end
+	for _, owners in pairs(self.callbacksUsed) do
+		for _, owner in ipairs(owners) do
+			local predicate = trackingPredicates[owner]
+			if not predicate or predicate(guid, name, unit) then return true end
+		end
+	end
+	return false
 end
 
-function lib:AddAuraFromUnitID(dstGUID, spellID, srcGUID, isDebuff, debuffType, duration, expirationTime, stackCount)
-	local currentTime = GetTime()
-	
-	self.GUIDAuras[dstGUID] = self.GUIDAuras[dstGUID] or {}
-	
-	table_insert(self.GUIDAuras[dstGUID], #self.GUIDAuras[dstGUID]+1, {
-		spellID = spellID,
-		srcGUID = srcGUID,
-		duration = duration,
-		debuffType = debuffType,
-		isDebuff = isDebuff,
-		expirationTime = expirationTime,
-		startTime = expirationTime > 0 and expirationTime - duration or currentTime,
-		stackCount = stackCount,--This should only be added if stackCount is over 1, else it'll be nil.
-	})
-	
+-- Recycle only internal aura records; all supported query APIs return scalar
+-- values. The free pool is bounded, without limiting live auras or units.
+local freeAuraRows, freeAuraSnapshots = {}, {}
+local function AcquireAuraSnapshot()
+    local size = #freeAuraSnapshots
+    if size == 0 then return {} end
+    local snapshot = freeAuraSnapshots[size]
+    freeAuraSnapshots[size] = nil
+    return snapshot
+end
+local function ReleaseAuraSnapshot(snapshot)
+    if not snapshot then return end
+    for i = #snapshot, 1, -1 do
+        if #freeAuraRows < 4096 then freeAuraRows[#freeAuraRows + 1] = snapshot[i] end
+        snapshot[i] = nil
+    end
+    if #freeAuraSnapshots < 64 then freeAuraSnapshots[#freeAuraSnapshots + 1] = snapshot end
+end
+function lib:ReleaseAuraBuffers()
+    for i = #freeAuraRows, 1, -1 do freeAuraRows[i] = nil end
+    for i = #freeAuraSnapshots, 1, -1 do freeAuraSnapshots[i] = nil end
 end
 
-local function CheckUnitAuras(unitID, filterType)
+local function ResetUnitAuras(unitID)
+    -- Build separately; reentrant callbacks must see the complete old snapshot.
+    return AcquireAuraSnapshot()
+end
+
+function lib:AddAuraFromUnitID(dstGUID, spellID, srcGUID, isDebuff, debuffType, duration, expirationTime, stackCount, snapshot)
+    if not snapshot then
+        snapshot = self.GUIDAuras[dstGUID] or AcquireAuraSnapshot()
+        self.GUIDAuras[dstGUID] = snapshot
+    end
+    local size = #freeAuraRows
+    local row
+    if size > 0 then row = freeAuraRows[size]; freeAuraRows[size] = nil
+    else row = {} end
+    row.spellID, row.duration, row.isDebuff = spellID, duration, isDebuff
+    row.expirationTime = expirationTime
+    row.startTime = expirationTime > 0 and expirationTime - duration or GetTime()
+    -- Avoid repeatedly inserting missing nil keys (Lua 5.1 can rehash on it).
+    if row.srcGUID ~= srcGUID then row.srcGUID = srcGUID end
+    if row.debuffType ~= debuffType then row.debuffType = debuffType end
+    if row.stackCount ~= stackCount then row.stackCount = stackCount end
+    snapshot[#snapshot + 1] = row
+end
+
+local function CheckUnitAuras(unitID, filterType, snapshot)
 --~ 	name, rank, icon, count, debuffType, duration, expirationTime, unitCaster, isStealable, shouldConsolidate, spellId  = UnitAura("unit", index or "name"[, "rank"[, "filter"]]) 
 	local i = 1;
 	local name, rank, dispelType, duration, isStealable, spellID, unitCaster, expirationTime, stackCount, shouldConsolidate
@@ -172,8 +263,9 @@ local function CheckUnitAuras(unitID, filterType)
 	local dstGUID = UnitGUID(unitID)
 	local srcGUID
 	if not dstGUID then return end
+	if not lib:IsTrackingGUID(dstGUID, UnitName(unitID), unitID) then return end
 	
-	-- ResetUnitAuras clears once before both filters; retain helpful and harmful auras.
+	-- Both filters append to the same unpublished snapshot.
 
 	while true do 
 		name, rank, _, stackCount, dispelType, duration, expirationTime, unitCaster, isStealable, shouldConsolidate, spellID = UnitAura(unitID, i, filterType)
@@ -201,7 +293,7 @@ local function CheckUnitAuras(unitID, filterType)
 					
 					if duration > 0 then-- Sometimes UnitAura says a spell has 0 duration when it realy has more.
 						--caster's duration doesn't match our DB, they're probably speced into something. lets remember that.
-						lib.GUIDDurations[GUID.."-"..spellID] = duration
+						lib:RememberGUIDDuration(GUID, spellID, duration)
 					end
 					
 					--[===[@debug@
@@ -238,12 +330,26 @@ local function CheckUnitAuras(unitID, filterType)
 				dispelType, 
 				duration, 
 				expirationTime, 
-				stackCount and stackCount > 1 and stackCount or nil
+				stackCount and stackCount > 1 and stackCount or nil,
+                snapshot
 			)
 		end
 		
 		i = i + 1
 	end
+end
+
+function lib:RefreshUnitAuras(unit, guid)
+    local snapshot = ResetUnitAuras(unit)
+    CheckUnitAuras(unit, "HELPFUL", snapshot)
+    CheckUnitAuras(unit, "HARMFUL", snapshot)
+    if self.trackAuras and UnitGUID(unit) == guid and self:IsTrackingGUID(guid, UnitName(unit), unit) then
+        local previous = self.GUIDAuras[guid]
+        self.GUIDAuras[guid] = #snapshot > 0 and snapshot or nil
+        self.GUIDData_seen[guid] = GetTime()
+        ReleaseAuraSnapshot(previous)
+        if #snapshot == 0 then ReleaseAuraSnapshot(snapshot) end
+    else ReleaseAuraSnapshot(snapshot) end
 end
 
 lib.frame = lib.frame or CreateFrame("Frame")
@@ -253,31 +359,56 @@ local function OnEvent(self, event, ...)
 	end
 end
 
+local dirtyUnits, spareDirtyUnits = {}, {}
+local auraRefreshOwner = {}
+local flushingUnitAuras = false
+local function RefreshQueuedUnits(batch)
+    for guid, unit in pairs(batch) do
+        batch[guid] = nil
+        if lib.trackAuras and UnitGUID(unit) == guid and lib:IsTrackingGUID(guid, UnitName(unit), unit) then
+            lib:RefreshUnitAuras(unit, guid)
+        end
+    end
+end
+local function FlushUnitAuras()
+    if flushingUnitAuras then return end
+    flushingUnitAuras = true
+    local batch = dirtyUnits
+    dirtyUnits, spareDirtyUnits = spareDirtyUnits, batch
+    local ok, err = pcall(RefreshQueuedUnits, batch)
+    flushingUnitAuras = false
+    if not ok then error(err, 0) end
+    local scheduler = SarychUI and SarychUI.UpdateScheduler
+    if next(dirtyUnits) and not (scheduler and scheduler.Queue) then FlushUnitAuras() end
+end
+local function QueueUnitAuras(unit)
+	if not lib.trackAuras then return end
+	local guid = unit and UnitGUID(unit)
+	if not guid or not lib:IsTrackingGUID(guid, UnitName(unit), unit) then return end
+	dirtyUnits[guid] = unit
+	local scheduler = SarychUI and SarychUI.UpdateScheduler
+	if scheduler and scheduler.Queue then
+		scheduler:Queue(auraRefreshOwner, FlushUnitAuras, nil, "src/vendor/libraries/LibAuraInfo-1.0/LibAuraInfo-1.0.lua")
+	else FlushUnitAuras() end
+end
+
 function lib.frame:UPDATE_MOUSEOVER_UNIT()
-	ResetUnitAuras("mouseover")
-	CheckUnitAuras("mouseover", "HELPFUL")
-	CheckUnitAuras("mouseover", "HARMFUL")
+	QueueUnitAuras("mouseover")
 end
 
 function lib.frame:PLAYER_TARGET_CHANGED()
-	ResetUnitAuras("target")
-	CheckUnitAuras("target", "HELPFUL")
-	CheckUnitAuras("target", "HARMFUL")
+	QueueUnitAuras("target")
 end
 
 function lib.frame:UNIT_TARGET(event, unitID)
 	if not UnitIsUnit(unitID, "player") then
 		local targetID = unitID.."target"
-		ResetUnitAuras(targetID)
-		CheckUnitAuras(targetID, "HELPFUL")
-		CheckUnitAuras(targetID, "HARMFUL")
+		QueueUnitAuras(targetID)
 	end
 end
 
 function lib.frame:UNIT_AURA(event, unitID)
-	ResetUnitAuras(unitID)
-	CheckUnitAuras(unitID, "HELPFUL")
-	CheckUnitAuras(unitID, "HARMFUL")
+	QueueUnitAuras(unitID)
 end
 
 function lib.frame:PLAYER_LOGOUT(unitID)
@@ -784,6 +915,10 @@ end
 
 function lib:PruneStaleGUIDs()
 	local now = GetTime()
+    self:PruneDurationHistory(now)
+	for key, reset in pairs(self.GUIDDrEffects_reset) do
+		if reset < now then self.GUIDDrEffects_reset[key], self.GUIDDrEffects_diminished[key] = nil, nil end
+	end
 	for guid, seenAt in pairs(self.GUIDData_seen) do
 		if now - seenAt > 600 then
 			self:RemoveExpiredAuras(guid)
@@ -804,18 +939,40 @@ end
 function lib.frame:COMBAT_LOG_EVENT_UNFILTERED(event, ...)
 	--timestamp, eventType, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags
 	local timestamp, eventType, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags  = ...-- ***
+	if not self[eventType] then return end
 	local now = GetTime()
+	local trackedSource = srcGUID and lib:IsTrackingGUID(srcGUID, srcName)
+	local trackedDest = dstGUID and lib:IsTrackingGUID(dstGUID, dstName)
+	if not trackedDest and dstGUID then
+		-- Preserve cheap DR history while an actor is offscreen. It affects the
+		-- next visible aura's duration, but requires no aura records or painting.
+		local spellID = select(9, ...)
+		if lib.drSpells[spellID] then
+			local player = lib:FlagIsPlayer(dstFlags)
+			if eventType == "SPELL_AURA_APPLIED" then lib:GUIDGainedDRAura(dstGUID, spellID, player)
+			elseif eventType == "SPELL_AURA_REMOVED" or eventType == "SPELL_AURA_BROKEN" or eventType == "SPELL_AURA_BROKEN_SPELL" then
+				lib:GUIDRemovedDRAura(dstGUID, spellID, player)
+			elseif eventType == "SPELL_AURA_REFRESH" then
+				lib:GUIDRemovedDRAura(dstGUID, spellID, player)
+				lib:GUIDGainedDRAura(dstGUID, spellID, player)
+			end
+		end
+		if eventType == "UNIT_DIED" or eventType == "UNIT_DESTROYED" or eventType == "UNIT_DISSIPATES" or eventType == "PARTY_KILL" then
+			if lib.GUIDAuras[dstGUID] then lib.frame:UNIT_DIED(event, ...) end
+		end
+	end
+	if not trackedSource and not trackedDest then return end
 
-	if srcGUID and not lib.GUIDData_name[srcGUID] then
+	if trackedSource and not lib.GUIDData_name[srcGUID] then
 		SaveGUIDInfo(srcGUID, srcName, srcFlags)
 	end
-	if srcGUID and srcName then lib.GUIDData_seen[srcGUID] = now end
-	if dstGUID and not lib.GUIDData_name[dstGUID] then
+	if trackedSource and srcName then lib.GUIDData_seen[srcGUID] = now end
+	if trackedDest and not lib.GUIDData_name[dstGUID] then
 		SaveGUIDInfo(dstGUID, dstName, dstFlags)
 	end
-	if dstGUID and dstName then lib.GUIDData_seen[dstGUID] = now end
+	if trackedDest and dstName then lib.GUIDData_seen[dstGUID] = now end
 	
-	if self[eventType] then
+	if trackedDest and self[eventType] then
 		self[eventType](self, eventType, ...)
 	end
 end
@@ -1051,7 +1208,9 @@ function lib:RemoveAllAurasFromGUID(dstGUID)		--
 -- Remove all auras on a GUID. They must have died.	--
 ------------------------------------------------------
 	if self.GUIDAuras[dstGUID] then
+        local snapshot = self.GUIDAuras[dstGUID]
 		self.GUIDAuras[dstGUID] = nil
+        ReleaseAuraSnapshot(snapshot)
 	end
 end
 
@@ -1227,8 +1386,11 @@ function lib:GetDuration(spellID, srcGUID, dstGUID, dstIsPlayer)
 		--Check caster GUID was given.
 		if srcGUID then
 			--Check if we've seen that caster cast a spell with a duration that doesn't match our own (spec/glphed into something?)
-			if self.GUIDDurations[srcGUID.."-"..spellID] then
-				local dur = self.GUIDDurations[srcGUID.."-"..spellID]
+            local key = srcGUID.."-"..spellID
+			if self.GUIDDurations[key] then
+                local caster = durationCasters[srcGUID]
+                if caster then caster.seen = GetTime() end
+				local dur = self.GUIDDurations[key]
 				
 				--Check if receiver GUID was given.
 				if dstGUID then

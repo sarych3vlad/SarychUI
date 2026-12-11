@@ -44,6 +44,8 @@ function MinimapVisibility.Hide()
 		return
 	end
 	EnsureClusterHook()
+	local module = SarychUI.modules and SarychUI.modules.minimap
+	if module and module.StopAddonButtonDrag then module:StopAddonButtonDrag() end
 	State.wasAlpha = MinimapCluster:GetAlpha()
 	State.hidden = true
 	MinimapCluster:SetAlpha(0)

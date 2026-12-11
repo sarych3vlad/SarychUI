@@ -106,6 +106,7 @@ function module:EnableChannelOptionsUpdates()
                 frame.elapsed = frame.elapsed + elapsed
                 if frame.firstPass and frame.elapsed < 0.5 then return end
                 frame.firstPass = true
+                if self.ChatBar then self.ChatBar:Refresh() end
                 local signature = table.concat(self:GetJoinedChannels(), "\001")
                 if signature ~= self.channelOptionsSignature then
                     if self.channelOptionsBuilt and SarychUI.RebuildModuleOptions then
@@ -137,8 +138,7 @@ function module:Enable()
 
     self:EnableChannelOptionsUpdates()
 
-    -- Отключаем стандартное сообщение об ошибке интерфейса (Blizzard показывает его только один раз)
-    INTERFACE_ACTION_BLOCKED_SHOWN = true
+    -- Native blocked-action notices belong to UIParent; do not suppress them.
 
     -- Register Alt mode callback for ChatBar visibility
     if SarychUI.AltMode then
@@ -155,14 +155,13 @@ end
 
 -- Disable module
 function module:Disable()
+    if SarychUI.ChatEdgeLayout then SarychUI.ChatEdgeLayout:Disable() end
     self:DisableChatFont()
     if self.channelOptionsEvents then
         self.channelOptionsEvents:UnregisterAllEvents()
         self.channelOptionsEvents:SetScript("OnUpdate", nil)
         self.channelOptionsEvents.pending = false
     end
-    -- Восстанавливаем стандартное сообщение об ошибке интерфейса
-    INTERFACE_ACTION_BLOCKED_SHOWN = false
 
     -- Unregister Alt mode callback
     if SarychUI.AltMode then
@@ -297,6 +296,7 @@ end
 
 -- Apply all module settings
 function module:ApplyAllSettings()
+    if SarychUI.ChatEdgeLayout then SarychUI.ChatEdgeLayout:Apply() end
     self:ApplyChatFontSettings()
     local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName]
     if not db or not db.enabled then 
@@ -337,7 +337,7 @@ function module:ApplyAllSettings()
     
     -- Apply ChatBar settings
     self:ApplyChatBarSettings()
-    
+
     -- Apply Hotkeys settings
     self:ApplyHotkeysSettings()
 
@@ -433,7 +433,8 @@ function module:ApplyChatFontSettings()
         and SarychUI.db.profile.modules.chat
     if db and db.chatFont == "SarychUI Homespun" then db.chatFont = "Homespun" end
     local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
-    local font = db and db.enabled and db.chatFont and db.chatFont ~= "default"
+    local font = db and db.enabled and db.chatFontEnabled ~= 0 and db.chatFontEnabled ~= false
+        and db.chatFont and db.chatFont ~= "default"
         and LSM and LSM:Fetch("font", db.chatFont, true)
     if not font then
         self:DisableChatFont()
@@ -483,46 +484,13 @@ function module:ForceResetAllElements()
     -- Force complete restoration to default state
 end
 
--- Apply ChatBar settings
+-- The bar owns its lifecycle and visibility; settings and Alt callbacks share it.
 function module:ApplyChatBarSettings()
-    local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName]
-    if not db then return end
-    
-    if db.chatBarEnabled == 1 then
-        self:EnableChatBar()
-    else
-        self:DisableChatBar()
-    end
+    if self.ChatBar then self.ChatBar:ApplySettings() end
 end
 
--- Enable ChatBar functionality
-function module:EnableChatBar()
-    -- Enable ChatBar by setting ChatBar_Active = true
-    if _G.ChatBar_Active ~= nil then
-        _G.ChatBar_Active = true
-    end
-    
-    -- ChatBar is already created by ChatBar.lua
-    -- We just need to show it and apply Alt mode behavior
-    if _G.ChatBarFrame then
-        _G.ChatBarFrame:Show()
-    end
-    
-    -- Update visibility based on current Alt state
-    self:UpdateChatBarVisibility()
-end
-
--- Disable ChatBar functionality
 function module:DisableChatBar()
-    -- Hide ChatBar
-    if _G.ChatBarFrame then
-        _G.ChatBarFrame:Hide()
-    end
-    
-    -- Disable ChatBar completely by setting ChatBar_Active = false
-    if _G.ChatBar_Active then
-        _G.ChatBar_Active = false
-    end
+    if self.ChatBar then self.ChatBar:Disable() end
 end
 
 -- Apply Hotkeys settings
@@ -532,7 +500,7 @@ function module:ApplyHotkeysSettings()
     
     -- Используем GetSetting для получения значения с дефолтом, если настройка не установлена
     local chatHotkeysEnabled = GetSetting("chatHotkeysEnabled", 1)
-    if chatHotkeysEnabled == 1 then
+    if db.generalToolsEnabled ~= 0 and db.generalToolsEnabled ~= false and chatHotkeysEnabled == 1 then
         self:EnableHotkeys()
     else
         self:DisableHotkeys()
@@ -645,7 +613,7 @@ function module:ApplyChatCopyingSettings()
     local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName]
     if not db then return end
     
-    if db.copyOnCtrlClickEnabled == 1 then
+    if db.generalToolsEnabled ~= 0 and db.generalToolsEnabled ~= false and db.copyOnCtrlClickEnabled == 1 then
         self:EnableChatCopying()
     else
         self:DisableChatCopying()
@@ -679,7 +647,8 @@ function module:ApplyUrlCopyingSettings()
     local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName]
     if not db then return end
     
-    if db.urlCopyingEnabled == 1 then
+    if db.generalToolsEnabled ~= 0 and db.generalToolsEnabled ~= false
+        and db.copyOnCtrlClickEnabled == 1 and db.urlCopyingEnabled == 1 then
         self:EnableUrlCopying()
     else
         self:DisableUrlCopying()
@@ -718,7 +687,7 @@ function module:ApplyFastScrollSettings()
     local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName]
     if not db then return end
     
-    if db.fastScrollEnabled == 1 then
+    if db.generalToolsEnabled ~= 0 and db.generalToolsEnabled ~= false and db.fastScrollEnabled == 1 then
         self:EnableFastScroll()
     else
         self:DisableFastScroll()
@@ -757,7 +726,9 @@ end
 
 function module:ApplyForeignFactionFilterSettings()
     local db = SarychUI:GetModuleProfile(moduleName)
-    if db and db.enabled and db.foreignFactionFilterEnabled == 1 then
+    if db and db.enabled and db.generalToolsEnabled ~= 0 and db.generalToolsEnabled ~= false
+        and db.messageToolsEnabled ~= 0 and db.messageToolsEnabled ~= false
+        and db.foreignFactionFilterEnabled == 1 then
         self:EnableForeignFactionFilter()
     else
         self:DisableForeignFactionFilter()
@@ -857,33 +828,7 @@ end
 
 -- Update ChatBar visibility based on Alt mode
 function module:UpdateChatBarVisibility()
-    if not SarychUI.AltMode then return end
-    
-    local isAltPressed = SarychUI.AltMode:IsAltPressed()
-    local chatBarOnAlt = GetSetting("chatBarOnAlt", 0) == 1
-    local chatBarEnabled = GetSetting("chatBarEnabled", 1) == 1
-    
-    if not chatBarEnabled then return end
-    
-    if chatBarOnAlt then
-        if isAltPressed then
-            -- Show ChatBar when Alt is pressed
-            if _G.ChatBarFrame then
-                _G.ChatBarFrame:SetAlpha(1.0)
-                _G.ChatBarFrame:Show()
-            end
-        else
-            -- Hide ChatBar when Alt is released (only if not in initial animation)
-            if _G.ChatBarFrame and not _G.ChatBarFrame.shouldHideAfterLoad then
-                _G.ChatBarFrame:Hide()
-            end
-        end
-    else
-        -- Always show ChatBar when Alt mode is disabled
-        if _G.ChatBarFrame then
-            _G.ChatBarFrame:Show()
-        end
-    end
+    if self.ChatBar then self.ChatBar:UpdateVisibility() end
 end
 
 -- Apply Chat Fading settings
@@ -917,7 +862,8 @@ function module:ApplyFriendsButtonSettings()
     local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName]
     if not db then return end
     
-    if db.friendsButtonModEnabled == 1 then
+    if db.chatButtonsAppearanceEnabled ~= 0 and db.chatButtonsAppearanceEnabled ~= false
+        and db.friendsButtonModEnabled == 1 then
         self:EnableFriendsButtonHiding()
     else
         self:DisableFriendsButtonHiding()
@@ -945,7 +891,8 @@ function module:ApplyBottomButtonSettings()
         return 
     end
     
-    if db.hideChatBottomButtonEnabled == 1 then
+    if db.chatButtonsAppearanceEnabled ~= 0 and db.chatButtonsAppearanceEnabled ~= false
+        and db.hideChatBottomButtonEnabled == 1 then
         self:EnableBottomButtonHiding()
     else
         self:DisableBottomButtonHiding()
@@ -973,7 +920,8 @@ function module:ApplyScrollButtonsSettings()
         return 
     end
     
-    if db.hideChatScrollButtonsEnabled == 1 then
+    if db.chatButtonsAppearanceEnabled ~= 0 and db.chatButtonsAppearanceEnabled ~= false
+        and db.hideChatScrollButtonsEnabled == 1 then
         self:EnableScrollButtonsHiding()
     else
         self:DisableScrollButtonsHiding()
@@ -1001,7 +949,9 @@ function module:ApplyChatFrameButtonSettings()
         return 
     end
     
-    if db.hideChatFrameButtonEnabled == 1 then
+    if (SarychUI.ChatEdgeLayout and SarychUI.ChatEdgeLayout:IsEnabled())
+        or (db.chatButtonsAppearanceEnabled ~= 0 and db.chatButtonsAppearanceEnabled ~= false
+        and db.hideChatFrameButtonEnabled == 1) then
         self:EnableChatFrameButtonHiding()
     else
         self:DisableChatFrameButtonHiding()

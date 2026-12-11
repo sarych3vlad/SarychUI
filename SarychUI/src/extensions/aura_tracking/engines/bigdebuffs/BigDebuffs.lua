@@ -595,7 +595,72 @@ local function SetUnitFrameCooldownLevels(frame)
 	frame.timerFrame:SetFrameLevel(level + 3)
 end
 
-function BigDebuffs:AttachUnitFrame(unit)
+local portraitGeometry = {
+	player = {"PlayerPortrait", 0.5, -0.7, 0},
+	playerFAKE = {"PlayerPortrait", 0.5, -0.7, 0},
+	pet = {"PetPortrait", -1.4, -0.5, 1.5},
+	target = {"TargetFramePortrait", -0.4, -0.7, 0},
+	targettarget = {"TargetFrameToTPortrait", -0.1, -0.5, 4.2},
+	focus = {"FocusFramePortrait", -0.4, -0.7, 0},
+	focustarget = {"FocusFrameToTPortrait", -0.1, -0.5, 4.2},
+	party1 = {"PartyMemberFrame1Portrait", -0.7, -1.3, 1.5},
+	partypet1 = {"PartyMemberFrame1PetFramePortrait", 0.5, -1.1, 1},
+	party2 = {"PartyMemberFrame2Portrait", -0.7, -1.3, 1.5},
+	partypet2 = {"PartyMemberFrame2PetFramePortrait", 0.5, -1.1, 1},
+	party3 = {"PartyMemberFrame3Portrait", -0.7, -1.3, 1.5},
+	partypet3 = {"PartyMemberFrame3PetFramePortrait", 0.5, -1.1, 1},
+	party4 = {"PartyMemberFrame4Portrait", -0.7, -1.3, 1.5},
+	partypet4 = {"PartyMemberFrame4PetFramePortrait", 0.5, -1.1, 1},
+	arena1 = {"ArenaEnemyFrame1ClassPortrait", 0.4, 1.3, - 4},
+	arenapet1 = {"ArenaEnemyFrame1PetFramePortrait", -1, -1.3, 1.5},
+	arena2 = {"ArenaEnemyFrame2ClassPortrait", 0.4, 1.3, - 4},
+	arenapet2 = {"ArenaEnemyFrame2PetFramePortrait", -1, -1.3, 1.5},
+	arena3 = {"ArenaEnemyFrame3ClassPortrait", 0.4, 1.3, - 4},
+	arenapet3 = {"ArenaEnemyFrame3PetFramePortrait", -1, -1.3, 1.5},
+	arena4 = {"ArenaEnemyFrame4ClassPortrait", 0.4, 1.3, - 4},
+	arenapet4 = {"ArenaEnemyFrame4PetFramePortrait", -1, -1.3, 1.5},
+	arena5 = {"ArenaEnemyFrame5ClassPortrait", 0.4, 1.3, - 4},
+	arenapet5 = {"ArenaEnemyFrame5PetFramePortrait", -1, -1.3, 1.5},
+}
+
+function BigDebuffs:UpdatePortraitGeometry(frame, unit)
+	if not frame.blizzard then return end
+	local cfg = portraitGeometry[unit]
+	local square = IsGladiusArenaUnit(unit)
+	local anchor = square and frame.anchor or (cfg and _G[cfg[1]])
+	if not anchor then return end
+	local width, height = anchor:GetWidth(), anchor:GetHeight()
+	local state = frame._suiPortraitGeometry
+	if state and state.anchor == anchor and state.width == width and state.height == height
+		and state.square == square then return end
+	state = state or {}; frame._suiPortraitGeometry = state
+	state.anchor, state.width, state.height, state.square = anchor, width, height, square
+	frame:ClearAllPoints()
+	if square then
+		frame:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
+		frame:SetSize(width, height)
+		frame.cooldownContainer:SetSize(width, height)
+		local normal = frame:GetNormalTexture()
+		if normal then normal:Hide() end
+	else
+		frame:SetPoint("CENTER", anchor, "CENTER", cfg[2], cfg[3])
+		frame:SetSize(height + cfg[4], width + cfg[4])
+	end
+end
+
+local function ResolveUnitAnchor(unit, configUnit)
+	if configUnit.anchor ~= "auto" then return end
+	for kind, info in pairs(anchors) do
+		if info.units[unit] then
+			local anchor, parent, noPortrait
+			if info.func then anchor, parent, noPortrait = info.func(info.units[unit])
+			else anchor = _G[info.units[unit]] end
+			if anchor then return anchor, parent, noPortrait or info.noPortrait, kind, info.alignLeft end
+		end
+	end
+end
+
+function BigDebuffs:AttachUnitFrame(unit, auraOnly)
 
 	if InCombatLockdown() then return end
 
@@ -606,6 +671,18 @@ function BigDebuffs:AttachUnitFrame(unit)
 	end]]
 
 	local frame = self.UnitFrames[unit]
+	local configUnit = self.db.profile.unitFrames[unit:gsub("%d", "")]
+	local anchor, parent, noPortrait, anchorKind, alignLeft = ResolveUnitAnchor(unit, configUnit)
+	local width, height = anchor and anchor:GetWidth(), anchor and anchor:GetHeight()
+	local anchorParent = anchor and anchor:GetParent()
+	local level = anchorParent and anchorParent:GetFrameLevel()
+	if auraOnly and frame and frame._suiAttached and frame.anchor == anchor
+		and frame._suiAnchorParent == parent and frame.noPortrait == noPortrait
+		and frame._suiAnchorOwner == anchorParent and frame.alignLeft == alignLeft
+		and frame._suiAnchorKind == anchorKind and frame._suiAnchorWidth == width
+		and frame._suiAnchorHeight == height and frame._suiAnchorLevel == level then
+		return
+	end
 	local frameName = "BigDebuffs" .. unit .. "UnitFrame"
 
 	if not frame then
@@ -733,30 +810,10 @@ function BigDebuffs:AttachUnitFrame(unit)
 
 	frame:SetAlpha(configUnit.alpha)
 
-	if configUnit.anchor == "auto" then
-		-- Find a frame to attach to
-		for k,v in pairs(anchors) do
-			local anchor, parent, noPortrait
-			if v.units[unit] then
-				if v.func then
-					anchor, parent, noPortrait = v.func(v.units[unit])
-				else
-					anchor = _G[v.units[unit]]
-				end
-
-				if anchor then
-					frame.anchor, frame.parent, frame.noPortrait = anchor, parent, noPortrait
-					if v.noPortrait then frame.noPortrait = true end
-					frame.alignLeft = v.alignLeft
-					frame.blizzard = k == "Blizzard"
-					frame.elvui = k == "ElvUI"
-					frame.suf = k == "Shadowed Unit Frames"
-					frame.xperl = k == "XPerl"
-					if not frame.blizzard or not frame.elvui or not frame.suf or not frame.xperl then break end
-				end
-			end
-		end
-	end
+	frame.anchor, frame.parent, frame.noPortrait = anchor, parent, noPortrait
+	frame.alignLeft = alignLeft
+	frame.blizzard, frame.elvui = anchorKind == "Blizzard", anchorKind == "ElvUI"
+	frame.suf, frame.xperl = anchorKind == "Shadowed Unit Frames", anchorKind == "XPerl"
 
 	if frame.anchor then
 
@@ -864,6 +921,14 @@ function BigDebuffs:AttachUnitFrame(unit)
 	end
 	AttachUnitFrameIcon(frame)
 	SetUnitFrameCooldownLevels(frame)
+	frame._suiAttached = true
+	frame._suiAnchorKind, frame._suiAnchorWidth, frame._suiAnchorHeight = anchorKind, width, height
+	frame._suiAnchorParent = parent
+	frame._suiAnchorOwner = anchorParent
+	frame._suiAnchorLevel = level
+	frame._suiPortraitGeometry, frame._suiAuraVisual = nil, nil
+	frame.current = nil
+	self:UpdatePortraitGeometry(frame, unit)
 end
 
 function BigDebuffs:SaveUnitFramePosition(frame)
@@ -888,8 +953,39 @@ local function UnitDebuffTest(unit, index)
 	return GetSpellInfo(debuff[1]), nil, debuff[2], 0, "Magic", 30, GetTime() + 30, nil, nil, nil, debuff[1]
 end
 
+local pendingAuraUnits, readyAuraUnits = {}, {}
+local auraQueueKey = {}
+local function FlushAuraUnits()
+	pendingAuraUnits, readyAuraUnits = readyAuraUnits, pendingAuraUnits
+	for unit, guid in pairs(readyAuraUnits) do
+		readyAuraUnits[unit] = nil
+		if IsEnabled() and UnitGUID(unit) == guid then BigDebuffs:UNIT_AURA(nil, unit) end
+	end
+end
+
+function BigDebuffs:QueueUnitAura(unit)
+	local config = self.db.profile.unitFrames
+	local unitConfig = unit and config[unit:gsub("%d", "")]
+	if not config.enabled or not unitConfig or not unitConfig.enabled
+		or not self.test and unitConfig.inArena and not InArena() then return end
+	local guid = unit and UnitGUID(unit)
+	if not guid then return end
+	local scheduler = SarychUI.UpdateScheduler
+	if not scheduler then self:UNIT_AURA(nil, unit); return end
+	pendingAuraUnits[unit] = guid
+	scheduler:Queue(auraQueueKey, FlushAuraUnits)
+end
+
 function BigDebuffs:OnDisable()
     self:CancelAllTimers()
+    local scheduler = SarychUI.UpdateScheduler
+    if scheduler then scheduler:CancelQueued(auraQueueKey) end
+    wipe(pendingAuraUnits); wipe(readyAuraUnits)
+    -- These observations are owned by the cancelled expiry timers. Keeping
+    -- them would revive stale stances without any timer after re-enabling.
+    if self.stances then wipe(self.stances) end
+    if self.interrupts then wipe(self.interrupts) end
+    self.spellName = nil
     AuraTracking:Unsubscribe("BigDebuffs")
     AuraTracking:UnsubscribeCombat("BigDebuffs")
     self:UnregisterAllEvents()
@@ -914,7 +1010,7 @@ function BigDebuffs:OnEnable()
 	self:RegisterEvent("ARENA_OPPONENT_UPDATE")
 	self:RegisterEvent("PLAYER_ENTERING_WORLD")
 	AuraTracking:Subscribe("BigDebuffs", function(unit)
-		if IsEnabled() then self:UNIT_AURA("UNIT_AURA", unit) end
+		if IsEnabled() then self:QueueUnitAura(unit) end
 	end)
 	AuraTracking:SubscribeCombat("BigDebuffs", function(...)
 		if IsEnabled() then self:COMBAT_LOG_EVENT_UNFILTERED("COMBAT_LOG_EVENT_UNFILTERED", ...) end
@@ -929,16 +1025,11 @@ function BigDebuffs:OnEnable()
 	self:Refresh()
 end
 
-local CreateStancesTable = true
 function BigDebuffs:PLAYER_ENTERING_WORLD()
+	self.stances = self.stances or {}
 	for i = 1, #units do
 		self:AttachUnitFrame(units[i])
 	end
-
-	if CreateStancesTable then
-		self.stances = {}
-	end
-	CreateStancesTable = false
 end
 
 -- For unit frames
@@ -972,6 +1063,12 @@ function BigDebuffs:GetUnitFromGUID(guid)
 	return nil
 end
 
+local function ResetInterruptCleanup(self, guid, interrupts)
+	self:CancelTimer(interrupts.timer)
+	interrupts.clearAt = GetTime() + 30
+	interrupts.timer = self:ScheduleTimer(self.ClearInterruptGUID, 30, self, guid, interrupts, interrupts.clearAt)
+end
+
 function BigDebuffs:UNIT_SPELLCAST_FAILED(_, unit, spellName, _, _)
 	if not self.interrupts then
 		return;
@@ -983,8 +1080,7 @@ function BigDebuffs:UNIT_SPELLCAST_FAILED(_, unit, spellName, _, _)
 	end
 	if self.interrupts[guid] == nil then
 		self.interrupts[guid] = {}
-		BigDebuffs:CancelTimer(self.interrupts[guid].timer)
-		self.interrupts[guid].timer = BigDebuffs:ScheduleTimer(self.ClearInterruptGUID, 30, self, guid)
+		ResetInterruptCleanup(self, guid, self.interrupts[guid])
 	end
 	self.interrupts[guid].failed = GetTime()
 end
@@ -1013,8 +1109,10 @@ function BigDebuffs:COMBAT_LOG_EVENT_UNFILTERED(_, ...)
 
 	if subEvent == "SPELL_AURA_APPLIED" and spelldata
 	or subEvent == "SPELL_AURA_REMOVED" and spelldata then
-		self:UNIT_AURA(nil, "targettarget")
-		self:UNIT_AURA(nil, "focustarget")
+		-- These tokens need combat-log updates, but a distant battleground
+		-- player's aura cannot change either portrait's debuffs.
+		if destGUID and destGUID == UnitGUID("targettarget") then self:QueueUnitAura("targettarget") end
+		if destGUID and destGUID == UnitGUID("focustarget") then self:QueueUnitAura("focustarget") end
 	end
 
 	if subEvent == "SPELL_CAST_SUCCESS" then
@@ -1222,6 +1320,7 @@ function BigDebuffs:UpdateStance(guid, spellid)
 end
 
 function BigDebuffs:ClearStanceGUID(guid)
+	if not self.stances or not self.stances[guid] then return end
 	local unit = self:GetUnitFromGUID(guid)
 	if unit == nil then
 		self.stances[guid] = nil
@@ -1230,44 +1329,65 @@ function BigDebuffs:ClearStanceGUID(guid)
 	end
 end
 
-function BigDebuffs:UpdateInterrupt(unit, guid, spellid, duration, InterruptedIcon)
+function BigDebuffs:UpdateInterrupt(unit, guid, spellid, duration, InterruptedIcon, expectedInterrupt)
 	if not self.interrupts or not guid then
 		return;
 	end
 	local t = GetTime()
+	local changed = false
 	-- new interrupt
 	if spellid and duration ~= nil then
 		if self.interrupts[guid] == nil then self.interrupts[guid] = {} end
-		BigDebuffs:CancelTimer(self.interrupts[guid].timer)
-		self.interrupts[guid].timer = BigDebuffs:ScheduleTimer(self.ClearInterruptGUID, 30, self, guid)
-		self.interrupts[guid][spellid] = { started = t, duration = duration, icon = InterruptedIcon }
+		local interrupts = self.interrupts[guid]
+		local previous = interrupts[spellid]
+		if previous then
+			self:CancelTimer(previous.expiryTimer)
+			previous.expiryTimer = nil
+		end
+		ResetInterruptCleanup(self, guid, interrupts)
+		local entry = { started = t, duration = duration, icon = InterruptedIcon }
+		interrupts[spellid] = entry
+		-- The timer owns this exact observation, not a token that can be rebound.
+		entry.expiryTimer = self:ScheduleTimer(self.UpdateInterrupt, duration + 0.05, self, nil, guid, spellid, nil, nil, entry)
+		changed = true
 	-- old interrupt expiring
 	elseif spellid and duration == nil then
-		if self.interrupts[guid] and self.interrupts[guid][spellid] and
-				t > self.interrupts[guid][spellid].started + self.interrupts[guid][spellid].duration then
+		local entry = self.interrupts[guid] and self.interrupts[guid][spellid]
+		if expectedInterrupt and entry ~= expectedInterrupt then return end
+		if entry and t > entry.started + entry.duration then
+			self:CancelTimer(entry.expiryTimer)
+			entry.expiryTimer = nil
 			self.interrupts[guid][spellid] = nil
+			changed = true
 		end
 	end
 
-	if unit == nil then
-		unit = self:GetUnitFromGUID(guid)
-	end
-
-	if unit then
+	if changed then
 		for i = 1, #units do
-			self:UNIT_AURA(nil, units[i])
+			local token = units[i]
+			-- Player dispatch already refreshes playerFAKE. All other aliases
+			-- still need their own overlay; stale captured tokens do not.
+			if token ~= "playerFAKE" and UnitGUID(token) == guid then
+				self:UNIT_AURA(nil, token)
+			end
 		end
-	end
-	-- clears the interrupt after end of duration
-	if duration then
-		-- если иконка кика не будет исчезать тогда необходимо добавить ещё времени к duration
-		BigDebuffs:ScheduleTimer(self.UpdateInterrupt, duration + 0.05, self, unit, guid, spellid)
 	end
 end
 
-function BigDebuffs:ClearInterruptGUID(guid)
+function BigDebuffs:ClearInterruptGUID(guid, expectedInterrupts, expectedClearAt)
 	if not self.interrupts or not guid then
 		return;
+	end
+	local interrupts = self.interrupts[guid]
+	if not interrupts or (expectedInterrupts and interrupts ~= expectedInterrupts)
+		or (expectedClearAt and interrupts.clearAt ~= expectedClearAt) then return end
+	self:CancelTimer(interrupts.timer)
+	interrupts.timer, interrupts.clearAt = nil, nil
+	for spellid, entry in pairs(interrupts) do
+		if type(spellid) == "number" then
+			self:CancelTimer(entry.expiryTimer)
+			entry.expiryTimer = nil
+		end
 	end
 	self.interrupts[guid] = nil
 end
@@ -1294,7 +1414,8 @@ function BigDebuffs:GetInterruptFor(unit)
 			local intdataicon = intdata.icon
 			local tmpendsAt = tmpstartedAt + dur
 			if GetTime() > tmpendsAt then
-				self.interrupts[guid][ispellid] = nil
+				-- Ignore expired display data, but keep its owned duration+.05
+				-- callback so every current alias is refreshed, not just this unit.
 			elseif endsAt == nil or tmpendsAt > endsAt then
 				endsAt = tmpendsAt
 				duration = dur
@@ -1325,12 +1446,13 @@ function BigDebuffs:UNIT_AURA(event, unit)
 	or not self.db.profile.unitFrames[unit:gsub("%d", "")].enabled
 	or not self.test and self.db.profile.unitFrames[unit:gsub("%d", "")].inArena and not InArena()
 	then return end
+	if event == "UNIT_AURA" then AuraTracking:Invalidate(UnitGUID(unit)) end
 
 	if unit == "player" then
 		self:UNIT_AURA(nil, "playerFAKE")
 	end
 
-	self:AttachUnitFrame(unit)
+	self:AttachUnitFrame(unit, true)
 
 	local frame = self.UnitFrames[unit]
 	if not frame then return end
@@ -1350,7 +1472,7 @@ function BigDebuffs:UNIT_AURA(event, unit)
 		if id then
 			--if id == 605 and unit == "pet" then return end -- дебафф от МК на питомце не нужен
 
-			if AuraTracking:ResolveSpell(self.Spells, id) then
+			if AuraTracking:ResolveSpell(self.Spells, id) and (not d or d <= 0 or not e or e <= 0 or e > now) then
 				local p = self:GetAuraPriority(n, id, unit)
 
 				-- if unit == 'player'
@@ -1399,9 +1521,8 @@ function BigDebuffs:UNIT_AURA(event, unit)
 		-- Check buffs
 		local n,_, ico, _,_, d, e, _,_,_, id = UnitBuff(unit, i)
 		if id then
-			if id == 605 then return end -- бафф от МК не нужен
-
-			if AuraTracking:ResolveSpell(self.Spells, id) then
+			-- Ignore the Mind Control buff without skipping old-overlay cleanup.
+			if id ~= 605 and AuraTracking:ResolveSpell(self.Spells, id) and (not d or d <= 0 or not e or e <= 0 or e > now) then
 				local p = self:GetAuraPriority(n, id, unit)
 				if p and p >= priority then
 					if p and p > priority or p == priority and e - now > left then
@@ -1452,152 +1573,31 @@ function BigDebuffs:UNIT_AURA(event, unit)
 	end
 
 	if isAura then
+		local config = self.db.profile.unitFrames
+		local square = IsGladiusArenaUnit(unit)
+		local circle = config.circleCooldown and frame.blizzard and not square or false
+		self:UpdatePortraitGeometry(frame, unit)
+		local visual = frame._suiAuraVisual
+		if visual and frame.current == icon and frame:IsShown()
+			and visual.guid == guid
+			and visual.duration == duration and visual.expires == expires
+			and visual.circle == circle and visual.hidden == config.hideCDanimation
+			and visual.timer == config.customTimer and visual.square == square then return end
+		visual = visual or {}; frame._suiAuraVisual = visual
+		visual.guid = guid
+		visual.duration, visual.expires, visual.circle = duration, expires, circle
+		visual.hidden, visual.timer = config.hideCDanimation, config.customTimer
+		visual.square = square
 
 		--if frame.current ~= icon then
 
 			if frame.blizzard then
 				-- Blizzard Frame
 
-				-- фикс кривых рук близзов
-				if BigDebuffsplayerUnitFrame.blizzard then
-					BigDebuffsplayerUnitFrame:ClearAllPoints()
-					BigDebuffsplayerUnitFrame:SetPoint("CENTER", PlayerPortrait, "CENTER", 0.5, -0.7)
-					BigDebuffsplayerUnitFrame:SetSize(PlayerPortrait:GetHeight(), PlayerPortrait:GetWidth() )
-				end
-				if BigDebuffsplayerFAKEUnitFrame.blizzard then
-					BigDebuffsplayerFAKEUnitFrame:ClearAllPoints()
-					BigDebuffsplayerFAKEUnitFrame:SetPoint("CENTER", PlayerPortrait, "CENTER", 0.5, -0.7)
-					BigDebuffsplayerFAKEUnitFrame:SetSize(PlayerPortrait:GetHeight(), PlayerPortrait:GetWidth() )
-				end
-				if BigDebuffspetUnitFrame.blizzard then
-					BigDebuffspetUnitFrame:ClearAllPoints()
-					BigDebuffspetUnitFrame:SetPoint("CENTER", PetPortrait, "CENTER", -1.4, -0.5)
-					BigDebuffspetUnitFrame:SetSize(PetPortrait:GetHeight() + 1.5, PetPortrait:GetWidth() + 1.5)
-				end
-				if BigDebuffstargetUnitFrame.blizzard then
-					BigDebuffstargetUnitFrame:ClearAllPoints()
-					BigDebuffstargetUnitFrame:SetPoint("CENTER", TargetFramePortrait, "CENTER", -0.4, -0.7)
-					BigDebuffstargetUnitFrame:SetSize(TargetFramePortrait:GetHeight(), TargetFramePortrait:GetWidth() )
-				end
-				if BigDebuffstargettargetUnitFrame.blizzard then
-					BigDebuffstargettargetUnitFrame:ClearAllPoints()
-					BigDebuffstargettargetUnitFrame:SetPoint("CENTER", TargetFrameToTPortrait, "CENTER", -0.1, -0.5)
-					BigDebuffstargettargetUnitFrame:SetSize(TargetFrameToTPortrait:GetHeight() + 4.2, TargetFrameToTPortrait:GetWidth() + 4.2)
-				end
-				if BigDebuffsfocusUnitFrame.blizzard then
-					BigDebuffsfocusUnitFrame:ClearAllPoints()
-					BigDebuffsfocusUnitFrame:SetPoint("CENTER", FocusFramePortrait, "CENTER", -0.4, -0.7)
-					BigDebuffsfocusUnitFrame:SetSize(FocusFramePortrait:GetHeight(), FocusFramePortrait:GetWidth() )
-				end
-				if BigDebuffsfocustargetUnitFrame.blizzard then
-					BigDebuffsfocustargetUnitFrame:ClearAllPoints()
-					BigDebuffsfocustargetUnitFrame:SetPoint("CENTER", FocusFrameToTPortrait, "CENTER", -0.1, -0.5)
-					BigDebuffsfocustargetUnitFrame:SetSize(FocusFrameToTPortrait:GetHeight() + 4.2, FocusFrameToTPortrait:GetWidth() + 4.2)
-				end
-				if BigDebuffsparty1UnitFrame.blizzard then
-					BigDebuffsparty1UnitFrame:ClearAllPoints()
-					BigDebuffsparty1UnitFrame:SetPoint("CENTER", PartyMemberFrame1Portrait, "CENTER", -0.7, -1.3)
-					BigDebuffsparty1UnitFrame:SetSize(PartyMemberFrame1Portrait:GetHeight() + 1.5, PartyMemberFrame1Portrait:GetWidth() + 1.5)
-				end
-				if BigDebuffspartypet1UnitFrame.blizzard then
-					BigDebuffspartypet1UnitFrame:ClearAllPoints()
-					BigDebuffspartypet1UnitFrame:SetPoint("CENTER", PartyMemberFrame1PetFramePortrait, "CENTER", 0.5, -1.1)
-					BigDebuffspartypet1UnitFrame:SetSize(PartyMemberFrame1PetFramePortrait:GetHeight() + 1, PartyMemberFrame1PetFramePortrait:GetWidth() + 1)
-				end
-				if BigDebuffsparty2UnitFrame.blizzard then
-					BigDebuffsparty2UnitFrame:ClearAllPoints()
-					BigDebuffsparty2UnitFrame:SetPoint("CENTER", PartyMemberFrame2Portrait, "CENTER", -0.7, -1.3)
-					BigDebuffsparty2UnitFrame:SetSize(PartyMemberFrame2Portrait:GetHeight() + 1.5, PartyMemberFrame2Portrait:GetWidth() + 1.5)
-				end
-				if BigDebuffspartypet2UnitFrame.blizzard then
-					BigDebuffspartypet2UnitFrame:ClearAllPoints()
-					BigDebuffspartypet2UnitFrame:SetPoint("CENTER", PartyMemberFrame2PetFramePortrait, "CENTER", 0.5, -1.1)
-					BigDebuffspartypet2UnitFrame:SetSize(PartyMemberFrame2PetFramePortrait:GetHeight() + 1, PartyMemberFrame2PetFramePortrait:GetWidth() + 1)
-				end
-				if BigDebuffsparty3UnitFrame.blizzard then
-					BigDebuffsparty3UnitFrame:ClearAllPoints()
-					BigDebuffsparty3UnitFrame:SetPoint("CENTER", PartyMemberFrame3Portrait, "CENTER", -0.7, -1.3)
-					BigDebuffsparty3UnitFrame:SetSize(PartyMemberFrame3Portrait:GetHeight() + 1.5, PartyMemberFrame3Portrait:GetWidth() + 1.5)
-				end
-				if BigDebuffspartypet3UnitFrame.blizzard then
-					BigDebuffspartypet3UnitFrame:ClearAllPoints()
-					BigDebuffspartypet3UnitFrame:SetPoint("CENTER", PartyMemberFrame3PetFramePortrait, "CENTER", 0.5, -1.1)
-					BigDebuffspartypet3UnitFrame:SetSize(PartyMemberFrame3PetFramePortrait:GetHeight() + 1, PartyMemberFrame3PetFramePortrait:GetWidth() + 1)
-				end
-				if BigDebuffsparty4UnitFrame.blizzard then
-					BigDebuffsparty4UnitFrame:ClearAllPoints()
-					BigDebuffsparty4UnitFrame:SetPoint("CENTER", PartyMemberFrame4Portrait, "CENTER", -0.7, -1.3)
-					BigDebuffsparty4UnitFrame:SetSize(PartyMemberFrame4Portrait:GetHeight() + 1.5, PartyMemberFrame4Portrait:GetWidth() + 1.5)
-				end
-				if BigDebuffspartypet4UnitFrame.blizzard then
-					BigDebuffspartypet4UnitFrame:ClearAllPoints()
-					BigDebuffspartypet4UnitFrame:SetPoint("CENTER", PartyMemberFrame4PetFramePortrait, "CENTER", 0.5, -1.1)
-					BigDebuffspartypet4UnitFrame:SetSize(PartyMemberFrame4PetFramePortrait:GetHeight() + 1, PartyMemberFrame4PetFramePortrait:GetWidth() + 1)
-				end
-				if BigDebuffsarena1UnitFrame.blizzard and not IsGladiusArenaUnit("arena1") then
-					BigDebuffsarena1UnitFrame:ClearAllPoints()
-					BigDebuffsarena1UnitFrame:SetPoint("CENTER", ArenaEnemyFrame1ClassPortrait, "CENTER", 0.4, 1.3)
-					BigDebuffsarena1UnitFrame:SetSize(ArenaEnemyFrame1ClassPortrait:GetHeight() - 4, ArenaEnemyFrame1ClassPortrait:GetWidth() - 4)
-				end
-				if BigDebuffsarenapet1UnitFrame.blizzard then
-					BigDebuffsarenapet1UnitFrame:ClearAllPoints()
-					BigDebuffsarenapet1UnitFrame:SetPoint("CENTER", ArenaEnemyFrame1PetFramePortrait, "CENTER", -1, -1.3)
-					BigDebuffsarenapet1UnitFrame:SetSize(ArenaEnemyFrame1PetFramePortrait:GetHeight() + 1.5, ArenaEnemyFrame1PetFramePortrait:GetWidth() + 1.5)
-				end
-				if BigDebuffsarena2UnitFrame.blizzard and not IsGladiusArenaUnit("arena2") then
-					BigDebuffsarena2UnitFrame:ClearAllPoints()
-					BigDebuffsarena2UnitFrame:SetPoint("CENTER", ArenaEnemyFrame2ClassPortrait, "CENTER", 0.4, 1.3)
-					BigDebuffsarena2UnitFrame:SetSize(ArenaEnemyFrame2ClassPortrait:GetHeight() - 4, ArenaEnemyFrame2ClassPortrait:GetWidth() - 4)
-				end
-				if BigDebuffsarenapet2UnitFrame.blizzard then
-					BigDebuffsarenapet2UnitFrame:ClearAllPoints()
-					BigDebuffsarenapet2UnitFrame:SetPoint("CENTER", ArenaEnemyFrame2PetFramePortrait, "CENTER", -1, -1.3)
-					BigDebuffsarenapet2UnitFrame:SetSize(ArenaEnemyFrame2PetFramePortrait:GetHeight() + 1.5, ArenaEnemyFrame2PetFramePortrait:GetWidth() + 1.5)
-				end
-				if BigDebuffsarena3UnitFrame.blizzard and not IsGladiusArenaUnit("arena3") then
-					BigDebuffsarena3UnitFrame:ClearAllPoints()
-					BigDebuffsarena3UnitFrame:SetPoint("CENTER", ArenaEnemyFrame3ClassPortrait, "CENTER", 0.4, 1.3)
-					BigDebuffsarena3UnitFrame:SetSize(ArenaEnemyFrame3ClassPortrait:GetHeight() - 4, ArenaEnemyFrame3ClassPortrait:GetWidth() - 4)
-				end
-				if BigDebuffsarenapet3UnitFrame.blizzard then
-					BigDebuffsarenapet3UnitFrame:ClearAllPoints()
-					BigDebuffsarenapet3UnitFrame:SetPoint("CENTER", ArenaEnemyFrame3PetFramePortrait, "CENTER", -1, -1.3)
-					BigDebuffsarenapet3UnitFrame:SetSize(ArenaEnemyFrame3PetFramePortrait:GetHeight() + 1.5, ArenaEnemyFrame3PetFramePortrait:GetWidth() + 1.5)
-				end
-				if BigDebuffsarena4UnitFrame.blizzard and not IsGladiusArenaUnit("arena4") then
-					BigDebuffsarena4UnitFrame:ClearAllPoints()
-					BigDebuffsarena4UnitFrame:SetPoint("CENTER", ArenaEnemyFrame4ClassPortrait, "CENTER", 0.4, 1.3)
-					BigDebuffsarena4UnitFrame:SetSize(ArenaEnemyFrame4ClassPortrait:GetHeight() - 4, ArenaEnemyFrame4ClassPortrait:GetWidth() - 4)
-				end
-				if BigDebuffsarenapet4UnitFrame.blizzard then
-					BigDebuffsarenapet4UnitFrame:ClearAllPoints()
-					BigDebuffsarenapet4UnitFrame:SetPoint("CENTER", ArenaEnemyFrame4PetFramePortrait, "CENTER", -1, -1.3)
-					BigDebuffsarenapet4UnitFrame:SetSize(ArenaEnemyFrame4PetFramePortrait:GetHeight() + 1.5, ArenaEnemyFrame4PetFramePortrait:GetWidth() + 1.5)
-				end
-				if BigDebuffsarena5UnitFrame.blizzard and not IsGladiusArenaUnit("arena5") then
-					BigDebuffsarena5UnitFrame:ClearAllPoints()
-					BigDebuffsarena5UnitFrame:SetPoint("CENTER", ArenaEnemyFrame5ClassPortrait, "CENTER", 0.4, 1.3)
-					BigDebuffsarena5UnitFrame:SetSize(ArenaEnemyFrame5ClassPortrait:GetHeight() - 4, ArenaEnemyFrame5ClassPortrait:GetWidth() - 4)
-				end
-				if BigDebuffsarenapet5UnitFrame.blizzard then
-					BigDebuffsarenapet5UnitFrame:ClearAllPoints()
-					BigDebuffsarenapet5UnitFrame:SetPoint("CENTER", ArenaEnemyFrame5PetFramePortrait, "CENTER", -1, -1.3)
-					BigDebuffsarenapet5UnitFrame:SetSize(ArenaEnemyFrame5PetFramePortrait:GetHeight() + 1.5, ArenaEnemyFrame5PetFramePortrait:GetWidth() + 1.5)
-				end
-
 				if IsGladiusArenaUnit(unit) then
-					-- The Gladius class portrait is square; use the full aura icon.
-					frame:ClearAllPoints()
-					frame:SetPoint("TOPLEFT", frame.anchor, "TOPLEFT", 0, 0)
-					frame:SetSize(frame.anchor:GetWidth(), frame.anchor:GetHeight())
-					frame.cooldownContainer:SetSize(frame:GetWidth(), frame:GetHeight())
-					frame.icon:ClearAllPoints()
-					frame.icon:SetAllPoints(frame)
-					local normal = frame:GetNormalTexture()
-					if normal then normal:Hide() end
-					frame.icon:SetTexture(icon)
+					if frame.current ~= icon then frame.icon:SetTexture(icon) end
 					frame.icon:SetTexCoord(0, 1, 0, 1)
-				else
+				elseif frame.current ~= icon then
 					SetPortraitToTexture(frame.icon, icon)
 				end
 
@@ -1606,7 +1606,7 @@ function BigDebuffs:UNIT_AURA(event, unit)
 					Adapt.portraits[frame.anchor].modelLayer:SetFrameStrata("BACKGROUND")
 				end
 			else
-				frame.icon:SetTexture(icon)
+				if frame.current ~= icon then frame.icon:SetTexture(icon) end
 			end
 		--end
 
@@ -1653,6 +1653,7 @@ function BigDebuffs:UNIT_AURA(event, unit)
 		local hadAura = frame.current ~= nil
 		frame:Hide()
 		frame.current = nil
+		frame._suiAuraVisual = nil
 		-- Refresh once when the overlay is removed, including model changes
 		-- during boss phases. Do not rebuild portraits on every UNIT_AURA.
 		local portraits = SarychUI.modules.frame
@@ -1666,8 +1667,23 @@ function BigDebuffs:OnUpdate()
 	if not IsEnabled() then
 		return;
 	end
+	local now = GetTime()
+	-- The countdown only paints text. A missed removal/alias/UNIT_TARGET event
+	-- must not leave the old icon on a reused portrait. Poll only shown overlays;
+	-- indirect targets also need early-removal/refresh reconciliation.
+	if self.current and not BigDebuffs.test and now >= (self._suiNextAuraCheck or 0) then
+		self._suiNextAuraCheck = now + 0.2
+		local unit = self.unit == "playerFAKE" and "player" or self.unit
+		local visual = self._suiAuraVisual
+		if unit == "targettarget" or unit == "focustarget"
+			or visual and (visual.guid ~= UnitGUID(unit)
+				or visual.duration and visual.duration > 0 and visual.expires and visual.expires > 0 and now >= visual.expires) then
+			BigDebuffs:UNIT_AURA(nil, self.unit)
+			if not self:IsShown() then return end
+		end
+	end
 	timerAppearance.decimalThreshold = BigDebuffs.db.profile.unitFrames.timeThreshold or 5
-	SarychUI.modules.cc:UpdateNativeTimerText(self.timer, (self.timeEnd or 0) - GetTime(), timerAppearance)
+	SarychUI.modules.cc:UpdateNativeTimerText(self.timer, (self.timeEnd or 0) - now, timerAppearance)
 end
 
 function BigDebuffs:PLAYER_FOCUS_CHANGED()

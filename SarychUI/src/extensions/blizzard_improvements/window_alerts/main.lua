@@ -18,7 +18,7 @@ SarychUI_FlashWindowRuntime = frame
 local alertEvents = { "PLAYER_REGEN_DISABLED", "CHAT_MSG_WHISPER", "LFG_PROPOSAL_SHOW", "READY_CHECK" }
 
 function frame:RefreshRuntime()
-    local active = IsEnabled() and type(_G.FlashWindow) == "function"
+    local active = IsEnabled() and SarychUI.NativeAPI:IsAvailable("FlashWindow")
     for _, eventName in ipairs(alertEvents) do
         if active then self:RegisterEvent(eventName) else self:UnregisterEvent(eventName) end
     end
@@ -29,9 +29,9 @@ frame:SetScript("OnEvent", function(self, eventName, addonName)
         if not self.popupHooked then
             self.popupHooked = true
             hooksecurefunc("StaticPopup_Show", function(name)
-                if IsEnabled() and type(_G.FlashWindow) == "function"
+                if IsEnabled() and SarychUI.NativeAPI:IsAvailable("FlashWindow")
                     and (name == "CONFIRM_BATTLEFIELD_ENTRY" or name == "PARTY_INVITE") then
-                    _G.FlashWindow()
+                    SarychUI.NativeAPI:Call("FlashWindow")
                 end
             end)
         end
@@ -42,8 +42,8 @@ frame:SetScript("OnEvent", function(self, eventName, addonName)
             self:RefreshRuntime()
             self:UnregisterEvent("ADDON_LOADED")
         end
-    elseif IsEnabled() and type(_G.FlashWindow) == "function" then
-        _G.FlashWindow()
+    elseif IsEnabled() and SarychUI.NativeAPI:IsAvailable("FlashWindow") then
+        SarychUI.NativeAPI:Call("FlashWindow")
     end
 end)
 

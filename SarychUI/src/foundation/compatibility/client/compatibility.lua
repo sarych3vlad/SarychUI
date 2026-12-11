@@ -1,7 +1,7 @@
 -- SarychUI client capability detection.
 -- Report DLL presence in the System overview without invoking optional DLL APIs.
 
-local pairs, type = pairs, type
+local type = type
 local CreateFrame, GetTime = CreateFrame, GetTime
 local pcall, select = pcall, select
 
@@ -18,16 +18,15 @@ function Compat:IsAwesomeWotlkEnabled()
 	local profile = SarychUI.db and SarychUI.db.profile
 	local settings = profile and profile.modules and profile.modules.plates_auras
 	return settings ~= nil and settings.useAwesomeWotlk == true
-		and C_NamePlate ~= nil
-		and type(C_NamePlate.GetNamePlates) == "function"
-		and type(C_NamePlate.GetNamePlateForUnit) == "function"
+		and SarychUI.NameplateProvider:IsAvailable()
 end
 
 local DLL_REGISTRY = {
-	{ id = "wow_optimize", label = "wow_optimize.dll" },
 	{ id = "awesome_wotlk", label = "AwesomeWotlkLib.dll" },
 	{ id = "nameplate_range", label = "nameplate_range.dll" },
 }
+
+local SARYCH_REGISTRY = { DLL_REGISTRY[1] }
 
 local NAMEPLATE_RANGE_MARKERS = {
 	"NameplateRange",
@@ -66,22 +65,24 @@ local function GetStatusLabel(state)
 	return (L and key and L[key]) or STATUS_LABEL_FALLBACK[state] or STATUS_LABEL_FALLBACK.not_detected
 end
 
--- Presence only: inspecting exported globals never calls the booster or changes GC.
-function Compat:DetectWowOptimizeDll()
-	for key in pairs(_G) do
-		if type(key) == "string" and (key:match("^LUABOOST_DLL_") or key:match("^LuaBoostC_")) then
-			return true
-		end
-	end
-	return false
+-- Prefer a confirmed Sarych capability over legacy aliases or a second backend.
+function Compat:GetClientExtensionProvider()
+    local native = SarychUI.NativeAPI
+    local optional = native and native.GetExtensionProvider and native:GetExtensionProvider()
+    local plates = SarychUI.NameplateProvider
+    local nameplates = plates and plates:IsAvailable() and plates:GetLabel() or nil
+    if optional == "Sarych API" or nameplates == "Sarych API" then return "Sarych API" end
+    return nameplates or optional
 end
 
+-- Historical method name retained for integrations; this reports a usable API,
+-- not a DLL filename or an unrelated CVar that happens to exist.
 function Compat:DetectAwesomeWotlkDll()
-	if C_NamePlate and type(C_NamePlate.GetNamePlates) == "function"
-		and type(C_NamePlate.GetNamePlateForUnit) == "function" then
-		return true
+	if SarychUI.NativeAPI and SarychUI.NativeAPI.HasExtensions then
+		return SarychUI.NativeAPI:HasExtensions()
 	end
-	return GetCVar and GetCVar("nameplateDistance") ~= nil or false
+	return SarychUI.NameplateProvider:IsAvailable()
+        or (SarychUI.NativeAPI and SarychUI.NativeAPI:GetExtensionProvider() ~= nil) or false
 end
 
 function Compat.IsNameplateRangeFrame(frame)
@@ -92,6 +93,7 @@ end
 function Compat:InvalidateDllStatusCache()
 	self._dllStatusBlockCache = nil
 	self._dllStatusBlockCacheTime = nil
+	self._dllStatusProvider = nil
 end
 
 function Compat:NotifyDllStatusUi()
@@ -148,8 +150,8 @@ for i = 1, 40 do
 end
 
 function Compat:HasVisibleNameplates()
-	if C_NamePlate and type(C_NamePlate.GetNamePlates) == "function" then
-		local plates = C_NamePlate.GetNamePlates()
+	if SarychUI.NameplateProvider:IsAvailable() then
+		local plates = SarychUI.NameplateProvider:GetNamePlates()
 		if type(plates) == "table" and #plates > 0 then return true end
 	end
 	for i = 1, 40 do
@@ -256,9 +258,6 @@ function Compat:StartNameplateRangePoll()
 end
 
 function Compat:GetDllDetectionState(id)
-	if id == "wow_optimize" then
-		return self:DetectWowOptimizeDll() and "detected" or "not_detected"
-	end
 	if id == "awesome_wotlk" then
 		return self:DetectAwesomeWotlkDll() and "detected" or "not_detected"
 	end
@@ -267,16 +266,18 @@ function Compat:GetDllDetectionState(id)
 end
 
 function Compat:AreAllDllsDetected()
-	for i = 1, #DLL_REGISTRY do
-		local state = self:GetDllDetectionState(DLL_REGISTRY[i].id)
+	local registry = self:GetDllRegistry()
+	for i = 1, #registry do
+		local state = self:GetDllDetectionState(registry[i].id)
 		if state ~= "detected" and state ~= "supported" then return false end
 	end
 	return true
 end
 
 function Compat:AreAllDllStatusesResolved()
-	for i = 1, #DLL_REGISTRY do
-		if self:GetDllDetectionState(DLL_REGISTRY[i].id) == "waiting_for_nameplates" then return false end
+	local registry = self:GetDllRegistry()
+	for i = 1, #registry do
+		if self:GetDllDetectionState(registry[i].id) == "waiting_for_nameplates" then return false end
 	end
 	return true
 end
@@ -288,32 +289,60 @@ function Compat:FormatDllStatusLine(entry)
 		or (state == "inactive" and "ffcc00")
 		or (state == "waiting_for_nameplates" and "ffcc00" or "ff4444")
 	local label = entry.label
+    if entry.id == "awesome_wotlk" then
+        label = self:GetClientExtensionProvider() or "AwesomeWotlk"
+    end
 	local displayState = state
 	local status = GetStatusLabel(displayState)
 	return string.format("|cffcccccc%s:|r |cff%s%s|r", label, color, status)
 end
 
 function Compat:GetDllDetectionDetails(id)
-	if id == "wow_optimize" then return "LUABOOST_DLL_* / LuaBoostC_* (presence only)" end
-	if id == "awesome_wotlk" then return "C_NamePlate.GetNamePlates / CVar nameplateDistance" end
+	if id == "awesome_wotlk" then
+        if SarychUI.NameplateProvider:IsAvailable() then return SarychUI.NameplateProvider:GetLabel() .. " (ready nameplate/unit API)" end
+        return "Optional client API functions; nameplate readiness is checked separately"
+    end
 	if id == "nameplate_range" then return "WorldFrame child .guid + .range" end
 	return nil
 end
 
 function Compat:GetDllStatusBlock(forceRefresh)
 	local now = GetTime()
+	local provider = self:GetClientExtensionProvider()
+	if self._dllStatusProvider ~= provider then self:InvalidateDllStatusCache() end
 	if not forceRefresh and self._dllStatusBlockCache and self._dllStatusBlockCacheTime
 		and (now - self._dllStatusBlockCacheTime) < DLL_STATUS_CACHE_TTL then
 		return self._dllStatusBlockCache
 	end
 	local lines = {}
-	for i = 1, #DLL_REGISTRY do lines[#lines + 1] = self:FormatDllStatusLine(DLL_REGISTRY[i]) end
+	local registry = self:GetDllRegistry()
+	for i = 1, #registry do lines[#lines + 1] = self:FormatDllStatusLine(registry[i]) end
+    local vehicle = _G.SarychPlayerVehiclePosition
+    local vehicleAvailable = type(vehicle) == "table" and vehicle.apiVersion == 1 and vehicle.available == true
+    local vehicleState = vehicleAvailable and (vehicle.active == true and "supported" or "inactive") or "not_detected"
+    local vehicleDetails = {
+        ["anchor-conflict"] = "ui.unit_frames.vehicle.anchor_conflict",
+        ["frames-pending"] = "ui.unit_frames.vehicle.frames_pending",
+        ["combat-pending"] = "ui.unit_frames.vehicle.combat_pending",
+        ["invalid-request"] = "ui.unit_frames.vehicle.invalid_request",
+    }
+    local vehicleDetail = vehicleAvailable and vehicleDetails[vehicle.status]
+    if vehicleDetail then
+        vehicleState = (vehicle.status == "anchor-conflict" or vehicle.status == "invalid-request") and "incompatible" or "inactive"
+    end
+    lines[#lines + 1] = string.format("|cffcccccc%s:|r |cff%s%s|r",
+        SarychUI:T("ui.unit_frames.vehicle.status"),
+        vehicleState == "supported" and "00ff00" or vehicleState == "inactive" and "ffcc00"
+            or vehicleState == "incompatible" and "ff8800" or "ff4444",
+        vehicleDetail and SarychUI:T(vehicleDetail) or GetStatusLabel(vehicleState))
 	self._dllStatusBlockCache = table.concat(lines, "\n")
 	self._dllStatusBlockCacheTime = now
+	self._dllStatusProvider = provider
 	return self._dllStatusBlockCache
 end
 
 function Compat:GetDllRegistry()
+	if self:GetClientExtensionProvider() == "Sarych API" then return SARYCH_REGISTRY end
 	return DLL_REGISTRY
 end
 

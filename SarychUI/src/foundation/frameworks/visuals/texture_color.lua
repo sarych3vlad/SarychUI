@@ -21,3 +21,18 @@ function SarychUI.Frameworks.ModulateTextureColor(r, g, b, a, brightness, origin
 	end
 	return r * brightness, g * brightness, b * brightness, a
 end
+
+-- Use the saved native setter when a skin owns the public method. Comparing
+-- actual color also handles legitimate external resets without polling writes.
+function SarychUI.Frameworks.SetVertexColorIfChanged(region, setter, r, g, b, a)
+	local x, y, z, w = region:GetVertexColor()
+	a = a or 1
+	if x and y and z and w and math.abs(x - r) < 0.00001 and math.abs(y - g) < 0.00001
+		and math.abs(z - b) < 0.00001 and math.abs(w - a) < 0.00001 then return end
+	return setter(region, r, g, b, a)
+end
+
+function SarychUI.Frameworks.SetAlphaIfChanged(region, setter, alpha)
+	if math.abs(region:GetAlpha() - alpha) < 0.00001 then return end
+	return setter(region, alpha)
+end

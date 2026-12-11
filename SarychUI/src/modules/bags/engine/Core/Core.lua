@@ -143,13 +143,17 @@ function E:RefreshConfig()
 end
 
 local function GetSarychUIBagsDB()
+	local db
 	if SarychUI and SarychUI.GetModuleProfile then
-		return SarychUI:GetModuleProfile("bags")
+		db = SarychUI:GetModuleProfile("bags")
+	elseif SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules then
+		db = SarychUI.db.profile.modules.bags
 	end
-	if SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules then
-		return SarychUI.db.profile.modules.bags
+	local owner = SarychUI and SarychUI.modules and SarychUI.modules.bags
+	if db and owner and owner.GetEffectiveElvUISettings then
+		return {enabled = db.enabled, mode = db.mode, elvui = owner:GetEffectiveElvUISettings()}
 	end
-	return nil
+	return db
 end
 
 function E:ApplySarychUIBagFonts()
@@ -278,15 +282,16 @@ function E:StartBagsRuntime()
 		self.loginReady = true
 	end
 
-	self:SyncBagsRuntimeFromSarychUI()
-
 	self.private = self.private or (self.privateData and self.privateData.profile) or select(3, unpack(_G.SarychUI_Bags))
 	if not self.private then return end
 	self.private.bags = self.private.bags or {}
 	self.private.bags.enable = true
 
-	if not self.initialized then
+	local initializedNow = not self.initialized
+	if initializedNow then
 		self:Initialize()
+	else
+		self:SyncBagsRuntimeFromSarychUI()
 	end
 
 	if self.ApplyToolkitAPI then
@@ -303,14 +308,11 @@ function E:StartBagsRuntime()
 		end
 		if not B.Initialized then
 			B:Initialize()
-		elseif B.BagFrame and B.Layout then
+		elseif not initializedNow and B.BagFrame and B.Layout then
 			B:Layout()
 		end
-		if B.ApplyBagFont then
-			B:ApplyBagFont()
-		elseif B.ApplyBagWindowFonts then
-			B:ApplyBagWindowFonts()
-		end
+		-- Initialize applies fonts to new slots; syncing applies them to existing
+		-- frames. Do not traverse every slot a second time here.
 		if self.SetMoversPositions then
 			self:SetMoversPositions()
 		end

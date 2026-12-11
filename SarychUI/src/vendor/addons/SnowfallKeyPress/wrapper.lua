@@ -37,8 +37,9 @@ local function IsStandaloneSnowfallKeyPressEnabled()
 end
 
 local function ApplySnowfallKeyPressRuntime(enable)
+	local changed
 	if SnowfallKeyPress_ApplyEmbeddedRuntime then
-		SnowfallKeyPress_ApplyEmbeddedRuntime(enable)
+		changed = SnowfallKeyPress_ApplyEmbeddedRuntime(enable)
 	else
 		SnowfallKeyPressEnabled = enable and true or false
 		if enable then
@@ -50,7 +51,7 @@ local function ApplySnowfallKeyPressRuntime(enable)
 		end
 	end
 
-	if enable then
+	if enable and changed ~= false then
 		local FA = SarychUI and SarychUI.FrostAtomBars
 		local actionBar = FA and FA.ActionBar
 		if actionBar and actionBar.initialized and actionBar.RefreshOverrideBindings then

@@ -202,6 +202,17 @@ end
 -- Use the shared LibTalentQuery queue and its validated results for those units.
 local inspectLib = LibStub and LibStub("LibTalentQuery-1.0", true)
 local inspected, requested = {}, {}
+local nextInspectSweep = 0
+local function PruneInspectCache(now)
+    if now < nextInspectSweep then return end
+    nextInspectSweep = now + 30
+    for guid, entry in pairs(inspected) do
+        if now - entry.time >= 900 then inspected[guid] = nil end
+    end
+    for guid, time in pairs(requested) do
+        if now - time >= 5 then requested[guid] = nil end
+    end
+end
 local function ReadTalentSpec(class, inspect)
     local order = specOrder[class]
     if not order or not GetTalentTabInfo then return nil end
@@ -217,6 +228,7 @@ end
 
 if inspectLib and inspectLib.RegisterCallback then
     local function Ready(_, name, realm, unit)
+        PruneInspectCache(GetTime())
         local guid = unit and UnitGUID(unit)
         if not guid or not UnitIsPlayer(unit) or UnitIsUnit(unit, "player")
             or (inspectLib.lastInspectGUID and inspectLib.lastInspectGUID ~= guid) then return end
@@ -231,6 +243,7 @@ end
 
 function Spec:GetAllySpec(unit)
 	if not unit or not UnitExists(unit) then return nil end
+    PruneInspectCache(GetTime())
 	local _, class = UnitClass(unit)
 	local order = specOrder[class]
 	if not order then return nil end

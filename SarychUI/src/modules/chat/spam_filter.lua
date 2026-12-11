@@ -17,10 +17,7 @@ _G.sarChat_GetSetting = sarChat_GetSetting
 -- SPAM FILTER FUNCTIONS (EXACT COPY FROM sarChat)
 -- ========================================
 
--- Список сообщений по умолчанию для фильтрации (EXACT COPY FROM sarChat)
-
-
--- Функция получения паттернов для фильтрации (EXACT COPY FROM sarChat)
+-- Message filters belong to the selected profile, including bundled presets.
 local function sarChat_GetSpamPatterns()
     local deleted, result, seen = {}, {}, {}
     for _, value in ipairs(sarChat_GetSetting("spamDeletedList", {})) do deleted[value] = true end
@@ -33,7 +30,6 @@ local function sarChat_GetSpamPatterns()
         end
     end
     Add(sarChat_GetSetting("spamCustomList", {}))
-    Add(SarychUI.ChatSpamDefaults)
     return result
 end
 

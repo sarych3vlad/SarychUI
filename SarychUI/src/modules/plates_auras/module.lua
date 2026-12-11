@@ -15,16 +15,37 @@ SarychUI:RegisterModule(moduleName, module)
 -- Local references
 local L = SarychUI.L
 
--- Load core.lua and configID.lua
-local coreFile = "Interface\\AddOns\\SarychUI\\src\\modules\\plates_auras\\core.lua"
-local configFile = "Interface\\AddOns\\SarychUI\\src\\modules\\plates_auras\\configID.lua"
 
 -- Helper function to get settings
 local function DB()
     return SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName]
 end
 
-local PROFILE_MODES = { classic = true, elvui = true }
+local function CanonicalSpellID(id)
+    local aliases = _G.sarPlatesAuras_SpellAliases
+    return aliases and aliases[id] or id
+end
+
+local function MergeSpellRankSettings(spells)
+    local ids = {}
+    for id in pairs(spells) do
+        if CanonicalSpellID(id) ~= id then ids[#ids+1] = id end
+    end
+    table.sort(ids, function(a,b) return a>b end)
+    for _, id in ipairs(ids) do
+        local canonical = CanonicalSpellID(id)
+        local saved = spells[canonical] or {}
+        spells[canonical] = saved
+        -- Explicit settings on the retained rank win; older overrides fill
+        -- missing fields instead of being discarded during the cleanup.
+        for key, value in pairs(spells[id]) do
+            if saved[key] == nil then saved[key] = value end
+        end
+        spells[id] = nil
+    end
+end
+
+local PROFILE_MODES = { classic = true, elvui = true, legion = true }
 
 local function CopyTable(src, dest)
 	if type(src) ~= "table" then return src end
@@ -39,12 +60,15 @@ local function CopyTable(src, dest)
 	return dest
 end
 
-function module:GetDefaultDisplayProfile(mode)
+local EMPTY_DISPLAY_PROFILE = {}
+local function DefaultDisplayProfile(mode)
 	local defaults = SarychUI.defaults and SarychUI.defaults.profile and SarychUI.defaults.profile.modules and SarychUI.defaults.profile.modules.plates_auras
-	if defaults and defaults.profiles and defaults.profiles[mode] then
-		return CopyTable(defaults.profiles[mode], {})
-	end
-	return CopyTable(defaults and defaults.profiles and defaults.profiles.classic or {}, {})
+	local profiles = defaults and defaults.profiles
+	return profiles and (profiles[mode] or profiles.classic) or EMPTY_DISPLAY_PROFILE
+end
+
+function module:GetDefaultDisplayProfile(mode)
+	return CopyTable(DefaultDisplayProfile(mode), {})
 end
 
 function module:MigrateProfiles()
@@ -98,7 +122,10 @@ function module:EnsureProfiles()
 			db.profiles[mode] = self:GetDefaultDisplayProfile(mode)
 		end
 		local profile = db.profiles[mode]
-		local defaults = self:GetDefaultDisplayProfile(mode)
+		-- Read immutable defaults; copy only a missing branch. This path also
+		-- runs from live aura getters, so cloning both profiles here creates
+		-- garbage on every plate update even after all migrations are complete.
+		local defaults = DefaultDisplayProfile(mode)
 		profile.positions = profile.positions or CopyTable(defaults.positions, {})
 		profile.sizes = profile.sizes or CopyTable(defaults.sizes, {})
 		profile.display = profile.display or CopyTable(defaults.display, {})
@@ -217,6 +244,16 @@ function module:EnsureProfiles()
 		end
 		db.profileVersion = 8
 	end
+    -- Move only the former Legion default once; retain custom placements and
+    -- allow the user to deliberately return to -10 after this migration.
+    local profile = db.profiles.legion
+    if profile and not profile.rightYVersion then
+        local positions = profile and profile.positions
+        if positions and (positions.RightY == nil or tonumber(positions.RightY) == -10) then
+            positions.RightY = -15
+        end
+        profile.rightYVersion = 1
+    end
 end
 
 function module:InstallElvUIHooks()
@@ -242,18 +279,36 @@ function module:GetActiveProfileMode()
 	return SarychUI.GetNameplateMode and SarychUI:GetNameplateMode() or "classic"
 end
 
+function module:ResetDisplayProfile(mode)
+	if not PROFILE_MODES[mode] then return false end
+	self:EnsureProfiles()
+	local db = DB()
+	if not db then return false end
+	db.profiles[mode] = self:GetDefaultDisplayProfile(mode)
+	self:ApplySettings()
+	return true
+end
+
 -- Initialize module
 function module:Initialize()
     self:EnsureProfiles()
     self:InstallElvUIHooks()
-    self:ApplySettings()
+    SarychUI.NameplateProvider:Subscribe("plates_auras", function()
+        if not self._nameplateProviderActive then return end
+        -- Reconnect the existing renderer: discard stale bindings and switch
+        -- its native events / LibAuraInfo subscriptions as a single operation.
+        self:Disable()
+        self:Enable()
+    end)
+    -- Enable applies the final login profile after nameplate ownership is known.
+    -- No aura renderer is subscribed during this preparation stage.
 end
 
 -- Enable module
 function module:Enable()
     local db = DB()
     if not db or not db.enabled then return end
-
+    self._nameplateProviderActive = true
 
     -- Apply settings from DB to globals
     self:ApplySettings()
@@ -287,11 +342,12 @@ function module:Enable()
         end
     end
 
-    if useAwesomeWotlk and _G.sarPlatesAuras_GetAllNamePlates then
-        local allPlates = _G.sarPlatesAuras_GetAllNamePlates()
+    if useAwesomeWotlk then
+        -- Seed plates published before the addon subscribed to native events.
+        local allPlates = SarychUI.NameplateProvider:GetNamePlates()
         for _, namePlate in ipairs(allPlates) do
             if namePlate and namePlate:IsShown() then
-                local unitId = namePlate.namePlateUnitToken
+                local unitId = namePlate.namePlateUnitToken or namePlate.unit
                 if unitId and UnitGUID(unitId) and _G.OnNamePlateAdded_Auras then
                     _G.OnNamePlateAdded_Auras(unitId)
                 end
@@ -312,6 +368,7 @@ module.IsModuleEnabled = IsModuleEnabled
 -- Disable module
 function module:Disable()
     local db = DB()
+    self._nameplateProviderActive = false
 
     if _G.sarPlatesAuras_UnregisterEvents then
         _G.sarPlatesAuras_UnregisterEvents()
@@ -355,78 +412,95 @@ function module:Disable()
     end
 end
 
+-- One list for persisted spell overrides and future profile transfer. Defaults
+-- remain in the shared catalog; no spell names, textures or runtime caches here.
+local SPELL_SETTING_FIELDS = {
+    "type", "priority", "enabled", "highlight", "highlightColor", "glowType",
+    "useGlowColor", "glowLines", "glowFrequency", "glowLength", "glowThickness",
+    "glowScale", "glowBorder", "glowXOffset", "glowYOffset", "allowFromOthers",
+    "customPriority",
+}
+local defaultSpellEntries
+local function DefaultSpellEntries()
+    if not defaultSpellEntries then
+        defaultSpellEntries = {}
+        local catalog = SarychUI.Data and SarychUI.Data.AuraTracking
+        for id, record in pairs(catalog and catalog.records or {}) do
+            if record.nameplates and CanonicalSpellID(id) == id then
+                defaultSpellEntries[id] = record.nameplates
+            end
+        end
+    end
+    return defaultSpellEntries
+end
+
 local function SyncSpellEntry(spellID, spellSettings)
-    if not _G["SPELL_DATA"] or not spellSettings then return end
-    if not _G["SPELL_DATA"][spellID] then
-        _G["SPELL_DATA"][spellID] = {}
+    local data = _G.SPELL_DATA
+    if not data then return end
+    local defaults = DefaultSpellEntries()[spellID]
+    if (spellSettings and spellSettings.removed) or (not defaults and not spellSettings) then
+        data[spellID] = nil
+        return
     end
-    local entry = _G["SPELL_DATA"][spellID]
-    if spellSettings.type then
-        entry.type = spellSettings.type
+    -- Keep existing entry identities: open options hold references to these.
+    local entry = data[spellID] or {}
+    data[spellID] = entry
+    for key in pairs(entry) do entry[key] = nil end
+    if defaults then CopyTable(defaults, entry) end
+    for _, key in ipairs(SPELL_SETTING_FIELDS) do
+        local value = spellSettings and spellSettings[key]
+        if value ~= nil then entry[key] = CopyTable(value) end
     end
-    if spellSettings.priority then
-        entry.priority = spellSettings.priority
-    end
-    if spellSettings.enabled ~= nil then
-        entry.enabled = spellSettings.enabled ~= false and spellSettings.enabled ~= 0
-    end
-    if spellSettings.highlight ~= nil then
-        entry.highlight = spellSettings.highlight
-    end
-    if spellSettings.highlightColor ~= nil then
-        entry.highlightColor = spellSettings.highlightColor
-    end
-    if spellSettings.glowType ~= nil then
-        entry.glowType = spellSettings.glowType
-    end
-    if spellSettings.useGlowColor ~= nil then
-        entry.useGlowColor = spellSettings.useGlowColor
-    end
-    if spellSettings.glowLines ~= nil then
-        entry.glowLines = spellSettings.glowLines
-    end
-    if spellSettings.glowFrequency ~= nil then
-        entry.glowFrequency = spellSettings.glowFrequency
-    end
-    if spellSettings.glowLength ~= nil then
-        entry.glowLength = spellSettings.glowLength
-    end
-    if spellSettings.glowThickness ~= nil then
-        entry.glowThickness = spellSettings.glowThickness
-    end
-    if spellSettings.glowScale ~= nil then
-        entry.glowScale = spellSettings.glowScale
-    end
-    if spellSettings.glowBorder ~= nil then
-        entry.glowBorder = spellSettings.glowBorder
-    end
-    if spellSettings.glowXOffset ~= nil then
-        entry.glowXOffset = spellSettings.glowXOffset
-    end
-    if spellSettings.glowYOffset ~= nil then
-        entry.glowYOffset = spellSettings.glowYOffset
-    end
-    if spellSettings.allowFromOthers ~= nil then
-        entry.allowFromOthers = spellSettings.allowFromOthers
-    end
-    if spellSettings.customPriority ~= nil then
-        entry.customPriority = spellSettings.customPriority
-    end
+    if entry.enabled ~= nil then entry.enabled = entry.enabled ~= false and entry.enabled ~= 0 end
 end
 
 function module:SyncSpellDataFromDB(spellID)
     local db = DB()
-    if not db or not db.spells or not _G["SPELL_DATA"] then return end
+    if not db or not _G.SPELL_DATA then return end
+    db.spells = db.spells or {}
+    MergeSpellRankSettings(db.spells)
+    spellID = spellID and CanonicalSpellID(spellID)
     if spellID then
         SyncSpellEntry(spellID, db.spells[spellID])
     else
-        for id, spellSettings in pairs(db.spells) do
-            SyncSpellEntry(id, spellSettings)
+        -- Reset removed overrides/custom spells from the previous profile too.
+        for id in pairs(_G.SPELL_DATA) do SyncSpellEntry(id, db.spells[id]) end
+        for id in pairs(DefaultSpellEntries()) do
+            if not _G.SPELL_DATA[id] then SyncSpellEntry(id, db.spells[id]) end
         end
+        for id, settings in pairs(db.spells) do
+            if not _G.SPELL_DATA[id] then SyncSpellEntry(id, settings) end
+        end
+        self._spellDataProfile = db
     end
     if _G.sarPlatesAuras_RebuildSpellNameIndex then
         _G.sarPlatesAuras_RebuildSpellNameIndex()
     end
+end
+
+-- Detached, versioned settings only. The future exporter can serialize this
+-- through TransferEncode; collecting it must never change the active profile.
+function module:GetPortableSettings()
+    local db = DB()
+    if not db then return end
+    local settings = {}
+    for _, key in ipairs({"enabled", "useAwesomeWotlk", "profileVersion", "profiles", "showUnregisteredDebuffs"}) do
+        if db[key] ~= nil then settings[key] = CopyTable(db[key]) end
+    end
+    settings.spells = {}
+    for id, saved in pairs(db.spells or {}) do
+        local entry = {}
+        if saved.removed then
+            entry.removed = true
+        else
+            for _, key in ipairs(SPELL_SETTING_FIELDS) do
+                if saved[key] ~= nil then entry[key] = CopyTable(saved[key]) end
+            end
+        end
+        if next(entry) then settings.spells[id] = entry end
+    end
+    MergeSpellRankSettings(settings.spells)
+    return { version=1, settings=settings }
 end
 
 function module:ApplyProfileGlobals()
@@ -507,7 +581,7 @@ function module:OnAuraDisplaySettingChanged(key, value)
         _G["sarPlatesAuras_SetAlpha"](value)
     elseif key == "scale" and _G["sarPlatesAuras_SetScale"] then
         _G["sarPlatesAuras_SetScale"](value)
-    elseif key == "cooldownEnabled" then
+    elseif key == "cooldownEnabled" or key == "nativeDebuffColors" then
         self:DoAuraRerenderNow()
     end
 
@@ -558,10 +632,6 @@ function module:ApplySettings()
     end
 
 
-    if SarychUI.Compatibility:IsAwesomeWotlkEnabled() and _G["sarPlatesAuras_SetNameplateDistance"] then
-        _G["sarPlatesAuras_SetNameplateDistance"](42)
-    end
-
     if SarychUI.Compatibility:IsAwesomeWotlkEnabled() then
         if _G.sarPlatesAuras_PB_Disable then
             _G.sarPlatesAuras_PB_Disable()
@@ -586,11 +656,16 @@ end
 
 -- Get SPELL_DATA for options
 function module:GetSpellData()
+    -- Disabled modules still expose their saved/custom catalogue in options.
+    -- Build it on demand instead of doing a full renderer apply at ADDON_LOADED.
+    local db = DB()
+    if db and self._spellDataProfile ~= db then self:SyncSpellDataFromDB() end
     return _G["SPELL_DATA"] or {}
 end
 
 -- Add spell to SPELL_DATA
 function module:AddSpell(spellID, spellType, priority, enabled, highlight)
+    spellID = CanonicalSpellID(spellID)
     if not _G["SPELL_DATA"] then
         _G["SPELL_DATA"] = {}
     end
@@ -601,36 +676,18 @@ function module:AddSpell(spellID, spellType, priority, enabled, highlight)
         return false, "Spell ID not found"
     end
     
-    -- Add or update spell data
-    if not _G["SPELL_DATA"][spellID] then
-        _G["SPELL_DATA"][spellID] = {}
-    end
-    
-    _G["SPELL_DATA"][spellID].type = spellType or "other"
-    _G["SPELL_DATA"][spellID].priority = priority or 100
-    _G["SPELL_DATA"][spellID].enabled = enabled ~= nil and enabled or true
-    
-    if highlight then
-        _G["SPELL_DATA"][spellID].highlight = highlight
-    end
-    
-    -- Save to DB
     local db = DB()
     if db then
-        if not db.spells then
-            db.spells = {}
-        end
-        if not db.spells[spellID] then
-            db.spells[spellID] = {}
-        end
-        db.spells[spellID].type = spellType or "other"
-        db.spells[spellID].priority = priority or 100
-        db.spells[spellID].enabled = enabled ~= nil and enabled or true
-        if highlight then
-            db.spells[spellID].highlight = highlight
-        end
+        db.spells = db.spells or {}
+        local saved = db.spells[spellID] or {}
+        db.spells[spellID] = saved
+        saved.removed = nil
+        saved.type = spellType or "other"
+        saved.priority = priority or 100
+        saved.enabled = enabled ~= false and enabled ~= 0
+        if highlight ~= nil then saved.highlight = CopyTable(highlight) end
     end
-    
+
     -- Apply settings
     self:ApplySettings()
     
@@ -639,6 +696,7 @@ end
 
 -- Remove spell from SPELL_DATA
 function module:RemoveSpell(spellID)
+    spellID = CanonicalSpellID(spellID)
     local removed = false
     
     -- Remove from global SPELL_DATA
@@ -647,13 +705,19 @@ function module:RemoveSpell(spellID)
         removed = true
     end
     
-    -- Remove from DB
+    -- Built-in removals need a tombstone; custom spells can simply be removed.
     local db = DB()
-    if db and db.spells and db.spells[spellID] then
-        db.spells[spellID] = nil
-        removed = true
+    if db then
+        db.spells = db.spells or {}
+        if DefaultSpellEntries()[spellID] then
+            db.spells[spellID] = { removed=true }
+            removed = true
+        elseif db.spells[spellID] then
+            db.spells[spellID] = nil
+            removed = true
+        end
     end
-    
+
     if removed then
         -- Apply settings
         self:ApplySettings()
@@ -673,6 +737,8 @@ function module:StartTestMode()
 end
 
 function module:StopTestMode()
+    local db=DB()
+    if db then db.testModeEnabled=false end
     if _G.SarPlatesAurasTest and _G.SarPlatesAurasTest.StopTest then
         _G.SarPlatesAurasTest.StopTest()
         return true

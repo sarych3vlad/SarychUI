@@ -4,7 +4,6 @@ local Latency = {}
 module.Latency = Latency
 
 local min, max, floor = math.min, math.max, math.floor
-local DF_CHANNEL_LATENCY_TEXTURE = "Interface\\AddOns\\SarychUI\\media\\castbar\\CastingBarInterrupted2"
 local function IsOn(value) return value == true or value == 1 end
 
 local function UpdateTextColor(text)
@@ -25,7 +24,7 @@ local function UpdateTextColor(text)
     end
 end
 
-local function RestoreClassicArt(regions)
+local function HideOverlay(regions)
     if not regions.holder then return end
     regions.holder:Hide()
     if regions.artParents then
@@ -34,7 +33,7 @@ local function RestoreClassicArt(regions)
     end
 end
 
-local function LayoutClassicOverlay(bar, regions)
+local function LayoutOverlay(bar, regions)
     local holder = regions.holder
     local parent = bar:GetParent() or UIParent
     holder:SetParent(parent)
@@ -44,7 +43,7 @@ local function LayoutClassicOverlay(bar, regions)
     holder:SetAlpha(bar:GetAlpha())
     holder:ClearAllPoints()
     holder:SetAllPoints(bar)
-    if not regions.artParents then
+    if not module:IsDragonflight() and not regions.artParents then
         regions.artParents = {}
         -- Move the real native artwork, not a duplicate. Blizzard continues to
         -- control its colour, visibility and flash through the same globals.
@@ -63,7 +62,7 @@ function Latency:Hide()
     if self.bar and self.bar._suiLatency then
         self.bar._suiLatency.zone:Hide()
         self.bar._suiLatency.text:Hide()
-        RestoreClassicArt(self.bar._suiLatency)
+        HideOverlay(self.bar._suiLatency)
     end
 end
 
@@ -74,17 +73,15 @@ end
 
 local function EnsureRegions(bar)
     if bar._suiLatency then return bar._suiLatency end
-    local holder
-    if not module:IsDragonflight() then
-        -- Like channel ticks, keep the overlay outside the native StatusBar.
-        holder = CreateFrame("Frame", nil, bar:GetParent() or UIParent)
-        holder:EnableMouse(false)
-        holder:Hide()
-    end
-    local parent = holder or bar
-    local zone = parent:CreateTexture(nil, "BORDER", nil, 1)
+    -- Both renderers use StatusBar. A texture sublevel on that same frame
+    -- cannot reliably put the zone above its fill in the 3.3.5 client.
+    -- Like channel ticks, use a higher sibling frame, independent of progress.
+    local holder = CreateFrame("Frame", nil, bar:GetParent() or UIParent)
+    holder:EnableMouse(false)
+    holder:Hide()
+    local zone = holder:CreateTexture(nil, "BORDER", nil, 1)
     zone:SetVertexColor(1, 0, 0, 0.6)
-    local text = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local text = holder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     text:SetTextColor(1, 1, 1, 1)
     text:SetShadowColor(0, 0, 0, 1)
     text:SetShadowOffset(1, -1)
@@ -94,19 +91,15 @@ local function EnsureRegions(bar)
     bar:HookScript("OnHide", function(self)
         self._suiLatency.zone:Hide()
         self._suiLatency.text:Hide()
-        RestoreClassicArt(self._suiLatency)
+        HideOverlay(self._suiLatency)
     end)
     local function Refresh(self)
         if Latency.active and Latency.bar == self then Latency:Refresh() end
     end
     bar:HookScript("OnShow", Refresh)
     bar:HookScript("OnSizeChanged", Refresh)
-    if holder then
-        hooksecurefunc(bar, "SetAlpha", function(self, alpha)
-            if self._suiLatency.artParents then holder:SetAlpha(alpha) end
-        end)
-        hooksecurefunc(bar, "SetScale", Refresh)
-    end
+    hooksecurefunc(bar, "SetAlpha", function(self, alpha) holder:SetAlpha(alpha) end)
+    hooksecurefunc(bar, "SetScale", Refresh)
     return bar._suiLatency
 end
 
@@ -124,33 +117,11 @@ function Latency:Refresh()
     if not texture then self:Hide(); return end
     local regions = EnsureRegions(bar)
     local dragonflight = module:IsDragonflight()
-    if dragonflight then
-        regions.zone:SetDrawLayer("BORDER", 1)
-    else
-        LayoutClassicOverlay(bar, regions)
-        -- The whole holder is above the native fill. Within it the zone is
-        -- below the original ARTWORK border and OVERLAY spark/flash.
-        regions.zone:SetDrawLayer("BACKGROUND", 0)
-    end
+    LayoutOverlay(bar, regions)
     regions.text:SetDrawLayer("OVERLAY", 7)
-    local side = cast.channel and "LEFT" or "RIGHT"
     local fraction = min(1, max(0, cast.lag / duration))
-    -- Crop the corresponding end of the full fill image. Reusing the live
-    -- fill's UVs would apply its progress clipping twice; mirroring/stretching
-    -- a whole image would put the rounded edge in the middle of the bar.
-    -- This existing red DF fill has exactly the same alpha as the channel
-    -- fill. Avoid desaturation, which rendered the tinted zone grey in-client.
-    -- Normal casts retain their original texture and appearance.
-    if cast.channel and dragonflight then
-        texture = DF_CHANNEL_LATENCY_TEXTURE
-    end
-    regions.zone:SetTexture(texture)
-    regions.zone:SetDesaturated(false)
-    regions.zone:SetVertexColor(1, 0, 0, cast.channel and 0.85 or 0.6)
-    regions.zone:SetTexCoord(cast.channel and 0 or (1 - fraction), cast.channel and fraction or 1, 0, 1)
-    regions.zone:ClearAllPoints()
-    regions.zone:SetPoint("TOP" .. side, bar, "TOP" .. side, 0, 0)
-    regions.zone:SetSize(width * fraction, height)
+    local side = SarychUI.TimingBars:LayoutLatencyZone(regions.zone, bar, texture,
+        cast.channel, dragonflight, fraction)
     if cast.lag > 0 then regions.zone:Show() else regions.zone:Hide() end
     local db = module:DB()
     local below = db and db.castbarLatencyTextPosition == "below"
@@ -160,11 +131,7 @@ function Latency:Refresh()
         (below and "BOTTOM" or "TOP") .. side, 0, below and -textGap or textGap)
     regions.text:SetText(string.format("%d ms", floor(cast.lag * 1000 + 0.5)))
     UpdateTextColor(regions.text)
-    if db and (db.showCastbarLatencyText == nil or IsOn(db.showCastbarLatencyText)) then
-        regions.text:Show()
-    else
-        regions.text:Hide()
-    end
+    regions.text:Show()
 end
 
 local function ReadCast(channel)

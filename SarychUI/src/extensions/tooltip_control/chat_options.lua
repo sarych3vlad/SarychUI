@@ -24,6 +24,7 @@ function module:GetChatTooltipOptions()
                 suiPreview = "ChatTooltipPreview",
             },
             iconsBox = {
+                suiHeaderToggleKey = "itemRefIconsEnabled",
                 type = "group", name = "ui.icons_f52d3f2f", order = 1, inline = true,
                 args = {
                     itemRefIconsEnabled = {
@@ -40,6 +41,7 @@ function module:GetChatTooltipOptions()
                 },
             },
             tooltipBox = {
+                suiHeaderToggleKey = "tooltipPositionEnabled",
                 type = "group", name = "ui.window_position_8bd803cf", order = 2, inline = true,
                 suiTwoCol = true,
                 args = {

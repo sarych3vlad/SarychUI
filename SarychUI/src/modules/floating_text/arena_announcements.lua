@@ -15,14 +15,6 @@ local function FilterChat(_, _, message)
     return module:ShouldHideArenaAnnouncement(message)
 end
 
-local function FilterWorldStates()
-    if not active then return end
-    for i = 1, NUM_ALWAYS_UP_UI_FRAMES or 0 do
-        local frame, text = _G["AlwaysUpFrame"..i], _G["AlwaysUpFrame"..i.."Text"]
-        if frame and text and module:ShouldHideArenaAnnouncement(text:GetText()) then frame:Hide() end
-    end
-end
-
 local function Install()
     if installed then return end
     installed = true
@@ -42,9 +34,6 @@ local function Install()
             return original(frame, message, ...)
         end
     end
-    if WorldStateAlwaysUpFrame_Update then
-        hooksecurefunc("WorldStateAlwaysUpFrame_Update", FilterWorldStates)
-    end
 end
 
 function module:DisableArenaAnnouncementFilter()
@@ -52,7 +41,7 @@ function module:DisableArenaAnnouncementFilter()
     active = false
     for _, event in ipairs(events) do ChatFrame_RemoveMessageEventFilter(event, FilterChat) end
     -- Rebuild native state instead of blindly showing recycled world-state rows.
-    if WorldStateAlwaysUpFrame_Update then WorldStateAlwaysUpFrame_Update() end
+    SarychUI.WorldStateFilters:SetFilter("arenaAnnouncements", nil)
 end
 
 function module:ApplyArenaAnnouncementFilter()
@@ -66,5 +55,7 @@ function module:ApplyArenaAnnouncementFilter()
         active = true
         for _, event in ipairs(events) do ChatFrame_AddMessageEventFilter(event, FilterChat) end
     end
-    FilterWorldStates()
+    SarychUI.WorldStateFilters:SetFilter("arenaAnnouncements", function(text)
+        return module:ShouldHideArenaAnnouncement(text)
+    end)
 end

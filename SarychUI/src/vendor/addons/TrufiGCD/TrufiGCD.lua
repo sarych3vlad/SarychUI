@@ -53,9 +53,6 @@ local InnerBL = { --закрытый черный список, по ID
 local cross = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_7"
 local skull = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8"
 local trinket = "Interface\\Icons\\inv_jewelry_trinketpvp_01"
-TrGCDInsSp = {}
-TrGCDInsSp["spell"] = {}
-TrGCDInsSp["time"] = {}
 TrGCDSpStop = {} -- номер иконки у которой стопнулся каст спелла
 TrGCDSpStopTime = {} -- номер иконки у которой стопнулся каст спелла
 TrGCDSpStopName = {}
@@ -78,12 +75,12 @@ SLASH_TRUFI1, SLASH_TRUFI2 = '/tgcd', '/trufigcd' --слэшкоманды
 function SlashCmdList.TRUFI(msg, editbox) --Функция слэш команды
 	if SarychUI_OpenTrufiGCDConfig then
 		SarychUI_OpenTrufiGCDConfig()
-	elseif TrGCDGUI and InterfaceOptionsFrame_OpenToCategory then
-		InterfaceOptionsFrame_OpenToCategory(TrGCDGUI)
-		InterfaceOptionsFrame_OpenToCategory(TrGCDGUI)
-	elseif InterfaceOptionsFrame_OpenToCategory then
-		InterfaceOptionsFrame_OpenToCategory("TrufiGCD")
-		InterfaceOptionsFrame_OpenToCategory("TrufiGCD")
+    elseif InterfaceOptionsFrame_OpenToCategory then
+        local panel = TrufiGCDEnsureLegacyOptions()
+        if panel then
+            InterfaceOptionsFrame_OpenToCategory(panel)
+            InterfaceOptionsFrame_OpenToCategory(panel)
+        end
 	end
 end
 local function AddButton(parent,position,x,y,height,width,text,font,texttop,template) --шаблон кнопки
@@ -137,93 +134,12 @@ TrGCDLoadFrame:SetScript("OnEvent", function(self, event, ...)
 	end
 end)
 
-function TrufiGCDTryInitialize()
-	if TrGCDGUI then
-		return
-	end
-	if TrufiGCDEnabled == false then
-		return
-	end
-	if SarychUI_IsStandaloneTrufiGCDEnabled and SarychUI_IsStandaloneTrufiGCDEnabled() then
-		return
-	end
-		--Load options
-		TrGCDQueueOpt = {}
-		local TrGCDNullOptions = false -- настройки пустые?
-		if (TrufiGCDChSave == nil) then
-			TrGCDNullOptions = true
-		else
-			if (TrufiGCDChSave["TrGCDQueueFr"] == nil) then
-				TrGCDNullOptions = true
-			else
-				for i=1,12 do
-					if (TrufiGCDChSave["TrGCDQueueFr"][i] == nil) then
-						TrGCDNullOptions = true
-					else
-						if ((TrufiGCDChSave["TrGCDQueueFr"][i]["point"] == nil) or (TrufiGCDChSave["TrGCDQueueFr"][i]["enable"] == nil) or (TrufiGCDChSave["TrGCDQueueFr"][i]["text"] == nil)) then
-							TrGCDNullOptions = true
-						elseif ((TrufiGCDChSave["TrGCDQueueFr"][i]["fade"] == nil) or (TrufiGCDChSave["TrGCDQueueFr"][i]["size"] == nil) or (TrufiGCDChSave["TrGCDQueueFr"][i]["width"] == nil)) then
-							TrGCDNullOptions = true					
-						elseif ((TrufiGCDChSave["TrGCDQueueFr"][i]["speed"] == nil) or (TrufiGCDChSave["TrGCDQueueFr"][i]["x"] == nil) or (TrufiGCDChSave["TrGCDQueueFr"][i]["y"] == nil)) then	
-							TrGCDNullOptions = true
-						end
-					end
-				end
-			end
-			if (TrufiGCDChSave["TooltipEnable"] == nil) then
-				TrGCDNullOptions = true
-			end
-		end
-		if (TrGCDNullOptions) then TrGCDRestoreDefaultSettings()
-		else
-			for i=1,12 do
-				TrGCDQueueOpt[i] = {}
-				TrGCDQueueOpt[i].x = TrufiGCDChSave["TrGCDQueueFr"][i]["x"]
-				TrGCDQueueOpt[i].y = TrufiGCDChSave["TrGCDQueueFr"][i]["y"]
-				TrGCDQueueOpt[i].point = TrufiGCDChSave["TrGCDQueueFr"][i]["point"]
-                TrGCDQueueOpt[i].relativePoint = TrufiGCDChSave["TrGCDQueueFr"][i].relativePoint or TrGCDQueueOpt[i].point
-				TrGCDQueueOpt[i].enable = TrufiGCDChSave["TrGCDQueueFr"][i]["enable"]				
-				TrGCDQueueOpt[i].text = TrufiGCDChSave["TrGCDQueueFr"][i]["text"]
-				TrGCDQueueOpt[i].fade = TrufiGCDChSave["TrGCDQueueFr"][i]["fade"]
-				TrGCDQueueOpt[i].size = TrufiGCDChSave["TrGCDQueueFr"][i]["size"]
-				TrGCDQueueOpt[i].width = TrufiGCDChSave["TrGCDQueueFr"][i]["width"]
-				TrGCDQueueOpt[i].speed = TrufiGCDChSave["TrGCDQueueFr"][i]["speed"]
-			end				
-		end
-		--Проверка на пустой Черный Список
-		if (TrufiGCDChSave["TrGCDBL"] == nil) then TrGCDBLDefaultSetting()
-		else TrGCDBL = TrufiGCDChSave["TrGCDBL"]
-		end
-		-- Проверка на пустые EnableIn
-		-- NEW MODE, TrufiGCDChSave["EnableIn"] - ["PvE"], ["Arena"], ["Bg"], ["World"] = true or false
-		TrGCDNullOptions = false
-		if (TrufiGCDChSave["EnableIn"] == nil) then
-			TrGCDNullOptions = true
-		else
-			if (TrufiGCDChSave["EnableIn"]["PvE"] == nil) then TrGCDNullOptions = true
-			elseif (TrufiGCDChSave["EnableIn"]["Arena"] == nil) then TrGCDNullOptions = true
-			elseif (TrufiGCDChSave["EnableIn"]["Bg"] == nil) then TrGCDNullOptions = true
-			elseif (TrufiGCDChSave["EnableIn"]["World"] == nil) then TrGCDNullOptions = true
-			elseif (TrufiGCDChSave["EnableIn"]["Enable"] == nil) then TrGCDNullOptions = true
-			end
-		end
-		if (TrGCDNullOptions) then 
-			TrufiGCDChSave["EnableIn"] = {}
-			TrufiGCDChSave["EnableIn"]["PvE"] = true
-			TrufiGCDChSave["EnableIn"]["Arena"] = true
-			TrufiGCDChSave["EnableIn"]["Bg"] = true
-			TrufiGCDChSave["EnableIn"]["World"] = true
-			TrufiGCDChSave["EnableIn"]["Enable"] = true
-		end
-		-- проверка на пустой ModScroll VERSION 1.5
-		if (TrufiGCDChSave["ModScroll"] == nil) then TrufiGCDChSave["ModScroll"] = true end
-		-- проверка на пустой EnableIn - Raid VERSION 1.6
-		if (TrufiGCDChSave["EnableIn"]["Raid"] == nil) then TrufiGCDChSave["EnableIn"]["Raid"] = true end
-		if (TrufiGCDChSave["TooltipStopMove"] == nil) then TrufiGCDChSave["TooltipStopMove"] = true end
-		if (TrufiGCDChSave["TooltipSpellID"] == nil) then TrufiGCDChSave["TooltipSpellID"] = false end
-		
-		TrGCDCheckToEnableAddon()
-		-- Options Panel Frame
+-- The embedded settings live in SarychUI. Preserve the legacy panel only for
+-- an explicit caller; creating runtime queues must not create hidden settings.
+function TrufiGCDEnsureLegacyOptions()
+    if TrGCDGUI then return TrGCDGUI end
+    if not TrufiGCDInitialized then TrufiGCDTryInitialize() end
+    if not TrufiGCDInitialized then return end
 		TrGCDGUI = CreateFrame ("Frame", nil, UIParent, "OptionsBoxTemplate")
 		TrGCDGUI:Hide()
 		TrGCDGUI.name = "TrufiGCD"
@@ -480,7 +396,96 @@ function TrufiGCDTryInitialize()
 		TrGCDGUI.BL.ButtonRes = AddButton(TrGCDGUI.BL,"TOPRIGHT",-30,-30,22,100,"Default",10,"Restore default blacklist")
 		TrGCDGUI.BL.ButtonRes:SetScript("OnClick", function () TrGCDBLDefaultSetting() TrGCDLoadBlackList() end) 		
 		
-		-- Creating event enter arena/bg event frame
+    return TrGCDGUI
+end
+
+function TrufiGCDTryInitialize()
+	if TrufiGCDInitialized then
+		return
+	end
+	if TrufiGCDEnabled == false then
+		return
+	end
+	if SarychUI_IsStandaloneTrufiGCDEnabled and SarychUI_IsStandaloneTrufiGCDEnabled() then
+		return
+	end
+		--Load options
+		TrGCDQueueOpt = {}
+		local TrGCDNullOptions = false -- настройки пустые?
+		if (TrufiGCDChSave == nil) then
+			TrGCDNullOptions = true
+		else
+			if (TrufiGCDChSave["TrGCDQueueFr"] == nil) then
+				TrGCDNullOptions = true
+			else
+				for i=1,12 do
+					if (TrufiGCDChSave["TrGCDQueueFr"][i] == nil) then
+						TrGCDNullOptions = true
+					else
+						if ((TrufiGCDChSave["TrGCDQueueFr"][i]["point"] == nil) or (TrufiGCDChSave["TrGCDQueueFr"][i]["enable"] == nil) or (TrufiGCDChSave["TrGCDQueueFr"][i]["text"] == nil)) then
+							TrGCDNullOptions = true
+						elseif ((TrufiGCDChSave["TrGCDQueueFr"][i]["fade"] == nil) or (TrufiGCDChSave["TrGCDQueueFr"][i]["size"] == nil) or (TrufiGCDChSave["TrGCDQueueFr"][i]["width"] == nil)) then
+							TrGCDNullOptions = true
+						elseif ((TrufiGCDChSave["TrGCDQueueFr"][i]["speed"] == nil) or (TrufiGCDChSave["TrGCDQueueFr"][i]["x"] == nil) or (TrufiGCDChSave["TrGCDQueueFr"][i]["y"] == nil)) then
+							TrGCDNullOptions = true
+						end
+					end
+				end
+			end
+			if (TrufiGCDChSave["TooltipEnable"] == nil) then
+				TrGCDNullOptions = true
+			end
+		end
+		if (TrGCDNullOptions) then TrGCDRestoreDefaultSettings()
+		else
+			for i=1,12 do
+				TrGCDQueueOpt[i] = {}
+				TrGCDQueueOpt[i].x = TrufiGCDChSave["TrGCDQueueFr"][i]["x"]
+				TrGCDQueueOpt[i].y = TrufiGCDChSave["TrGCDQueueFr"][i]["y"]
+				TrGCDQueueOpt[i].point = TrufiGCDChSave["TrGCDQueueFr"][i]["point"]
+                TrGCDQueueOpt[i].relativePoint = TrufiGCDChSave["TrGCDQueueFr"][i].relativePoint or TrGCDQueueOpt[i].point
+				TrGCDQueueOpt[i].enable = TrufiGCDChSave["TrGCDQueueFr"][i]["enable"]
+				TrGCDQueueOpt[i].text = TrufiGCDChSave["TrGCDQueueFr"][i]["text"]
+				TrGCDQueueOpt[i].fade = TrufiGCDChSave["TrGCDQueueFr"][i]["fade"]
+				TrGCDQueueOpt[i].size = TrufiGCDChSave["TrGCDQueueFr"][i]["size"]
+				TrGCDQueueOpt[i].width = TrufiGCDChSave["TrGCDQueueFr"][i]["width"]
+				TrGCDQueueOpt[i].speed = TrufiGCDChSave["TrGCDQueueFr"][i]["speed"]
+			end
+		end
+		--Проверка на пустой Черный Список
+		if (TrufiGCDChSave["TrGCDBL"] == nil) then TrGCDBLDefaultSetting()
+		else TrGCDBL = TrufiGCDChSave["TrGCDBL"]
+		end
+		-- Проверка на пустые EnableIn
+		-- NEW MODE, TrufiGCDChSave["EnableIn"] - ["PvE"], ["Arena"], ["Bg"], ["World"] = true or false
+		TrGCDNullOptions = false
+		if (TrufiGCDChSave["EnableIn"] == nil) then
+			TrGCDNullOptions = true
+		else
+			if (TrufiGCDChSave["EnableIn"]["PvE"] == nil) then TrGCDNullOptions = true
+			elseif (TrufiGCDChSave["EnableIn"]["Arena"] == nil) then TrGCDNullOptions = true
+			elseif (TrufiGCDChSave["EnableIn"]["Bg"] == nil) then TrGCDNullOptions = true
+			elseif (TrufiGCDChSave["EnableIn"]["World"] == nil) then TrGCDNullOptions = true
+			elseif (TrufiGCDChSave["EnableIn"]["Enable"] == nil) then TrGCDNullOptions = true
+			end
+		end
+		if (TrGCDNullOptions) then
+			TrufiGCDChSave["EnableIn"] = {}
+			TrufiGCDChSave["EnableIn"]["PvE"] = true
+			TrufiGCDChSave["EnableIn"]["Arena"] = true
+			TrufiGCDChSave["EnableIn"]["Bg"] = true
+			TrufiGCDChSave["EnableIn"]["World"] = true
+			TrufiGCDChSave["EnableIn"]["Enable"] = true
+		end
+		-- проверка на пустой ModScroll VERSION 1.5
+		if (TrufiGCDChSave["ModScroll"] == nil) then TrufiGCDChSave["ModScroll"] = true end
+		-- проверка на пустой EnableIn - Raid VERSION 1.6
+		if (TrufiGCDChSave["EnableIn"]["Raid"] == nil) then TrufiGCDChSave["EnableIn"]["Raid"] = true end
+		if (TrufiGCDChSave["TooltipStopMove"] == nil) then TrufiGCDChSave["TooltipStopMove"] = true end
+		if (TrufiGCDChSave["TooltipSpellID"] == nil) then TrufiGCDChSave["TooltipSpellID"] = false end
+
+		TrGCDCheckToEnableAddon()
+-- Creating event enter arena/bg event frame
 		TrGCDEnterEventFrame = CreateFrame("Frame", nil, UIParent)
 		TrGCDEnterEventFrame:RegisterEvent("PLAYER_ENTERING_BATTLEGROUND")
 		TrGCDEnterEventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -496,9 +501,6 @@ function TrufiGCDTryInitialize()
 		
 		TrGCDEventFrame:SetScript("OnEvent", BackPortedUnitEventCaller)
 		TrGCDEventFrame:SetScript("OnUpdate", TrGCDUpdate)
-		TrGCDEventBuffFrame = CreateFrame("Frame", nil, UIParent)
-		TrGCDEventBuffFrame:RegisterEvent("UNIT_AURA")
-		TrGCDEventBuffFrame:SetScript("OnEvent", TrGCDEventBuffHandler)		
 		--Creating TrGCDQueueFr i =
 		--1 - player, 2 - party1, 3 - party2
 		--5 - arena1, 6 - arena2, 7 - arena3
@@ -531,7 +533,6 @@ function TrufiGCDTryInitialize()
 				TrGCDSpStop[i] = 0
 				TrGCDSpStopTime[i] = GetTime()
 				TrGCDCastSpBanTime[i] = GetTime()
-				TrGCDInsSp["time"][i] = GetTime()
 				TrGCDIconOnEnter[i] = true
 				TrGCDTimeuseSpamSpell[i] = {}
 				for k = 1,10 do
@@ -583,6 +584,7 @@ function TrufiGCDTryInitialize()
 			TrGCDClear(12) 
 			if (TrGCDQueueOpt[12].enable) then TrGCDPlayerTarFocDetect(12) end
 		end)
+    TrufiGCDInitialized = true
 end
 
 local possibleTargets = 
@@ -603,6 +605,7 @@ function ResolveTargets(targetGUID)
 end
 
 function BackPortedUnitEventCaller(self, event, ...)
+	if not TrGCDEnable or TrufiGCDEnabled == false then return end
 
 	if (event == "COMBAT_LOG_EVENT_UNFILTERED") then
 		-- arg1      arg2        arg3        arg4         arg5       arg6       arg7     arg8      arg9
@@ -612,10 +615,13 @@ function BackPortedUnitEventCaller(self, event, ...)
 		if (eventType == "SPELL_CAST_START") then ev = "UNIT_SPELLCAST_START" end
 		if (eventType == "SPELL_CAST_SUCCESS") then ev = "UNIT_SPELLCAST_SUCCEEDED" end
 		
-		if (ev ~= nil) then
-
-			for k,v in pairs(ResolveTargets(sourceGUID)) do
-				TrGCDEventHandler(self, ev, v, destId)
+		if (ev ~= nil and sourceGUID) then
+			-- Dispatch directly; most BG casts do not belong to any displayed
+			-- queue and must not allocate a temporary result table.
+			for _, unit in ipairs(possibleTargets) do
+				if UnitGUID(unit) == sourceGUID then
+					TrGCDEventHandler(self, ev, unit, destId)
+				end
 			end
 		end
 	else
@@ -661,14 +667,22 @@ function TrGCDEnterEventHandler(self, event, ...) -- эвент, когда иг
 			PlayerDislocation = 5
 			if (TrufiGCDChSave["EnableIn"]["Raid"]) then TrGCDEnable = true
 			else TrGCDEnable = false end
-		elseif ((PlayerLocation ~= "arena") or (PlayerLocation ~= "pvp")) then
+		elseif PlayerLocation == "arena" then
+			PlayerDislocation = 3
+			TrGCDEnable = TrufiGCDChSave["EnableIn"]["Arena"]
+		elseif PlayerLocation == "pvp" then
+			PlayerDislocation = 4
+			TrGCDEnable = TrufiGCDChSave["EnableIn"]["Bg"]
+		else
 			PlayerDislocation = 1
 			if (TrufiGCDChSave["EnableIn"]["World"]) then TrGCDEnable = true
 			else TrGCDEnable = false end
 		end
 	end
+	if TrufiGCDChSave["EnableIn"]["Enable"] == false then TrGCDEnable = false end
 end
 function TrGCDLoadBlackList() -- загрузка черного списка
+    if not TrGCDGUI then return end
 	for i=1,60 do
 		if (TrGCDBL[i] ~= nil) then
 			local spellname = GetSpellInfo(TrGCDBL[i])
@@ -825,30 +839,32 @@ function TrGCDRestoreDefaultSettings() -- восстановление стан�
 	TrufiGCDChSave["ModScroll"] = true
 end
 function TrGCDUploadViewSetting()
-	TrGCDGUI.CheckTooltip:SetChecked(TrufiGCDChSave["TooltipEnable"])
-	TrGCDGUI.CheckTooltipMove:SetChecked(TrufiGCDChSave["TooltipStopMove"])
-	TrGCDGUI.CheckTooltipID:SetChecked(TrufiGCDChSave["TooltipSpellID"])
-	for i=1,12 do
-		getglobal(TrGCDGUI.sizeslider[i]:GetName() .. 'Text'):SetText(TrGCDQueueOpt[i].size)
-		TrGCDGUI.sizeslider[i]:SetValue(TrGCDQueueOpt[i].size)
-		getglobal(TrGCDGUI.widthslider[i]:GetName() .. 'Text'):SetText(TrGCDQueueOpt[i].width)
-		TrGCDGUI.widthslider[i]:SetValue(TrGCDQueueOpt[i].width)
-		UIDropDownMenu_SetText(TrGCDGUI.menu[i], TrGCDQueueOpt[i].fade)
-		TrGCDGUI.checkenable[i]:SetChecked(TrGCDQueueOpt[i].enable)
-		TrGCDCheckEnableClick(i)
-		TrGCDCheckEnableClick(i)
-		TrGCDResizeQFr(i)
-		TrGCDClear(i)
-		TrGCDQueueFr[i]:ClearAllPoints()
-		TrGCDQueueFr[i]:SetPoint(TrGCDQueueOpt[i].point, UIParent, TrGCDQueueOpt[i].relativePoint or TrGCDQueueOpt[i].point, TrGCDQueueOpt[i].x, TrGCDQueueOpt[i].y)
-	end
-	TrGCDGUI.CheckEnableIn[0]:SetChecked(TrufiGCDChSave["EnableIn"]["Enable"])	
-	TrGCDGUI.CheckEnableIn[1]:SetChecked(TrufiGCDChSave["EnableIn"]["World"])	
-	TrGCDGUI.CheckEnableIn[2]:SetChecked(TrufiGCDChSave["EnableIn"]["PvE"])	
-	TrGCDGUI.CheckEnableIn[3]:SetChecked(TrufiGCDChSave["EnableIn"]["Arena"])	
-	TrGCDGUI.CheckEnableIn[4]:SetChecked(TrufiGCDChSave["EnableIn"]["Bg"])	
-	TrGCDGUI.CheckEnableIn[5]:SetChecked(TrufiGCDChSave["EnableIn"]["Raid"])	
-	TrGCDGUI.CheckModScroll:SetChecked(TrufiGCDChSave["ModScroll"])
+    if TrGCDGUI then
+        TrGCDGUI.CheckTooltip:SetChecked(TrufiGCDChSave.TooltipEnable)
+        TrGCDGUI.CheckTooltipMove:SetChecked(TrufiGCDChSave.TooltipStopMove)
+        TrGCDGUI.CheckTooltipID:SetChecked(TrufiGCDChSave.TooltipSpellID)
+        local zones = {[0]="Enable", "World", "PvE", "Arena", "Bg", "Raid"}
+        for i, zone in pairs(zones) do TrGCDGUI.CheckEnableIn[i]:SetChecked(TrufiGCDChSave.EnableIn[zone]) end
+        TrGCDGUI.CheckModScroll:SetChecked(TrufiGCDChSave.ModScroll)
+    end
+    for i=1,12 do
+        if TrGCDGUI then
+            getglobal(TrGCDGUI.sizeslider[i]:GetName() .. 'Text'):SetText(TrGCDQueueOpt[i].size)
+            TrGCDGUI.sizeslider[i]:SetValue(TrGCDQueueOpt[i].size)
+            getglobal(TrGCDGUI.widthslider[i]:GetName() .. 'Text'):SetText(TrGCDQueueOpt[i].width)
+            TrGCDGUI.widthslider[i]:SetValue(TrGCDQueueOpt[i].width)
+            UIDropDownMenu_SetText(TrGCDGUI.menu[i], TrGCDQueueOpt[i].fade)
+            TrGCDGUI.checkenable[i]:SetChecked(TrGCDQueueOpt[i].enable)
+        end
+        TrGCDSpSizeChanged(i, TrGCDQueueOpt[i].size)
+        TrGCDCheckEnableClick(i)
+        TrGCDCheckEnableClick(i)
+        TrGCDResizeQFr(i)
+        TrGCDClear(i)
+        TrGCDQueueFr[i]:ClearAllPoints()
+        TrGCDQueueFr[i]:SetPoint(TrGCDQueueOpt[i].point, UIParent, TrGCDQueueOpt[i].relativePoint or TrGCDQueueOpt[i].point, TrGCDQueueOpt[i].x, TrGCDQueueOpt[i].y)
+    end
+    TrGCDCheckToEnableAddon()
 end
 function TrGCDResizeQFr(i) -- ресайз после изменения размера очереди TrGCDQueueFr
 	if ((TrGCDQueueOpt[i].fade == "Left") or (TrGCDQueueOpt[i].fade == "Right")) then
@@ -862,7 +878,7 @@ function TrGCDResizeQFr(i) -- ресайз после изменения раз�
 end
 function TrGCDSpSizeChanged(i,value) --изменен размер иконок спеллов
 	value = math.ceil(value);
-	getglobal(TrGCDGUI.sizeslider[i]:GetName() .. 'Text'):SetText(value)
+	if TrGCDGUI then getglobal(TrGCDGUI.sizeslider[i]:GetName() .. 'Text'):SetText(value) end
 	TrGCDQueueOpt[i].size = value
 	TrufiGCDChSave["TrGCDQueueFr"][i]["size"] = value
 	TrGCDQueueOpt[i].speed = TrGCDQueueOpt[i].size / TimeGcd
@@ -872,7 +888,7 @@ function TrGCDSpSizeChanged(i,value) --изменен размер иконок 
 end
 function TrGCDSpWidthChanged(i,value) --изменена длина очереди спеллов
 	value = math.ceil(value);
-	getglobal(TrGCDGUI.widthslider[i]:GetName() .. 'Text'):SetText(value)
+	if TrGCDGUI then getglobal(TrGCDGUI.widthslider[i]:GetName() .. 'Text'):SetText(value) end
 	TrGCDQueueOpt[i].width = value
 	TrufiGCDChSave["TrGCDQueueFr"][i]["width"] = value
 	TrGCDResizeQFr(i)	
@@ -880,14 +896,14 @@ function TrGCDSpWidthChanged(i,value) --изменена длина очеред
 end
 function TrGCDFadeMenuWasCheck(i, str) --выбрана строчка в меню направления фейда абилок
 	TrGCDClear(i)
-	UIDropDownMenu_SetText(TrGCDGUI.menu[i], str)
+	if TrGCDGUI then UIDropDownMenu_SetText(TrGCDGUI.menu[i], str) end
 	TrGCDQueueOpt[i].fade = str
 	TrufiGCDChSave["TrGCDQueueFr"][i]["fade"] = str
 	TrGCDResizeQFr(i)
 end
 function TrGCDCheckEnableClick(i) --произошел клик по галочки вкл/выкл фреймов
 	if (TrGCDQueueOpt[i].enable) then
-		if (TrGCDGUI.buttonfix:GetText() == "Hide") then
+		if TrGCDGUI and TrGCDGUI.buttonfix:GetText() == "Hide" then
 			TrGCDQueueFr[i]:SetMovable(false)
 			TrGCDQueueFr[i]:EnableMouse(false)
 			TrGCDQueueFr[i].texture:SetAlpha(0)
@@ -896,7 +912,7 @@ function TrGCDCheckEnableClick(i) --произошел клик по галоч�
 		TrGCDQueueOpt[i].enable = false
 		TrufiGCDChSave["TrGCDQueueFr"][i]["enable"] = TrGCDQueueOpt[i].enable
 	else 
-		if (TrGCDGUI.buttonfix:GetText() == "Hide") then
+		if TrGCDGUI and TrGCDGUI.buttonfix:GetText() == "Hide" then
 			TrGCDQueueFr[i]:SetMovable(true)
 			TrGCDQueueFr[i]:EnableMouse(true)
 			TrGCDQueueFr[i].texture:SetAlpha(0.5)
@@ -1032,35 +1048,6 @@ function TrGCDPlayerDetect(who) --Определим игрока отправи
 	if (who == "target") then return 11 end
 	if (who == "focus") then return 12 end
 end
---48108 - Огненная глыба!
---34936 - Ответный удар
---93400 - Падающие звезды
---69369 - Стремительность хищника
---81292 - Cимвол пронзания разума
---87160 - Наступление тьмы
---114255 - Пробуждение света
---124430 - Божественная мудрость
-function TrGCDEventBuffHandler(self,event, ...) --запущена эвентом изменения баффов/дебаффов персонажа
-	if (TrGCDEnable) then
-		local who = ... ;
-		local i = TrGCDPlayerDetect(who)
-		local tt = true
-		if (i ~= nil) then
-			for k=1,16 do
-				local k = select(11,UnitBuff(who, k))
-				if (k == 48108) then TrGCDInsSp["spell"][i] = 48108 tt = false
-				elseif (k == 34936) then TrGCDInsSp["spell"][i] = 34936 tt = false
-				elseif (k == 93400) then TrGCDInsSp["spell"][i] = 93400 tt = false
-				elseif (k == 69369) then TrGCDInsSp["spell"][i] = 69369 tt = false 
-				elseif (k == 81292) then TrGCDInsSp["spell"][i] = 81292 tt = false
-				elseif (k == 87160) then TrGCDInsSp["spell"][i] = 87160 tt = false
-				elseif (k == 114255) then TrGCDInsSp["spell"][i] = 114255 tt = false
-				elseif (k == 124430) then TrGCDInsSp["spell"][i] = 124430 tt = false end
-			end
-			if (((GetTime()-TrGCDInsSp["time"][i]) <0.1) and (tt)) then TrGCDInsSp["spell"][i] = 0 end
-		end
-	end
-end
 local function TrGCDAddGcdSpell(texture, i, spellid) -- добавление нового спелла в очередь
 	if (TrGCDi[i] == 10) then TrGCDi[i] = 1 end
 	TrGCDAddSpQueue(TrGCDi[i], i)
@@ -1076,7 +1063,6 @@ function TrGCDEventHandler(self, event, source, spellId)
 	local i = TrGCDPlayerDetect(source)
 	
 	if (i ~= nil and TrGCDEnable and TrGCDQueueOpt[i].enable) then
-		TrGCDInsSp["time"][i] = GetTime()
 		if (spellId ~= nil) then 
 			local spellicon = select(3, GetSpellInfo(spellId))
 			if (spellId == 42292) then spellicon = trinket end
@@ -1085,7 +1071,7 @@ function TrGCDEventHandler(self, event, source, spellId)
 				
 				local blackListed = false
 				for l=1, #TrGCDBL do if ((TrGCDBL[l] == spellname) or (GetSpellInfo(TrGCDBL[l]) == spellname)) then blackListed = true break end end
-				for l=1, #InnerBL do if (InnerBL[l] == arg5) then blackListed = true break end end
+				for l=1, #InnerBL do if (InnerBL[l] == spellId) then blackListed = true break end end
 				
 				if not blackListed then
 					local casttime = select(7, GetSpellInfo(spellId))

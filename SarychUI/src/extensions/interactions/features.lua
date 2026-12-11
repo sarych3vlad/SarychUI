@@ -1,4 +1,3 @@
-local module = SarychUI.modules.focus_assignment
 -- Runtime owned by interactions; legacy tools profile keys are preserved.
 local moduleName = "tools"
 local S = {}
@@ -1006,7 +1005,13 @@ function AltCD.ReadNumericAttribute(button, ...)
     return nil
 end
 
+local function StoredActionState(button)
+    local framework = SarychUI and SarychUI.ActionBars
+    return framework and framework.storedButtons and framework.storedButtons[button]
+end
+
 function AltCD.IsBlizzardActionButton(button)
+    if StoredActionState(button) then return true end
     if not button or not button.GetName then
         return false
     end
@@ -1407,12 +1412,13 @@ function AltCD.IsGCDOnly(start, duration)
     return false
 end
 
-function AltCD.GetResourceState(slot, spellID, spellName)
-    if not slot or not IsUsableAction then
-        return nil
-    end
-
-    local actionUsable, actionNoMana = IsUsableAction(slot)
+function AltCD.GetResourceState(slot, spellID, spellName, button)
+    local actionUsable, actionNoMana
+    if StoredActionState(button) then
+        actionUsable, actionNoMana = SarychUI.ActionBars:GetButtonUsable(button)
+    elseif slot and IsUsableAction then
+        actionUsable, actionNoMana = IsUsableAction(slot)
+    else return nil end
     local spellUsable, spellNoMana
 
     if spellName and IsUsableSpell then
@@ -1454,14 +1460,16 @@ function AltCD.GetResourceState(slot, spellID, spellName)
     return label, nil
 end
 
-function AltCD.GetCooldownState(spellID, slot)
+function AltCD.GetCooldownState(spellID, slot, button)
     local spellStart, spellDuration = 0, 0
     local slotStart, slotDuration = 0, 0
 
     if spellID and GetSpellCooldown then
         spellStart, spellDuration = GetSpellCooldown(spellID)
     end
-    if slot and GetActionCooldown then
+    if StoredActionState(button) then
+        slotStart, slotDuration = SarychUI.ActionBars:GetButtonCooldown(button)
+    elseif slot and GetActionCooldown then
         slotStart, slotDuration = GetActionCooldown(slot)
     end
 
@@ -1522,19 +1530,28 @@ end
 
 function AltCD.ResolveAction(button)
     local slot = AltCD.GetActionSlot(button)
-    if not slot then
-        return nil
-    end
+    local stored = StoredActionState(button)
+    if stored and not stored.enabled then return nil end
+    if not slot and not stored then return nil end
 
-    local actionType, actionId, subType, globalID = GetActionInfo(slot)
-    local actionTexture = GetActionTexture and GetActionTexture(slot)
+    local actionType, actionId, subType, globalID, actionTexture
+    if stored then
+        actionType, actionId = SarychUI.ActionBars:GetButtonActionInfo(button)
+        local payload = stored.get()
+        if payload and payload.companion then return nil end
+    else
+        actionType, actionId, subType, globalID = GetActionInfo(slot)
+        actionTexture = GetActionTexture and GetActionTexture(slot)
+    end
 
     if actionType == "item" or actionType == "companion" then
         return nil
     end
 
     local spellID
-    if actionType == "spell" then
+    if stored then
+        spellID = SarychUI.ActionBars:GetButtonSpellID(button)
+    elseif actionType == "spell" then
         spellID = AltCD.PickSpellID(actionId, globalID, actionTexture)
     elseif actionType == "macro" and actionId then
         spellID = AltCD.GetSpellIDFromMacro(actionId)
@@ -1565,6 +1582,7 @@ function AltCD.ResolveAction(button)
 
     local info = {
         slot = slot,
+        button = button,
         spellID = spellID,
         spellName = spellName,
         spellLink = spellLink,
@@ -1578,12 +1596,12 @@ function AltCD.AnnounceAction(info)
     end
 
     local spellLink = info.spellLink
-    local cdState, remainingCD = AltCD.GetCooldownState(info.spellID, info.slot)
+    local cdState, remainingCD = AltCD.GetCooldownState(info.spellID, info.slot, info.button)
     local resourceLabel, resourceAmount = nil, nil
     local isPassive = false
 
     if cdState == "ready" then
-        resourceLabel, resourceAmount = AltCD.GetResourceState(info.slot, info.spellID, info.spellName)
+        resourceLabel, resourceAmount = AltCD.GetResourceState(info.slot, info.spellID, info.spellName, info.button)
         if not resourceLabel then
             isPassive = AltCD.IsPassiveSpell(info.spellID)
         end
@@ -1688,7 +1706,7 @@ function AltCD.CreateActionOverlay(button)
     overlay:Hide()
 
     AltCD.overlays[button] = overlay
-    if AltCD.overlaysEnabled and RegisterStateDriver then
+    if AltCD.overlaysEnabled and RegisterStateDriver and not StoredActionState(button) then
         RegisterStateDriver(overlay, "visibility", "[mod:alt] show; hide")
     end
     return overlay
@@ -1701,10 +1719,12 @@ function AltCD.SetOverlaysEnabled(enabled)
         return
     end
 
-    for _, overlay in pairs(AltCD.overlays) do
+    for button, overlay in pairs(AltCD.overlays) do
         overlay:SetAttribute("altcd-enabled", AltCD.overlaysEnabled)
         overlay:SetAttribute("altcd-pressed", nil)
-        if AltCD.overlaysEnabled and RegisterStateDriver then
+        -- Independent buttons already receive the secure wrapped click. Their
+        -- hidden owner must never intercept input over a retired/hidden panel.
+        if AltCD.overlaysEnabled and RegisterStateDriver and not StoredActionState(button) then
             RegisterStateDriver(overlay, "visibility", "[mod:alt] show; hide")
         else
             if UnregisterStateDriver then
@@ -1720,6 +1740,10 @@ function AltCD.HookButtonClickScripts(button)
 end
 
 function AltCD.HookAllActionButtons()
+    local framework = SarychUI and SarychUI.ActionBars
+    if framework and framework.ObserveActionButtons then
+        framework:ObserveActionButtons("announcements", AltCD.HookButtonClickScripts)
+    end
     for i = 1, #AltCD.BUTTON_GROUPS do
         local prefix = AltCD.BUTTON_GROUPS[i][1]
         local count = AltCD.BUTTON_GROUPS[i][2]
@@ -2439,6 +2463,29 @@ function SarychUI.modules.announcements:ApplyAltAuras()
     end
 
     AltCD.InstallAuraHooks()
+end
+
+function SarychUI.modules.announcements:IsPartyAbilityAnnouncementEnabled()
+    local db = DB()
+    return db and SarychUI:IsAnnouncementsEnabled() and db.enableAltPartyAbilities == 1
+end
+
+function SarychUI.modules.announcements:ApplyAltPartyAbilities()
+    local tracker = SarychUI.extensions.party_abilities
+    if tracker and tracker.RefreshAnnouncementMouse then tracker:RefreshAnnouncementMouse() end
+end
+
+function SarychUI.modules.announcements:AnnouncePartyAbility(icon, button)
+    if not self:IsPartyAbilityAnnouncementEnabled() or not AltCD.IsAltLeftMouseClick(button) then return end
+    local tracker = SarychUI.extensions.party_abilities
+    if not tracker or not tracker.GetAnnouncementInfo then return end
+    local spellID, owner, remaining, pending = tracker:GetAnnouncementInfo(icon)
+    if not spellID or not owner then return end
+    local link = AltCD.GetSpellLink(spellID)
+    if not link then return end
+    local key = pending and "ui.announcements.ability_pending"
+        or (remaining > 0 and "ui.announcements.ability_cooldown" or "ui.announcements.ability_ready")
+    SendChatMessage(AltCD.PREFIX .. SarychUI:T(key, link, owner, ceil(remaining)), AltCD.GetChatChannel())
 end
 
 function SarychUI.modules.focus_assignment:StartFocusScanner()

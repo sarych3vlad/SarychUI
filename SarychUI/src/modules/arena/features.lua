@@ -1,4 +1,3 @@
-local module = SarychUI.modules.arena
 -- Runtime owned by arena; legacy tools profile keys are preserved.
 local moduleName = "tools"
 local S = {}

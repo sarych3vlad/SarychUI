@@ -2,7 +2,6 @@ local SUI = SarychUI
 local T = SUI.OptionsTheme
 -- Details Cooltip Preset(2)-like floating tooltip (own frame, not GameTooltip).
 -- Textures are vendored under SarychUI/media/cooltip so Details is not required.
-local COOLTIP_BG_TEX = (T.textures and T.textures.cooltipBg) or "Interface\\AddOns\\SarychUI\\media\\cooltip\\background"
 local COOLTIP_BG = T.colors.tooltipBg
 local COOLTIP_BORDER = T.colors.border
 local COOLTIP_ORANGE = T.colors.tooltipText
@@ -62,7 +61,6 @@ local function ShowCooltip(anchor, lines)
 	for _, fs in pairs(f.lines) do
 		fs:Hide()
 	end
-	local y = -COOLTIP_PAD
 	local maxW = math.max(1, UIParent:GetWidth() - COOLTIP_PAD * 2)
 	local contentWidth = 0
 	local count = 0
@@ -93,19 +91,21 @@ local function ShowCooltip(anchor, lines)
 				f.lines[count] = fs
 			end
 			fs:SetFont(f.fontPath or "Fonts\\FRIZQT__.TTF", 12, "")
+			fs._suiNoWrap = type(line) == "table" and line.noWrap == true
 			fs:SetTextColor(r, g, b, 1)
 			fs:ClearAllPoints()
             fs:SetWidth(0)
             fs:SetHeight(0)
+            -- Measure natural text width without wrapping against the frame's
+            -- initial/previous width. Final layout happens after sizing it.
+            fs:SetWordWrap(false)
+            fs:SetNonSpaceWrap(false)
             fs:SetText(text)
-            local width = math.min(maxW, math.ceil(fs:GetStringWidth()))
+            local naturalWidth = math.ceil(fs:GetStringWidth())
+            -- Explicit single-line hints must fit in full, including a small
+            -- margin for font rasterization at fractional UI scales.
+            local width = fs._suiNoWrap and (naturalWidth + 8) or math.min(maxW, naturalWidth + 2)
             contentWidth = math.max(contentWidth, width)
-            fs:SetWidth(math.max(1, width))
-			fs:ClearAllPoints()
-			fs:SetPoint("TOPLEFT", f, "TOPLEFT", COOLTIP_PAD, y)
-			fs:Show()
-			local h = fs:GetStringHeight() or COOLTIP_LINE_H
-			y = y - h - 4
 		end
 	end
 	if count == 0 then
@@ -113,6 +113,17 @@ local function ShowCooltip(anchor, lines)
 		return
 	end
 	f:SetWidth(contentWidth + COOLTIP_PAD * 2)
+	local y = -COOLTIP_PAD
+	for i = 1, count do
+		local fs = f.lines[i]
+		fs:SetWidth(math.max(1, contentWidth))
+		fs:SetWordWrap(not fs._suiNoWrap)
+		fs:SetNonSpaceWrap(not fs._suiNoWrap)
+		fs:SetPoint("TOPLEFT", f, "TOPLEFT", COOLTIP_PAD, y)
+		fs:Show()
+		local h = fs:GetStringHeight() or COOLTIP_LINE_H
+		y = y - h - 4
+	end
 	f:SetHeight(math.ceil(-y + COOLTIP_PAD - 4))
 	f:ClearAllPoints()
 	FollowCursor(f)
@@ -126,7 +137,8 @@ SUI.OptionsTooltip = { Show = ShowCooltip, Hide = HideCooltip }
 -- A checkbox and its label share one cursor-following tooltip.
 function SUI.OptionsTooltip.BindCheckbox(row)
     local function Enter()
-          local text = row._suiFullLabel or row.label:GetText()
+        local text = row._suiTooltip and row._suiTooltip()
+        text = text or row._suiFullLabel or row.label:GetText()
         if text and text ~= "" then
             ShowCooltip(row, {text})
             SUI.OptionsTooltip.owner = row

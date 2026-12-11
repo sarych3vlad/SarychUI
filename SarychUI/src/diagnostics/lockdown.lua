@@ -1,12 +1,16 @@
--- Optional diagnostics for protected functions tainted/blocked in combat.
--- Controlled by SUI -> System or /slockdown on|off.
+-- Automatic reports require a native error window. Routine blocked actions and
+-- intercepted Lua errors are reported only with explicit additional diagnostics.
 
 local PREFIX = "|cffff8800[SUI Lockdown]|r"
 _G.SarychUI_DebugLockdown = false
 
-local lastKey
-local lastTime = 0
-local lastCount = 0
+local REPEAT_SECONDS, MAX_RECENT = 10, 32
+local recent, recentOrder, recentIndex = {}, {}, 0
+local reportNumber, reporting = 0, false
+-- Temporary investigation: catch combat reload blocks before profile opt-in loads.
+local COMBAT_RELOAD_TRACE = true
+local reloadTraceStarted = GetTime and GetTime() or 0
+local reloadPhase, lastLoadedAddon = "loading", nil
 
 local function GetSystemConfig(create)
 	local profile = SarychUI and SarychUI.db and SarychUI.db.profile
@@ -30,11 +34,6 @@ local function SetEnabled(enabled)
 	local system = GetSystemConfig(true)
 	if system then
 		system.lockdownErrorSearch = enabled
-	end
-	if not enabled then
-		lastKey = nil
-		lastTime = 0
-		lastCount = 0
 	end
 	if RefreshRuntime then RefreshRuntime(enabled) end
 	return enabled
@@ -64,136 +63,328 @@ local function Chat(msg)
 	end
 end
 
-local function PrintStack(skip)
-	if not debugstack then
-		return
-	end
-	local stack = debugstack(skip or 3, 10, 2)
-	if type(stack) ~= "string" or stack == "" then
-		return
-	end
-	Chat(PREFIX .. " стек:")
-	local n = 0
-	for line in string.gmatch(stack, "[^\n]+") do
-		n = n + 1
-		if n > 10 then
-			break
-		end
-		Chat("|cffaaaaaa  " .. line .. "|r")
-	end
+-- Optional client APIs may be absent or replaced by another addon.
+local function Call(fn, ...)
+    if type(fn) ~= "function" then return end
+    local ok, a, b, c, d = pcall(fn, ...)
+    if ok then return a, b, c, d end
 end
 
--- The forbidden-action stack shows where protected execution stopped, not
--- where its taint first entered. Inspect the globals and the clicked action
--- button separately so the next report can identify which path is dirty.
-local function PrintSecuritySnapshot()
-	if type(issecurevariable) ~= "function" then return end
-
-	local function Check(object, field, label)
-		if not object then return false end
-		local ok, secure, source = pcall(issecurevariable, object, field)
-		if ok and secure == false then
-			Chat(PREFIX .. " taint " .. label .. " = " .. tostring(source or "?"))
-			return true
-		end
-		return false
-	end
-
-	local dirty = false
-	for _, name in ipairs({
-		"CreateFrame", "UseAction", "CastSpellByName", "ActionButton_CalculateAction",
-		"ChatEdit_SendText", "ChatEdit_ParseText", "SecureCmdOptionParse",
-		"GetItemInfo", "GetMacroInfo", "MacroFrame_SaveMacro",
-		"GetActionInfo", "MacroEditBox", "SecureCmdList",
-	}) do
-		if Check(_G, name, name) then dirty = true end
-	end
-	if Check(_G.SecureCmdList, "CASTSEQUENCE", "SecureCmdList.CASTSEQUENCE") then dirty = true end
-	if Check(_G.SecureCmdList, "CAST", "SecureCmdList.CAST") then dirty = true end
-	local macroEditBox = _G.MacroEditBox
-	if macroEditBox then
-		for _, field in ipairs({ "SetText", "GetText", "SetAttribute", "GetAttribute" }) do
-			if Check(macroEditBox, field, "MacroEditBox." .. field) then dirty = true end
-		end
-	end
-
-	local focus = GetMouseFocus and GetMouseFocus()
-	if focus then
-		local name = focus.GetName and focus:GetName() or "<без имени>"
-		Chat(PREFIX .. " под курсором: " .. tostring(name))
-	end
-
-	local prefixes = {
-		"ActionButton", "MultiBarBottomLeftButton", "MultiBarBottomRightButton",
-		"MultiBarLeftButton", "MultiBarRightButton", "BonusActionButton",
-	}
-	local shown = 0
-	for _, prefix in ipairs(prefixes) do
-		for i = 1, 12 do
-			local name = prefix .. i
-			local button = _G[name]
-			if button then
-				for _, field in ipairs({
-					"action", "buttonType", "isBonus", "alwaysBonus",
-					"SetNormalTexture", "eventsRegistered", "rangeTimer",
-					"feedback_action", "UpdateTooltip",
-				}) do
-					local ok, secure, source = pcall(issecurevariable, button, field)
-					if ok and secure == false then
-						dirty = true
-						if shown < 12 then
-							Chat(PREFIX .. " taint " .. name .. "." .. field .. " = " .. tostring(source or "?"))
-							shown = shown + 1
-						end
-					end
-				end
-			end
-		end
-	end
-	if shown == 12 then Chat(PREFIX .. " показаны первые 12 заражённых полей кнопок") end
-	if not dirty then Chat(PREFIX .. " проверенные глобальные функции и поля кнопок чисты") end
+local function Text(value)
+    if value == nil then return "?" end
+    return (tostring(value):sub(1, 500):gsub("[\r\n]", " "):gsub("|", "||"))
 end
 
-local function PrintLockdown(source, addon, func, extra)
-	if not IsEnabled() then
-		return
-	end
-
-	local key = tostring(source) .. "|" .. tostring(addon) .. "|" .. tostring(func)
-	local now = GetTime and GetTime() or 0
-	if key == lastKey and (now - lastTime) < 0.75 then
-		lastCount = lastCount + 1
-		return
-	end
-	if lastCount > 0 and lastKey then
-		Chat(string.format("%s повтор предыдущего: ещё %d раз", PREFIX, lastCount))
-	end
-	lastKey = key
-	lastTime = now
-	lastCount = 0
-
-	Chat(string.format(
-		"%s %s | аддон=|cffffffff%s|r | функция=|cffff3333%s|r | бой=%s lockdown=%s",
-		PREFIX,
-		tostring(source),
-		tostring(addon or "?"),
-		tostring(func or "?"),
-		(UnitAffectingCombat and UnitAffectingCombat("player")) and "да" or "нет",
-		(InCombatLockdown and InCombatLockdown()) and "да" or "нет"
-	))
-	if extra and extra ~= "" then
-		Chat(PREFIX .. " " .. extra)
-	end
-	PrintStack(4)
-	if source == "ADDON_ACTION_FORBIDDEN" and func == "CastSpellByName()" then
-		PrintSecuritySnapshot()
-	end
+local function IsCombatReloadTrace()
+    local elapsed = (Call(GetTime) or 0) - reloadTraceStarted
+    return COMBAT_RELOAD_TRACE and elapsed >= 0 and elapsed <= 30
+        and (Call(InCombatLockdown) or Call(UnitAffectingCombat, "player"))
 end
 
-local watcher, popupHooked, originalErrorHandler, diagnosticErrorHandler
+local function Flag(value)
+    if value == nil then return "?" end
+    return value and "да" or "нет"
+end
+
+local function IsSecurityError(message)
+    if type(message) ~= "string" then return false end
+    local lower = (strlower or string.lower)(message)
+    return lower:find("protected", 1, true) or lower:find("forbidden", 1, true)
+        or lower:find("заблокир", 1, true) or lower:find("защищен", 1, true)
+        or (lower:find("sarychui", 1, true) and lower:find("action", 1, true))
+end
+
+local function PrintStack(stack, luaError)
+    if type(stack) ~= "string" or stack == "" then
+        Chat(PREFIX .. " стек недоступен")
+        return
+    end
+    Chat(PREFIX .. (luaError and " стек в момент Lua-ошибки:" or " стек в момент блокировки:"))
+    local n = 0
+    for line in string.gmatch(stack, "[^\n]+") do
+        n = n + 1
+        if n > (luaError and 32 or 12) then break end
+        Chat("|cffaaaaaa  " .. Text(line) .. "|r")
+    end
+end
+
+-- Read-only, bounded snapshot. Recorded writers are clues, not proof of the
+-- original taint source; an event stack cannot reconstruct prior writes.
+local function IsVehicleReport(func, stack)
+    -- The client reports the callback name, not the animated frame/method.
+    if type(stack) == "string" and stack:find("AnimationSystem.lua:", 1, true) then return true end
+    if type(func) ~= "string" then return false end
+    for _, name in ipairs({ "MainMenu", "Possess", "Shapeshift", "Vehicle", "MultiBar" }) do
+        if func:find(name, 1, true) then return true end
+    end
+    return false
+end
+
+local function PrintSecuritySnapshot(func, stack)
+    local focus = Call(GetMouseFocus)
+    local parent = focus and Call(focus.GetParent, focus)
+    Chat(PREFIX .. " под курсором=" .. Text(focus and Call(focus.GetName, focus))
+        .. " | родитель=" .. Text(parent and Call(parent.GetName, parent)))
+    if type(issecurevariable) ~= "function" then
+        Chat(PREFIX .. " снимок taint недоступен: нет issecurevariable")
+        return
+    end
+
+    local shown, failed, checked = 0, 0, {}
+    local function Check(object, field, label)
+        if not object or shown >= 8 then return end
+        local fields = checked[object]
+        if fields and fields[field] then return end
+        if not fields then fields = {}; checked[object] = fields end
+        fields[field] = true
+        local ok, secure, writer = pcall(issecurevariable, object, field)
+        if not ok then failed = failed + 1
+        elseif secure == false then
+            shown = shown + 1
+            Chat(PREFIX .. " taint " .. Text(label) .. " <- " .. Text(writer))
+        end
+    end
+    local function CheckFrame(frame, label)
+        if not frame then return end
+        for _, field in ipairs({ "Show", "Hide", "SetPoint", "SetParent", "SetAttribute",
+            "action", "buttonType", "isBonus", "alwaysBonus", "eventsRegistered",
+            "rangeTimer", "feedback_action", "UpdateTooltip", "SetNormalTexture" }) do
+            Check(frame, field, label .. "." .. field)
+        end
+    end
+
+    if IsVehicleReport(func, stack) then
+        -- These inputs precede the blocked Show/SetPoint in the native vehicle
+        -- transition. Inspect them before unrelated buttons exhaust the budget.
+        for _, name in ipairs({ "SHOW_MULTI_ACTIONBAR_1", "SHOW_MULTI_ACTIONBAR_2",
+            "SHOW_MULTI_ACTIONBAR_3", "SHOW_MULTI_ACTIONBAR_4", "ALWAYS_SHOW_MULTIBARS" }) do
+            Check(_G, name, name)
+        end
+        for _, name in ipairs({ "MainMenuBar", "VehicleMenuBar", "MultiBarRight", "VehicleSeatIndicator", "PlayerFrame", "PetFrame" }) do
+            Check(_G, name, name)
+            local frame = _G[name]
+            for _, field in ipairs({ "state", "busy", "animComplete", "skin", "animating",
+                "animStartTime", "animReverse", "animPostFunc", "ignoreFramePositionManager",
+                "inSeat", "inSequence", "animFinished", "unit" }) do
+                Check(frame, field, name .. "." .. field)
+            end
+        end
+        for _, name in ipairs({ "MainMenuBar_OnEvent", "MainMenuBar_UpdateArt",
+            "MainMenuBar_ToVehicleArt", "MainMenuBar_ToPlayerArt", "MainMenuBar_AnimFinished",
+            "PlayerFrame_AnimateOut", "PlayerFrame_AnimFinished", "PlayerFrame_UpdateArt",
+            "PlayerFrame_SequenceFinished", "PlayerFrame_ToVehicleArt", "PlayerFrame_ToPlayerArt",
+            "SetUpAnimation", "PossessBar_Update", "ShowBonusActionBar", "HideBonusActionBar",
+            "MultiActionBar_Update", "VehicleMenuBar_SetSkin", "UIParent_ManageFramePositions" }) do
+            Check(_G, name, name)
+        end
+        for _, name in ipairs({ "MainMenuBar", "VehicleMenuBar", "MultiBarRight", "VehicleSeatIndicator", "PlayerFrame", "PetFrame" }) do
+            CheckFrame(_G[name], name)
+        end
+    end
+
+    if type(func) == "string" then
+        local objectName, method = func:match("^([%a_][%w_]*)[:%.]([%a_][%w_]*)")
+        if objectName then
+            local object = _G[objectName]
+            Check(_G, objectName, objectName)
+            if type(object) == "table" then
+                Check(object, method, objectName .. "." .. method)
+                CheckFrame(object, objectName)
+            end
+        else
+            local name = func:match("^([%a_][%w_]*)")
+            if name then Check(_G, name, name) end
+        end
+    end
+    CheckFrame(focus, "mouseFocus")
+    if parent ~= focus then CheckFrame(parent, "mouseFocus.parent") end
+    for _, name in ipairs({ "CreateFrame", "UseAction", "CastSpellByName",
+        "ActionButton_CalculateAction", "ChatEdit_SendText", "ChatEdit_ParseText",
+        "SecureCmdOptionParse", "GetItemInfo", "GetMacroInfo", "MacroFrame_SaveMacro",
+        "GetActionInfo", "MacroEditBox", "SecureCmdList" }) do
+        Check(_G, name, name)
+    end
+    Check(_G.SecureCmdList, "CASTSEQUENCE", "SecureCmdList.CASTSEQUENCE")
+    Check(_G.SecureCmdList, "CAST", "SecureCmdList.CAST")
+    for _, field in ipairs({ "SetText", "GetText", "SetAttribute", "GetAttribute" }) do
+        Check(_G.MacroEditBox, field, "MacroEditBox." .. field)
+    end
+    -- Keyboard actions need not belong to the frame under the mouse.
+    for _, prefix in ipairs({ "ActionButton", "MultiBarBottomLeftButton", "MultiBarBottomRightButton",
+        "MultiBarLeftButton", "MultiBarRightButton", "BonusActionButton" }) do
+        for i = 1, 12 do
+            if shown >= 8 then break end
+            CheckFrame(_G[prefix .. i], prefix .. i)
+        end
+    end
+    if shown >= 8 then
+        Chat(PREFIX .. " снимок ограничен первыми 8 заражёнными полями")
+    elseif shown == 0 then
+        Chat(PREFIX .. " в проверенных полях taint не обнаружен; это не исключает заражение других данных")
+    end
+    if failed > 0 then Chat(PREFIX .. " недоступных проверок полей: " .. failed) end
+end
+
+local function PrintLockdown(source, addon, func, stack, now, repeats)
+    if IsCombatReloadTrace() then
+        Chat(PREFIX .. " временная диагностика combat-reload | этап=" .. Text(reloadPhase)
+            .. " | последний ADDON_LOADED=" .. Text(lastLoadedAddon)
+            .. " | после загрузки=" .. Text(now - reloadTraceStarted) .. " сек.")
+    end
+    local luaError = source == "LuaError"
+    local security = not luaError or IsSecurityError(func)
+    reportNumber = reportNumber + 1
+    Chat(string.format("%s #%d %s | аддон по данным клиента=%s | %s=%s",
+        PREFIX, reportNumber, Text(source), Text(addon), luaError and "ошибка" or "функция", Text(func)))
+    local version, build = Call(GetBuildInfo)
+    local _, instanceType = Call(IsInInstance)
+    Chat(string.format("%s SUI=%s diag=6 | клиент=%s/%s | locale=%s | t=%.1f | бой=%s lockdown=%s | зона=%s",
+        PREFIX, Text(Call(GetAddOnMetadata, "SarychUI", "Version")), Text(version), Text(build),
+        Text(Call(GetLocale)), now, Flag(Call(UnitAffectingCombat, "player")),
+        Flag(Call(InCombatLockdown)), Text(instanceType)))
+    if security and IsVehicleReport(func, stack) then
+        Chat(PREFIX .. " транспорт: vehicleUI=" .. Flag(Call(UnitHasVehicleUI, "player"))
+            .. " inVehicle=" .. Flag(Call(UnitInVehicle, "player"))
+            .. " vehicleUnit=" .. Flag(Call(UnitExists, "vehicle"))
+            .. " | raid=" .. Text(Call(GetNumRaidMembers))
+            .. " party=" .. Text(Call(GetNumPartyMembers)))
+        -- Snapshot only; never hook or replay the shared native animation loop.
+        for _, name in ipairs({ "MainMenuBar", "VehicleMenuBar", "MultiBarRight", "PlayerFrame", "PetFrame" }) do
+            local frame = _G[name]
+            if frame then
+                Chat(PREFIX .. " анимация " .. name .. " shown=" .. Flag(Call(frame.IsShown, frame))
+                    .. " state=" .. Text(frame.state) .. " animating=" .. Flag(frame.animating)
+                    .. " busy=" .. Flag(frame.busy) .. " complete=" .. Flag(frame.animComplete)
+                    .. " sequence=" .. Flag(frame.inSequence) .. " finished=" .. Flag(frame.animFinished)
+                    .. " inSeat=" .. Flag(frame.inSeat) .. " unit=" .. Text(frame.unit))
+            end
+        end
+    end
+    if addon and addon ~= "SarychUI" then
+        local addonVersion = Call(GetAddOnMetadata, addon, "Version")
+        if addonVersion then Chat(PREFIX .. " версия " .. Text(addon) .. "=" .. Text(addonVersion)) end
+    end
+    if repeats > 0 then Chat(PREFIX .. " пропущено одинаковых повторов: " .. repeats) end
+    PrintStack(stack, luaError)
+    if security then
+        PrintSecuritySnapshot(func, stack)
+        Chat(PREFIX .. " конец отчёта #" .. reportNumber
+            .. "; имя аддона и снимок не доказывают первоисточник taint. Пришлите отчёт целиком.")
+    else
+        Chat(PREFIX .. " Lua-ошибка сама по себе не означает блокировку защищённого действия или taint")
+        if type(func) == "string" and func:find('[string "?"]', 1, true) then
+            Chat(PREFIX .. " клиент не указал имя Lua-фрагмента; источник по этому имени определить нельзя")
+        end
+        Chat(PREFIX .. " конец отчёта #" .. reportNumber .. "; пришлите отчёт целиком и действия перед ошибкой")
+    end
+end
+
+local function Report(source, addon, func, automatic)
+    if reporting or (not automatic and not IsEnabled()) then return end
+    local now = Call(GetTime) or 0
+    local key = tostring(source) .. "|" .. tostring(addon) .. "|" .. tostring(func)
+    local previous = recent[key]
+    if previous and now >= previous.time and now - previous.time < REPEAT_SECONDS then
+        previous.repeats = previous.repeats + 1
+        return
+    end
+    local repeats = previous and previous.repeats or 0
+    if not previous then
+        recentIndex = recentIndex % MAX_RECENT + 1
+        local expired = recentOrder[recentIndex]
+        if expired then recent[expired] = nil end
+        recentOrder[recentIndex] = key
+        previous = {}
+        recent[key] = previous
+    end
+    previous.time, previous.repeats = now, 0
+    reporting = true
+    -- Capture synchronously, before the protected pcall used to print details.
+    local luaError = source == "LuaError"
+    local stack = Call(debugstack, 3, luaError and 24 or 12, luaError and 8 or 4)
+    local ok, err = pcall(PrintLockdown, source, addon, func, stack, now, repeats)
+    if not ok then pcall(Chat, PREFIX .. " часть отчёта недоступна: " .. Text(err)) end
+    reporting = false
+end
+
+local function ScriptErrorsEnabled()
+    local enabled = Call(GetCVarBool, "scriptErrors")
+    if enabled ~= nil then return enabled == true or enabled == 1 end
+    return Call(GetCVar, "scriptErrors") == "1"
+end
+
+local function ReportVisibleLuaError(message, keepHidden)
+    if keepHidden or type(message) ~= "string" or not ScriptErrorsEnabled() then return end
+    if ScriptErrorsFrame and Call(ScriptErrorsFrame.IsShown, ScriptErrorsFrame) then
+        Report("LuaError", nil, message, true)
+    end
+end
+
+local scriptErrorsHooked, basicErrorsHooked, scriptErrorsUpdateGuarded
+local function GuardNativeErrorLocals()
+    if scriptErrorsUpdateGuarded or type(ScriptErrorsFrame_Update) ~= "function" then return end
+    local update = ScriptErrorsFrame_Update
+    -- On some 3.3.5 clients debuglocals() returns nil. Blizzard passes that
+    -- value to %s, then tries to display the resulting formatting error in
+    -- the same window until the C stack overflows. A post-hook is too late.
+    -- Repair only the selected record; preserve native rendering and dispatch.
+    ScriptErrorsFrame_Update = function(...)
+        local frame = _G.ScriptErrorsFrame
+        if frame and type(frame.order) == "table" and type(frame.locals) == "table" then
+            local index = frame.index
+            if not index or not frame.order[index] then index = #frame.order end
+            if index > 0 and frame.locals[index] == nil then frame.locals[index] = "" end
+        end
+        return update(...)
+    end
+    scriptErrorsUpdateGuarded = true
+end
+
+local function InstallNativeErrorHooks()
+    GuardNativeErrorLocals()
+    if type(hooksecurefunc) ~= "function" then return end
+    if not scriptErrorsHooked and type(ScriptErrorsFrame_OnError) == "function" then
+        hooksecurefunc("ScriptErrorsFrame_OnError", ReportVisibleLuaError)
+        scriptErrorsHooked = true
+    end
+    if not basicErrorsHooked and type(_ERRORMESSAGE) == "function" then
+        -- The fallback frame is also used by message(), which is not a Lua error.
+        -- Observe the native error handler rather than every OnShow of that frame.
+        hooksecurefunc("_ERRORMESSAGE", function(message)
+            if type(message) == "string" and ScriptErrorsEnabled()
+                and BasicScriptErrors and Call(BasicScriptErrors.IsShown, BasicScriptErrors)
+                and BasicScriptErrorsText and Call(BasicScriptErrorsText.GetText, BasicScriptErrorsText) == message then
+                Report("LuaError", nil, message, true)
+            end
+        end)
+        basicErrorsHooked = true
+    end
+end
+
+-- Observe native dispatch without enabling scriptErrors or changing protected UI.
+local watcher = CreateFrame("Frame")
+watcher:RegisterEvent("ADDON_ACTION_FORBIDDEN")
+watcher:RegisterEvent("ADDON_ACTION_BLOCKED")
+watcher:RegisterEvent("ADDON_LOADED")
+watcher:RegisterEvent("PLAYER_LOGIN")
+watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
+watcher:SetScript("OnEvent", function(_, event, addon, func)
+    if event == "ADDON_LOADED" then
+        lastLoadedAddon = addon
+        if addon == "Blizzard_DebugTools" then InstallNativeErrorHooks() end
+    elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+        reloadPhase = event
+    elseif event == "ADDON_ACTION_FORBIDDEN" or event == "ADDON_ACTION_BLOCKED" then
+        -- UIParent handles these first: only FORBIDDEN opens the addon popup.
+        local popup = event == "ADDON_ACTION_FORBIDDEN" and Call(StaticPopup_Visible, event)
+        Report(event, addon, func, popup or IsCombatReloadTrace())
+    end
+end)
+InstallNativeErrorHooks()
+
+local originalErrorHandler, diagnosticErrorHandler
 RefreshRuntime = function(enabled)
     if not enabled then
-        if watcher then watcher:UnregisterAllEvents() end
         if diagnosticErrorHandler and geterrorhandler and seterrorhandler
             and geterrorhandler() == diagnosticErrorHandler then
             seterrorhandler(originalErrorHandler)
@@ -201,34 +392,18 @@ RefreshRuntime = function(enabled)
         end
         return
     end
-    if not watcher then
-        watcher = CreateFrame("Frame")
-        watcher:SetScript("OnEvent", function(_, event, addon, func)
-            PrintLockdown(event, addon, func)
-        end)
-    end
-    watcher:RegisterEvent("ADDON_ACTION_FORBIDDEN")
-    watcher:RegisterEvent("ADDON_ACTION_BLOCKED")
-    if not popupHooked and type(StaticPopup_Show) == "function" and hooksecurefunc then
-        popupHooked = true
-        hooksecurefunc("StaticPopup_Show", function(which, text1, text2, data)
-            if IsEnabled() and (which == "ADDON_ACTION_FORBIDDEN" or which == "ADDON_ACTION_BLOCKED") then
-                PrintLockdown("StaticPopup." .. tostring(which), text1, data or text2)
-            end
-        end)
-    end
     if not diagnosticErrorHandler and geterrorhandler and seterrorhandler then
-        originalErrorHandler = geterrorhandler()
+        -- Capture the predecessor in this closure. Later toggles must not make
+        -- another addon's chained handler call itself through a mutable upvalue.
+        local previous = geterrorhandler()
+        originalErrorHandler = previous
         diagnosticErrorHandler = function(msg)
-            if IsEnabled() and type(msg) == "string" then
-                local lower = strlower(msg)
-                if lower:find("protected", 1, true) or lower:find("forbidden", 1, true)
-                    or lower:find("заблокир", 1, true) or lower:find("защищен", 1, true)
-                    or (lower:find("sarychui", 1, true) and lower:find("action", 1, true)) then
-                    PrintLockdown("errorhandler", "SarychUI", msg)
+            if IsEnabled() and not reporting and type(msg) == "string" then
+                if IsSecurityError(msg) then
+                    Report("LuaError", nil, msg)
                 end
             end
-            if originalErrorHandler then return originalErrorHandler(msg) end
+            if previous then return previous(msg) end
         end
         seterrorhandler(diagnosticErrorHandler)
     end
@@ -236,12 +411,13 @@ end
 
 SLASH_SARYCHUILOCKDOWN1 = "/slockdown"
 SlashCmdList["SARYCHUILOCKDOWN"] = function(msg)
-	msg = strlower(msg or "")
-	if msg == "off" then
-		SetEnabled(false)
-		Chat(PREFIX .. " выключен")
-	else
-		SetEnabled(true)
-		Chat(PREFIX .. " включен: в бою повтори действие. Выключить: /slockdown off")
-	end
+    msg = (strlower or string.lower)(msg or "")
+    if msg == "off" then
+        COMBAT_RELOAD_TRACE = false
+        SetEnabled(false)
+        Chat(PREFIX .. " дополнительная диагностика выключена; автоматический отчёт только при штатном окне ошибки")
+    else
+        SetEnabled(true)
+        Chat(PREFIX .. " дополнительная диагностика включена. Выключить: /slockdown off")
+    end
 end

@@ -1,9 +1,9 @@
-﻿## Interface: 30300
+## Interface: 30300
 ## Title: |cFFFFFFFFSarych|rUI
 ## Notes: Complete UI for WotLK 3.3.5
 ## Notes-ruRU: Комплексный интерфейс для WotLK 3.3.5
 ## Author: Сарыч
-## Version: 1.4.4a
+## Version: 1.5.0
 ## SavedVariables: SarychUIFlightTimeDB, SarychUIDB, CompactRaidFrameDB, InternalCooldownsDB, BagnonForeverDB, BigDebuffsDB, OmniBarDB, LootClickerDB, LootHistoryDB, MapsterDB, SarychUIElvNamePlatesDB, SarychUIElvNamePlatesPrivateDB, SarychUIElvBagsDB, SarychUIElvBagsPrivateDB, TrufiGCDGlSave, Postal3DB, PurgeatoryDB, AUCTIONATOR_SAVEDVARS, AUCTIONATOR_PRICING_HISTORY, AUCTIONATOR_SHOPPING_LISTS, AUCTIONATOR_PRICE_DATABASE, AUCTIONATOR_MEAN_PRICE_DATABASE, AUCTIONATOR_LAST_SCAN_TIME, AUCTIONATOR_TOONS, AUCTIONATOR_STACKING_PREFS, AUCTIONATOR_SCAN_MINLEVEL, RaidRoll_DB, RaidRoll_DBPC, TalentedDB
 ## SavedVariablesPerCharacter: SnowfallKeyPressSV, TrufiGCDChSave, AUCTIONATOR_SHOW_ST_PRICE, AUCTIONATOR_ENABLE_ALT, AUCTIONATOR_OPEN_FIRST, AUCTIONATOR_OPEN_BUY, AUCTIONATOR_OPEN_ALL_BAGS, AUCTIONATOR_DEF_DURATION, AUCTIONATOR_SHOW_TIPS, AUCTIONATOR_V_TIPS, AUCTIONATOR_A_TIPS, AUCTIONATOR_D_TIPS, AUCTIONATOR_SHIFT_TIPS, AUCTIONATOR_DE_DETAILS_TIPS, AUCTIONATOR_DEFTAB, AUCTIONATOR_CHARACTER_RECENTS, BASpammerDB, RR_Accept_All_Rolls, RR_Track_Unannounced_Rolls, RR_Roll_Tracking_Enabled, RR_AllowExtraRolls, RR_Show_Ranks, RR_RankPriority, RR_ExtraWidth, RR_ShowGroupNumber, RR_RollFrameHeight
 
@@ -20,17 +20,28 @@ src\vendor\libraries\unitframelayers-libs.xml
 
 # Core
 src\foundation\lifecycle\init.lua
+src\foundation\frameworks\inspection\core.lua
+src\foundation\frameworks\actionbars\native_visibility.lua
 src\foundation\frameworks\addons\grouping.lua
 src\options\pool.lua
 src\foundation\compatibility\widgets.lua
 src\foundation\frameworks\visuals\animation.lua
 src\foundation\frameworks\visuals\smoothing.lua
 src\foundation\frameworks\visuals\texture_color.lua
+src\foundation\frameworks\visuals\window_chrome.lua
+src\foundation\frameworks\visuals\scroll_input.lua
 src\foundation\frameworks\visuals\icon_geometry.lua
+src\foundation\frameworks\visuals\media_redirect.lua
 src\foundation\frameworks\visuals\texture_cooldown.lua
+src\foundation\frameworks\visuals\circle_cooldown\CircleCooldownTemplate.xml
 src\foundation\frameworks\visuals\region_geometry.lua
+src\foundation\frameworks\visuals\resource_icons.lua
+src\foundation\frameworks\visuals\combo_points.lua
+src\foundation\frameworks\visuals\timing_bars.lua
 src\foundation\frameworks\visuals\font_scale.lua
+src\foundation\frameworks\visuals\floating_text.lua
 src\foundation\frameworks\numbers\format.lua
+src\foundation\frameworks\economy\gold.lua
 src\foundation\frameworks\combatlog\core.lua
 src\foundation\data\registry.lua
 src\foundation\data\aura_tracking.lua
@@ -42,17 +53,22 @@ src\foundation\data\diminishings.lua
 src\foundation\data\party_abilities.lua
 src\foundation\data\enemy_abilities.lua
 src\foundation\data\arena_trinkets.lua
+src\foundation\frameworks\arena\trinket_art.lua
 src\foundation\data\internal_cooldowns.lua
 src\vendor\libraries\DRList-1.0\Spells.lua
 src\vendor\libraries\LibInternalCooldowns-1.1\Data.lua
 src\diagnostics\lockdown.lua
 src\foundation\services\format_money.lua
+src\foundation\frameworks\profiles\data.lua
 src\foundation\configuration\profile.lua
 src\foundation\configuration\transfer\transfer_encode.lua
+src\foundation\configuration\profile_transfer.lua
 src\foundation\configuration\transfer\transfer_data.lua
 src\foundation\configuration\transfer\transfer.lua
 src\foundation\configuration\transfer\transfer_equip.lua
-src\foundation\configuration\transfer\transfer_presets.lua
+src\foundation\configuration\transfer\transfer_profiles.lua
+src\foundation\frameworks\native\api.lua
+src\foundation\frameworks\nameplates\provider.lua
 src\foundation\compatibility\client\compatibility.lua
 
 src\foundation\services\update_scheduler.lua
@@ -60,10 +76,13 @@ src\foundation\compatibility\client\carbonite_detect.lua
 src\foundation\compatibility\client\channel_frame_fix.lua
 src\foundation\compatibility\client\chat_channel_state.lua
 src\foundation\compatibility\client\lfd_aura_event_fix.lua
+src\foundation\compatibility\client\bg_chat_filter_fix.lua
 src\foundation\compatibility\client\wcollections_micromenu.lua
 src\foundation\lifecycle\registry.lua
+src\foundation\configuration\presets\Recommended.lua
+src\foundation\configuration\presets\RecommendedChatFilters.lua
+src\foundation\configuration\presets\install.lua
 src\foundation\configuration\defaults.lua
-src\foundation\configuration\presets\Sarych.lua
 src\foundation\lifecycle\coordinator.lua
 src\foundation\services\media.lua
 src\foundation\services\alt_mode.lua
@@ -72,11 +91,14 @@ src\foundation\frameworks\visuals\combat_animations.lua
 src\foundation\services\drag_mode.lua
 src\modules\floating_text\drag_panel.lua
 src\foundation\frameworks\positioning\relative.lua
+src\foundation\frameworks\positioning\screen.lua
 src\foundation\frameworks\positioning\managed.lua
 src\foundation\lifecycle\addons_registry.lua
 src\extensions\registry.lua
 src\extensions\addon_management\module.lua
 src\extensions\internal_cooldowns\module.lua
+src\extensions\infinite_ignore\module.lua
+src\extensions\infinite_ignore\options.lua
 src\extensions\tooltip_control\module.lua
 src\extensions\item_info\module.lua
 src\extensions\modern_features\options.lua
@@ -96,9 +118,16 @@ src\foundation\localization\Apply.lua
 
 # Modules
 src\foundation\frameworks\actionbars\core.lua
+src\foundation\frameworks\actionbars\indication.lua
 src\foundation\frameworks\actionbars\pets.lua
 src\foundation\frameworks\actionbars\layout.lua
+src\foundation\frameworks\actionbars\grid.lua
+src\foundation\frameworks\actionbars\stored_actions.lua
+src\foundation\frameworks\actionbars\spellbook_grid.lua
+src\foundation\frameworks\bindings\core.lua
+src\foundation\frameworks\bindings\ui.lua
 src\modules\action_bars\module.lua
+src\modules\action_bars\appearance.lua
 src\modules\minimap\module.lua
 src\modules\minimap\preview.lua
 src\modules\minimap\visibility.lua
@@ -118,13 +147,16 @@ src\modules\map\groupicons.lua
 src\modules\map\scalehandle.lua
 src\modules\map\button.lua
 src\modules\unit_frames\module.lua
+src\modules\unit_frames\player_vehicle.lua
 src\modules\unit_frames\secondary_positions.lua
 src\modules\unit_frames\status_text.lua
+src\modules\unit_frames\threat_text.lua
 src\modules\unit_frames\specs.lua
 src\modules\unit_frames\portraits.lua
 src\modules\unit_frames\classicon.lua
 src\modules\unit_frames\focus_combo.lua
 src\modules\unit_frames\visibility.lua
+src\modules\unit_frames\sample_preview.lua
 src\modules\unit_frames\preview.lua
 src\modules\unit_frames\pvp_preview.lua
 src\modules\auras\module.lua
@@ -137,28 +169,39 @@ src\modules\chat\databar.lua
 src\modules\chat\meme_pack_v2_data.lua
 src\modules\chat\emotions.lua
 src\modules\chat\class_mentions.lua
+src\modules\chat\edge_layout.lua
 src\modules\chat\appearance.lua
 src\extensions\tooltip_control\chat_preview.lua
 src\modules\chat\spam_filter.lua
 src\modules\chat\chatwheel.lua
 src\modules\chat\visibility.lua
-src\modules\chat\ChatBar.xml
+src\modules\chat\localization.en.lua
+src\modules\chat\localization.ru.lua
+src\modules\chat\ChatBar.lua
 src\extensions\player_resources\module.lua
+src\extensions\player_resources\native.lua
+src\extensions\player_resources\combo.lua
+src\extensions\player_resources\native_runes_atlas.lua
+src\extensions\player_resources\native_runes.lua
 src\extensions\player_resources\plate.lua
 src\extensions\player_resources\plate_prediction.lua
-src\extensions\player_resources\runes.lua
-src\extensions\player_resources\totem_data.lua
-src\extensions\player_resources\totems.lua
+src\extensions\player_resources\native_totems.lua
+src\extensions\player_resources\auras.lua
 src\extensions\player_resources\shield.lua
 src\extensions\player_resources\preview.lua
 src\modules\castbar\module.lua
 src\modules\castbar\ticks.lua
 src\modules\castbar\dragonflight.lua
 src\modules\castbar\latency.lua
+src\vendor\libraries\LibSwingTimer-1.0\LibSwingTimer-1.0.lua
+src\modules\castbar\attack_timers.lua
+src\modules\castbar\preview.lua
 src\foundation\frameworks\cooldowntext\framework.xml
 src\extensions\cc\module.lua
 src\extensions\cc\previews.lua
+src\foundation\frameworks\inventory\stack_split.lua
 src\modules\bags\module.lua
+src\modules\bags\money_tooltip.lua
 src\modules\bags\bag_sort.lua
 src\extensions\tooltip_control\ownership\localization\localization.lua
 src\extensions\tooltip_control\ownership\localization\localization.ru.lua
@@ -181,6 +224,7 @@ src\options\font_outline_values.lua
 src\extensions\loot_management\roll_counts.lua
 src\extensions\loot_management\roll_preview.lua
 src\extensions\interface_style\core.lua
+src\extensions\interface_style\system_media.lua
 src\extensions\interface_style\buttons.lua
 src\extensions\interface_style\frames.lua
 src\extensions\interface_style\auras.lua
@@ -189,6 +233,8 @@ src\extensions\talents\glyphs\EasyGlyph_ItemData.lua
 src\extensions\talents\glyphs\EasyGlyph_ItemIcons.lua
 src\extensions\modern_features\quest_tracker.lua
 src\modules\floating_text\module.lua
+src\modules\unit_outlines\module.lua
+src\foundation\frameworks\worldstate\core.lua
 src\foundation\frameworks\arena\announcements.lua
 src\foundation\frameworks\arena\timing.lua
 src\modules\floating_text\arena_announcements.lua
@@ -197,21 +243,35 @@ src\modules\nameplates\module.lua
 src\modules\nameplates\native_options.lua
 src\foundation\frameworks\nameplates\classic_art.lua
 src\foundation\frameworks\nameplates\visibility.lua
+src\modules\nameplates\layers.lua
+src\modules\nameplates\legion.lua
 src\modules\nameplates\scale.lua
+src\modules\nameplates\icon_scale.lua
 src\foundation\frameworks\spellmodifiers\framework.xml
 src\foundation\frameworks\nameplates\identity.lua
+src\foundation\frameworks\nameplates\native_presentation.lua
+src\foundation\frameworks\nameplates\native_suppression.lua
 src\foundation\frameworks\nameplates\pets.lua
 src\foundation\frameworks\nameplates\pet_lifetimes.lua
 src\modules\nameplates\pet_icons.lua
 src\modules\nameplates\pet_options.lua
 src\foundation\frameworks\nameplates\totems.lua
+src\foundation\frameworks\totems\pulses.lua
 src\foundation\frameworks\totems\tremor.lua
+src\foundation\frameworks\totems\cleansing.lua
 src\foundation\frameworks\totems\icon.lua
 src\modules\nameplates\totems.lua
 src\modules\nameplates\totem_options.lua
 src\foundation\frameworks\nameplates\friendly_classes.lua
 src\modules\nameplates\friendly_names.lua
+src\foundation\frameworks\nameplates\distance_layout.lua
 src\modules\nameplates\distance_preview.lua
+src\foundation\data\nameplate_gcd.lua
+src\modules\nameplates\gcd_tracking.lua
+src\modules\nameplates\gcd.lua
+src\modules\nameplates\gcd_options.lua
+src\modules\nameplates\combo.lua
+src\modules\nameplates\combo_options.lua
 src\modules\plates_auras\configID.lua
 src\modules\plates_auras\elvui_layout.lua
 src\modules\plates_auras\glow.lua
@@ -222,6 +282,7 @@ src\modules\plates_auras\test.lua
 src\modules\plates_auras\layout_preview.lua
 src\foundation\frameworks\unitspecialization\core.lua
 src\modules\arena\module.lua
+src\modules\arena\team_counts.lua
 src\modules\arena\spec_detection.lua
 src\modules\arena\gladius_style.lua
 src\modules\arena\timers.lua
@@ -242,6 +303,9 @@ src\modules\action_bars\panelColor.lua
 src\modules\action_bars\preview.lua
 src\modules\action_bars\bfa.lua
 src\modules\action_bars\central_multilevel.lua
+src\modules\action_bars\free.lua
+src\modules\action_bars\created.lua
+src\modules\action_bars\created_options.lua
 src\modules\action_bars\visibility.lua
 src\modules\action_bars\auxiliary.lua
 
@@ -255,6 +319,9 @@ src\modules\castbar\features.lua
 src\extensions\cc\features.lua
 src\modules\arena\features.lua
 src\modules\floating_text\features.lua
+src\modules\floating_text\purgeatory_style.lua
+src\modules\floating_text\combat_events.lua
+src\modules\floating_text\combat_events_options.lua
 src\extensions\loot_management\roll_options.lua
 src\extensions\modern_features\quest_options.lua
 src\extensions\blizzard_improvements\features_options.lua
@@ -265,6 +332,7 @@ src\extensions\interactions\focus_options.lua
 # Module Options
 src\modules\action_bars\native_options.lua
 src\modules\action_bars\options.lua
+src\modules\action_bars\bindings.lua
 src\modules\minimap\options.lua
 src\modules\map\options.lua
 src\modules\unit_frames\options.lua
@@ -272,10 +340,16 @@ src\modules\auras\options.lua
 src\modules\chat\options.lua
 src\extensions\player_resources\options.lua
 src\modules\castbar\options.lua
+src\modules\castbar\attack_options.lua
 src\extensions\cc\options.lua
 src\modules\bags\options.lua
 src\modules\automation\options.lua
+src\modules\floating_text\native_options.lua
+src\modules\floating_text\text_style.lua
+src\modules\unit_outlines\options.lua
 src\modules\floating_text\options.lua
+src\modules\nameplates\flexible_options.lua
+src\modules\nameplates\legion_options.lua
 src\modules\nameplates\options.lua
 src\modules\plates_auras\options.lua
 src\modules\arena\options.lua
@@ -296,14 +370,20 @@ src\options\tooltip.lua
 src\options\widgets.lua
 src\options\window.lua
 src\options\previews.lua
+src\options\info_target.lua
+src\modules\castbar\attack_preview.lua
 src\options\renderer.lua
 src\options\controller.lua
+src\options\search.lua
 src\options\transfer.lua
+src\options\transfer_profiles.lua
+src\options\system.lua
 src\options\registry.lua
 
 # Shared frame framework
 src\foundation\frameworks\unitframerange\core.lua
 src\foundation\frameworks\unitframelayers\core.lua
+src\foundation\frameworks\unitframelayers\resource_smoothing.lua
 src\foundation\frameworks\unitframelayers\Dependence\BuilderSpenderFrame.xml
 src\foundation\frameworks\unitframelayers\Dependence\GetSpellPowerCost.lua
 src\foundation\frameworks\unitframelayers\Dependence\AnimatedHealthLossMixin.lua
@@ -314,6 +394,7 @@ src\foundation\frameworks\unitframelayers\resource_prediction.lua
 
 # AddOns (from addons folder)
 # RaidRoll (embedded with EPGP and Loot Tracker)
+src\vendor\addons\RaidRoll\preview.lua
 src\vendor\addons\RaidRoll\RaidRoll_EPGP\RaidRoll_EPGP.lua
 src\vendor\addons\RaidRoll\RaidRoll_LootTracker\RaidRoll_LootTracker.lua
 src\vendor\addons\RaidRoll\RaidRoll.xml
@@ -344,12 +425,6 @@ src\extensions\modern_features\spell_alerts\ActionBarFrame.xml
 src\extensions\modern_features\spell_alerts\SpellActivationOverlay.xml
 src\extensions\modern_features\spell_alerts\control.lua
 
-# Purgeatory
-src\vendor\addons\Purgeatory\bootstrap.lua
-src\vendor\addons\Purgeatory\localization.enUS.lua
-src\vendor\addons\Purgeatory\Purgeatory.lua
-src\vendor\addons\Purgeatory\config.lua
-src\vendor\addons\Purgeatory\wrapper.lua
 
 # Equipment information: shared metadata, metrics and score views
 src\extensions\item_info\equipment.lua
@@ -386,7 +461,6 @@ src\extensions\loot_management\history\core.lua
 src\extensions\loot_management\history\control.lua
 
 # BigDebuffs
-src\extensions\aura_tracking\engines\bigdebuffs\CircleCooldownTemplate\CircleCooldownTemplate.xml
 src\extensions\aura_tracking\engines\bigdebuffs\locale\locale.xml
 src\extensions\aura_tracking\engines\bigdebuffs\BigDebuffs.xml
 src\extensions\aura_tracking\engines\bigdebuffs\BigDebuffs.lua
@@ -488,6 +562,7 @@ src\modules\group_frames\engine\CompactRaidFrame\CompactRaidFrames\CompactRaidFr
 src\modules\group_frames\engine\CompactRaidFrame\CompactRaidFrames\CompactRaidFrameManager.xml
 src\modules\group_frames\minimal_player.lua
 src\modules\group_frames\castbar.lua
+src\modules\group_frames\classic.lua
 src\modules\group_frames\preview.lua
 src\modules\group_frames\options.lua
 
@@ -500,6 +575,7 @@ src\extensions\talents\engine\Ui.lua
 src\extensions\talents\engine\Glyphs.lua
 src\extensions\talents\engine\Talented_Skin.lua
 src\extensions\talents\module.lua
+src\extensions\talents\profiles.lua
 
 # On-demand compatibility checks
 

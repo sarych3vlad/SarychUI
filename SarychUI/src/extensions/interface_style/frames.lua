@@ -84,16 +84,16 @@ function Style:TintTexture(region)
 		state = { setter = region.SetVertexColor, color = { r or 1, g or 1, b or 1, a or 1 } }
 		tinted[region] = state
 		region.SetVertexColor = function(tex, r2, g2, b2, a2)
-			state.color = { r2 or 1, g2 or 1, b2 or 1, a2 or 1 }
+			state.color[1], state.color[2], state.color[3], state.color[4] = r2 or 1, g2 or 1, b2 or 1, a2 or 1
 			if Style.enabled then
 				local r, g, b, a = Style.GetColor()
-				return state.setter(tex, r, g, b, (a2 or 1) * a)
+				return SarychUI.Frameworks.SetVertexColorIfChanged(tex, state.setter, r, g, b, (a2 or 1) * a)
 			end
 			return state.setter(tex, r2, g2, b2, a2)
 		end
 	end
 	local r, g, b, a = Style.GetColor()
-	state.setter(region, r, g, b, state.color[4] * a)
+	SarychUI.Frameworks.SetVertexColorIfChanged(region, state.setter, r, g, b, state.color[4] * a)
 end
 
 function Style:ApplyFrames()
@@ -130,11 +130,7 @@ function Style:ApplyFrames()
 		self.frameEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
 		self.frameEvents:RegisterEvent("ADDON_LOADED")
 		self.frameEvents:SetScript("OnEvent", function()
-			if Style.enabled then
-				Style:ApplyFrames()
-				Style:ApplyCompactRaid()
-				Style:ApplyAuras()
-			end
+			Style:QueueLoadedArtwork()
 		end)
 		if hooksecurefunc then
 			for _, name in ipairs({ "CastingBarFrame_OnEvent", "CastingBarFrame_OnShow" }) do
@@ -160,18 +156,21 @@ function Style:StyleCastBarIcon(icon)
 	if not state then
 		state = {}
 		state.border = parent:CreateTexture(nil, "OVERLAY")
+		state.border:SetTexCoord(0, 1, 0, 1)
+		state.border:SetPoint("TOPLEFT", icon, "TOPLEFT", -2, 2)
+		state.border:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 2, -2)
 		castIcons[icon] = state
 	end
 	state.iconCrop = SarychUI.Frameworks.SetIconCrop(icon, state.iconCrop, self:GetCropIcons())
 	local border = state.border
-	border:SetTexture(self:GetTextureMode() == "black" and self.textures.normal
-		or [[Interface\Buttons\UI-Quickslot2]])
-	border:SetTexCoord(0, 1, 0, 1)
-	border:ClearAllPoints()
-	border:SetPoint("TOPLEFT", icon, "TOPLEFT", -2, 2)
-	border:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 2, -2)
-	border:SetVertexColor(self:GetBorderColor())
-	if icon.IsShown and not icon:IsShown() then border:Hide() else border:Show() end
+	-- Cast events only refresh changed artwork. Anchors follow the icon already.
+	if border:GetTexture() ~= self.textures.normal then border:SetTexture(self.textures.normal) end
+	SarychUI.Frameworks.SetVertexColorIfChanged(border, border.SetVertexColor, self:GetBorderColor())
+	if icon.IsShown and not icon:IsShown() then
+		if border:IsShown() then border:Hide() end
+	elseif not border:IsShown() then
+		border:Show()
+	end
 end
 
 local function TintFrameRegions(frame)
@@ -183,10 +182,31 @@ local function TintFrameRegions(frame)
 	end
 end
 
-function Style:ApplyCompactRaid()
-	if not self.enabled or CompactRaidFrameEnabled == false then return end
+local function CompactStyleEnabled()
+	if not Style.enabled or CompactRaidFrameEnabled == false then return false end
 	local addon = SarychUI.addons and SarychUI.addons.CompactRaidFrame
-	if addon and addon.IsRuntimeEnabled and not addon:IsRuntimeEnabled() then return end
+	return not (addon and addon.IsRuntimeEnabled and not addon:IsRuntimeEnabled())
+end
+
+local compactBorders = { "horizTopBorder", "horizBottomBorder", "vertLeftBorder",
+	"vertRightBorder", "horizDivider", "background" }
+local compactAuras = { "buffFrames", "debuffFrames" }
+local function TintCompactUnit(frame)
+	if not frame then return end
+	for _, field in ipairs(compactBorders) do Style:TintTexture(frame[field]) end
+	for _, field in ipairs(compactAuras) do
+		if frame[field] then
+			for _, button in ipairs(frame[field]) do Style:StyleAuraButton(button) end
+		end
+	end
+end
+
+function Style:ApplyCompactUnit(frame)
+	if CompactStyleEnabled() then TintCompactUnit(frame) end
+end
+
+function Style:ApplyCompactRaid()
+	if not CompactStyleEnabled() then return end
 	TintFrameRegions(_G.CompactRaidFrameManager)
 	TintFrameRegions(_G.CompactRaidFrameManagerDisplayFrame)
 	TintFrameRegions(_G.CompactRaidFrameContainerBorderFrame)
@@ -200,30 +220,20 @@ function Style:ApplyCompactRaid()
 			if toggle[method] then self:TintTexture(toggle[method](toggle)) end
 		end
 	end
-	local function TintUnit(frame)
-		if not frame then return end
-		for _, field in ipairs({ "horizTopBorder", "horizBottomBorder", "vertLeftBorder",
-			"vertRightBorder", "horizDivider", "background" }) do
-			self:TintTexture(frame[field])
-		end
-		for _, field in ipairs({ "buffFrames", "debuffFrames" }) do
-			if frame[field] then
-				for _, button in ipairs(frame[field]) do self:StyleAuraButton(button) end
-			end
-		end
-	end
 	for i = 1, 8 do
 		local group = _G["CompactRaidGroup" .. i]
 		if group then TintFrameRegions(group.borderFrame) end
-		for member = 1, 5 do TintUnit(_G["CompactRaidGroup" .. i .. "Member" .. member]) end
+		for member = 1, 5 do TintCompactUnit(_G["CompactRaidGroup" .. i .. "Member" .. member]) end
 	end
-	for i = 1, 80 do TintUnit(_G["CompactRaidFrame" .. i]) end
-	for i = 1, 5 do TintUnit(_G["CompactPartyFrameMember" .. i]) end
+	for i = 1, 80 do TintCompactUnit(_G["CompactRaidFrame" .. i]) end
+	for i = 1, 5 do TintCompactUnit(_G["CompactPartyFrameMember" .. i]) end
 	if not self.compactHooksInstalled and hooksecurefunc then
 		self.compactHooksInstalled = true
-		for _, name in ipairs({ "DefaultCompactUnitFrameSetup", "DefaultCompactMiniFrameSetup",
-			"CompactRaidFrameContainer_OnLoad" }) do
-			if _G[name] then hooksecurefunc(name, function() Style:ApplyCompactRaid() end) end
+		for _, name in ipairs({ "DefaultCompactUnitFrameSetup", "DefaultCompactMiniFrameSetup" }) do
+			if _G[name] then hooksecurefunc(name, function(frame) Style:ApplyCompactUnit(frame) end) end
+		end
+		if _G.CompactRaidFrameContainer_OnLoad then
+			hooksecurefunc("CompactRaidFrameContainer_OnLoad", function() Style:ApplyCompactRaid() end)
 		end
 	end
 end
@@ -232,7 +242,6 @@ function Style:RestoreFrames()
 	for icon, state in pairs(castIcons) do
 		state.iconCrop = SarychUI.Frameworks.SetIconCrop(nil, state.iconCrop, false)
 		state.border:Hide()
-		castIcons[icon] = nil
 	end
 	for region, state in pairs(tinted) do
 		region.SetVertexColor = state.setter
@@ -250,6 +259,6 @@ function Style:RefreshFrames()
 	if not self.enabled then return end
 	local r, g, b, a = self.GetColor()
 	for region, state in pairs(tinted) do
-		state.setter(region, r, g, b, state.color[4] * a)
+		SarychUI.Frameworks.SetVertexColorIfChanged(region, state.setter, r, g, b, state.color[4] * a)
 	end
 end

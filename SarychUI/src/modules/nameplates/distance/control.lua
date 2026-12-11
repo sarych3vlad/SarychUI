@@ -70,7 +70,7 @@ function owner:GetautolosOptions()
 			},
 			description = {
 				type = "description",
-				name = "Показывает дистанцию до юнита на неймплейте (классические и ElvUI).\n\nТребуется nameplate_range.dll - без неё текст не появится. Статус DLL: Система.\n\nШрифт, размер, контур, тень и смещение настраиваются в Модули -> Индикаторы здоровья -> Дистанция до неймплейта.\n\nАвтор: " .. ("frostatom" or "Неизвестен") .. "\nВерсия: " .. ("1.0" or "Неизвестна"),
+				name = SarychUI:T("ui.nameplates.distance_purpose") .. "\n\n" .. SarychUI:T("ui.options_d8cfdbaf40") .. "frostatom\n" .. SarychUI:T("ui.options_b4392165db") .. "1.0",
 				order = 2,
 				width = "full",
 			},

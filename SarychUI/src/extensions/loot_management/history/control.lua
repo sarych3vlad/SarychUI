@@ -41,7 +41,7 @@ function owner:GetLootHistoryOptions()
 		args = {
 			enabled = {
 				type = "toggle",
-				name = "Включить",
+				name = "ui.enable_a54eaf37",
 				desc = "Включить/выключить LootHistory",
 				order = 1,
 				get = function()
@@ -56,8 +56,8 @@ function owner:GetLootHistoryOptions()
 			},
 			lootTabButtonEnabled = {
 				type = "toggle",
-				name = "Включить кнопку на вкладке loot",
-				desc = "Добавить кнопку на вкладку loot для быстрого доступа к LootHistory",
+				name = "ui.loot_history.button",
+				desc = "ui.loot_history.button_desc",
 				order = 2,
 				disabled = function()
 					return not owner:IsLootHistoryEnabled()
@@ -77,6 +77,16 @@ function owner:GetLootHistoryOptions()
 						_G.LootHistory_UpdateLootTabButton()
 					end
 				end,
+			},
+			disableAutoOpen = {
+				type = "toggle",
+				name = "ui.loot_history.disable_auto_open",
+				desc = "ui.loot_history.disable_auto_open_desc",
+				order = 3,
+				width = "full",
+				disabled = function() return not owner:IsLootHistoryEnabled() end,
+				get = function() return not LootHistory_GetAutoOpen() end,
+				set = function(_, value) LootHistory_SetAutoOpen(not value) end,
 			},
 		},
 	}

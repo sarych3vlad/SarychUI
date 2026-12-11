@@ -1,7 +1,7 @@
 -- The extension owns the settings entry; existing engines retain their profiles.
 local SUI = SarychUI
 local extension = SUI:RegisterExtension("aura_tracking", {})
-local TITLE = "Отслеживание аур"
+local TITLE = "ui.cc.location.auraTracking"
 local CONTROL_ICON = "Interface\\Icons\\Ability_Rogue_KidneyShot"
 local TAB_ICON = "|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates:20:20:0:0:256:128:0:38:45:81|t "
 local TIMER_COLOR = {1, 1, 1, 1}
@@ -30,7 +30,7 @@ local function CopyOptions(source)
             result.args = {}
             for name, child in pairs(value) do result.args[name] = CopyOptions(child) end
         elseif (key == "name" or key == "desc") and type(value) == "string" then
-            result[key] = value:gsub("BigDebuffs", TITLE)
+            result[key] = value:gsub("BigDebuffs", SUI:T(TITLE))
         else result[key] = value end
     end
     if result.type == "group" and result.inline then result.suiThreeCol = true end
@@ -54,6 +54,9 @@ local function LossOfControlOptions(source)
     Add("enabled", args.enabled, 1)
     Add("lineStyle", args.lineStyle, 2)
     Add("displayMode", args.displayMode, 3)
+    Add("compactSingle", args.compactSingle, 3.5)
+    controls.compactSingle.width = "full"
+    controls.compactSingle.suiFullRow = true
     Add("positionX", args.position.args.positionX, 4, args.position.disabled)
     Add("positionY", args.position.args.positionY, 5, args.position.disabled)
     Add("scale", args.position.args.scale, 6, args.position.disabled)
@@ -70,7 +73,7 @@ local function LossOfControlOptions(source)
     local filters = CopyOptions(args.filters)
     filters.order, filters.suiThreeCol, filters.suiTwoCol = 12, nil, true
     filters.args.info = nil
-    -- Keep "Остальной контроль" in the second column below "Немота".
+    -- Keep other control in the second column below silence.
     filters.args.showOtherControl.order = 5
     filters.args.showRoots.order = 6
     local icons = {
@@ -88,7 +91,7 @@ local function LossOfControlOptions(source)
     controls.filters = filters
 
     return {
-        type = "group", name = TAB_ICON .. "Потеря контроля", order = 20, suiThreeCol = true,
+        type = "group", name = TAB_ICON .. SUI:T("ui.aura_tracking.loss_of_control"), order = 20, suiThreeCol = true,
         args = controls,
     }
 end
@@ -96,12 +99,12 @@ end
 function extension:OpenSettings()
     if not self:IsEnabled() then return end
     if InCombatLockdown and InCombatLockdown() then
-        SUI:Print(SUI:T("Настройки недоступны в бою."))
+        SUI:Print(SUI:T("ui.settings_unavailable_combat"))
         return
     end
     local engine = _G.BigDebuffs
     if not engine or not engine.db then
-        SUI:Print(SUI:T("Отслеживание аур ещё не инициализировано."))
+        SUI:Print(SUI:T("ui.aura_tracking.not_initialized"))
         return
     end
     if not engine.options then engine:SetupOptions() end
@@ -148,14 +151,14 @@ end
 
 function extension:GetOptions()
     return {
-        type = "group", name = TAB_ICON .. TITLE,
+        type = "group", name = TAB_ICON .. SUI:T(TITLE),
         args = {
-            enabled = {type = "toggle", name = "Включить", order = 0,
+            enabled = {type = "toggle", name = "ui.enable_a54eaf37", order = 0,
                 get = function() return extension:IsEnabled() end,
                 set = function(_, value)
                     if value then SUI:EnableModule("aura_tracking") else SUI:DisableModule("aura_tracking") end
                 end},
-            configure = {type = "execute", name = "Настройка", order = 1, width = "full",
+            configure = {type = "execute", name = "ui.configure", order = 1, width = "full",
                 func = function() extension:OpenSettings() end},
         },
     }

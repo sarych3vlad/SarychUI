@@ -10,7 +10,7 @@ local prepared = setmetatable({}, {__mode="k"})
 local pending = setmetatable({}, {__mode="k"})
 local hiddenRoots = setmetatable({}, {__mode="k"})
 local lifetimeVisuals = setmetatable({}, {__mode="k"})
-local Paint
+local Paint, SyncPolling
 
 local function HideLifetime(visual)
     if not visual then return end
@@ -70,6 +70,10 @@ end
 function module:AnchorPetIcon(icon, plate)
     local frame = plate.UnitFrame
     local bar = plate._suiPetCastBar or (frame and frame._suiPetCastAllowed and frame.CastBar)
+    local legion = plate._suiLegion
+    if bar and legion and legion.active and bar==legion.cast and self.LayoutLegionPetCast then
+        self:LayoutLegionPetCast(bar,legion.health,legion.visual,icon)
+    end
     local point, relative, relativePoint, x, y = "CENTER", plate, "CENTER", 0, -6
     -- Classic reserves its cast slot while the option is enabled. Repeated
     -- gargoyle strikes must not raise/lower the icon on every Show/Hide.
@@ -110,12 +114,19 @@ local function Root(plate) return lib.realPlate[plate] or plate end
 
 local function RestoreCastMask(root, state)
     root._suiPetCastBar = nil
+    local legion = root._suiLegion
+    if legion and legion.active and module.LayoutLegionPetCast then
+        module:LayoutLegionPetCast(legion.cast,legion.health,legion.visual)
+    end
     SarychUI.ClassicNameplateArt:RestoreMask(state)
 end
 
 local function ApplyCastMask(root, state)
     SarychUI.ClassicNameplateArt:ApplyMask(root, state)
-    root._suiPetCastBar = state.host.castBar
+    -- Legion keeps the native bar only as its spell/progress source.
+    -- Reserve space above the rendered bar, including between repeated casts.
+    local legion = root._suiLegion
+    root._suiPetCastBar = legion and legion.active and legion.cast or state.host.castBar
 end
 
 local function HideIcon(root, state)
@@ -129,6 +140,7 @@ local function HideIcon(root, state)
 end
 
 local function Restore(root)
+    root._suiNativePetPresentation = nil
     local state = states[root]
     if not state then return end
     RestoreCastMask(root, state)
@@ -141,7 +153,7 @@ end
 
 function module:GetPetDisplay(plate)
     local root = Root(plate)
-    if active and root:IsShown() then return Pets:GetAction(root) end
+    if active and root:IsShown() then return Pets:GetRenderAction(root) end
 end
 
 function module:GetPetIconTexture(plate)
@@ -152,6 +164,8 @@ end
 Paint = function(plate)
     local root = Root(plate)
     local action, texture = module:GetPetDisplay(root)
+    local presentation = SarychUI.NameplateNativePresentation
+    root._suiNativePetPresentation = presentation and presentation:Get("pets", root) ~= nil or nil
     SetPetHidden(root, action == "hide")
     if root.UnitFrame then
         -- ElvUI owns its icon-only state. Never fade its UnitFrame or draw a
@@ -209,7 +223,8 @@ Paint = function(plate)
         icon.texture:SetTexCoord(0, 1, 0, 1)
         state.icon = icon
     end
-    local scale = module.GetNameplateScale and module:GetNameplateScale() or 1
+    local scale = (module.GetNameplateScale and module:GetNameplateScale() or 1)
+        * (module.GetPetIconScale and module:GetPetIconScale() or 1)
     if state.icon:GetScale() ~= scale then state.icon:SetScale(scale) end
     -- Reapply after scale and on plate reuse, not just on first creation.
     module:AnchorPetIcon(state.icon, root)
@@ -228,12 +243,15 @@ end
 function module:PreparePetNameplate(plate)
     local root = Root(plate)
     if not active then return end
+    local presentation = SarychUI.NameplateNativePresentation
+    if root:IsShown() and presentation and not presentation:ShouldPaint("pets", root) then return end
     if not prepared[root] then
         prepared[root] = true
         root:HookScript("OnShow", function()
             if active then pending[root] = GetTime() + .25; Paint(root) end
         end)
         root:HookScript("OnHide", function()
+            if SarychUI.NameplateNativePresentation then SarychUI.NameplateNativePresentation:ForgetVisual("pets", root) end
             module:UpdatePetLifetime(root)
             pending[root] = nil
             Pets:ForgetPlate(root)
@@ -242,6 +260,7 @@ function module:PreparePetNameplate(plate)
         end)
         root:HookScript("OnUpdate", function()
             if not active or root.UnitFrame then return end
+            if root._suiNativePetPresentation then return end
             -- A short first-show retry handles native text/GUID arriving after
             -- OnShow. Once resolved, only repair an invalidated visual layer;
             -- there is no full identity scan on every rendered frame.
@@ -261,10 +280,23 @@ function module:PreparePetNameplate(plate)
         pending[root] = GetTime() + .25
     end
     Paint(root)
+    local presentation = SarychUI.NameplateNativePresentation
+    if presentation then
+        local function geometry()
+            if active and root:IsShown() and presentation:Get("pets", root) then Paint(root) end
+        end
+        presentation:WatchGeometry(root._suiClassicVisual, geometry)
+        presentation:WatchGeometry(root._suiPetCastBar, geometry)
+        if root.UnitFrame then presentation:WatchGeometry(root.UnitFrame.CastBar, geometry) end
+    end
+    if SyncPolling then SyncPolling() end
 end
 
 local paintedRoots = {}
+local refreshKey = {}
 local function Refresh()
+    -- Immediate settings/disable refresh also consumes an outstanding repaint.
+    if SarychUI.UpdateScheduler then SarychUI.UpdateScheduler:CancelQueued(refreshKey) end
     wipe(paintedRoots)
     for root, visual in pairs(lifetimeVisuals) do
         if not active or not root:IsShown() then HideLifetime(visual) end
@@ -296,11 +328,29 @@ local function Refresh()
     wipe(paintedRoots)
 end
 
+local function FlushRefresh()
+    if SarychUI.NameplateNativeSuppression then SarychUI.NameplateNativeSuppression:SyncIfDirty() end
+    if active then Refresh() end
+end
+
+local function RequestRefresh()
+    if not active then return end
+    local scheduler = SarychUI.UpdateScheduler
+    if scheduler and scheduler.Queue then
+        scheduler:Queue(refreshKey, FlushRefresh, nil, "src/modules/nameplates/pet_icons.lua")
+    else
+        Refresh()
+    end
+end
+
 driver:SetScript("OnEvent", function(_, event, ...)
     if event == "NAME_PLATE_UNIT_ADDED" then
         if active then
             local root = Pets:BindUnit(...)
-            if root then module:PreparePetNameplate(root) end
+            if root then
+                if SarychUI.NameplateNativePresentation then SarychUI.NameplateNativePresentation:ForgetVisual("pets", root) end
+                module:PreparePetNameplate(root)
+            end
         end
     elseif event == "NAME_PLATE_UNIT_REMOVED" then
         for _, root in ipairs(Pets:RemoveUnit(...)) do
@@ -309,17 +359,21 @@ driver:SetScript("OnEvent", function(_, event, ...)
             if not root:IsShown() then SetPetHidden(root, false); Restore(root) end
         end
     elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
-        if Pets:ObserveCombat(...) then Refresh() end
+        if Pets:ObserveCombat(...) then RequestRefresh() end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local lifetimes = SarychUI.NameplatePetLifetimes
-        if lifetimes and lifetimes:ObserveOwnCast(...) then Refresh() end
+        if lifetimes and lifetimes:ObserveOwnCast(...) then RequestRefresh() end
     else
         -- Keep verified token bindings when ADDED precedes ENTERING_WORLD.
         if event == "PLAYER_ENTERING_WORLD" then Pets:Reset(false) end
         if SarychUI.NameplatePetLifetimes then SarychUI.NameplatePetLifetimes:UpdateOwnPet() end
         Pets:LearnVisibleUnits()
-        Refresh()
+        local presentation = SarychUI.NameplateNativePresentation
+        if not ((event == "PLAYER_TARGET_CHANGED" or event == "UPDATE_MOUSEOVER_UNIT")
+            and presentation and not presentation:NeedsFallback("pets")) then Refresh() end
     end
+    if SarychUI.NameplateNativeSuppression then SarychUI.NameplateNativeSuppression:SyncIfDirty() end
+    if SyncPolling then SyncPolling() end
 end)
 
 local callbackOwner = {}
@@ -338,7 +392,7 @@ local function SyncCallbacks()
     end
 end
 local elapsed, cleanup = 0, 0
-driver:SetScript("OnUpdate", function(_, delta)
+local function Reconcile(_, delta)
     elapsed, cleanup = elapsed + delta, cleanup + delta
     if elapsed < 0.1 then return end
     elapsed = 0
@@ -350,10 +404,32 @@ driver:SetScript("OnUpdate", function(_, delta)
     -- Target/mouseover identity can arrive after their change event on the
     -- original client. Retry only these four tokens, not the whole raid roster.
     if not Pets:UseAwesome() then Pets:LearnTrackedUnits() end
-    Refresh()
-end)
+    RequestRefresh()
+end
+
+local lifetimeElapsed = 0
+local function MaintainLifetimes(_, delta)
+    lifetimeElapsed = lifetimeElapsed + delta
+    if lifetimeElapsed < .1 then return end
+    lifetimeElapsed = 0
+    if SarychUI.NameplatePetLifetimes then SarychUI.NameplatePetLifetimes:UpdateOwnPet() end
+    for root, visual in pairs(lifetimeVisuals) do
+        if root:IsShown() and visual:IsShown() then module:UpdatePetLifetime(root, visual:GetParent()) end
+    end
+end
+local pollScript
+SyncPolling = function()
+    local desired = active and Pets:NeedsLuaReconciliation() and Reconcile or nil
+    local db = SarychUI:GetModuleProfile("health_indicators")
+    if active and not desired and db and db.petIconLifetime then desired = MaintainLifetimes end
+    if desired ~= pollScript then
+        pollScript = desired
+        driver:SetScript("OnUpdate", desired)
+    end
+end
 
 function module:RefreshPetIcons()
+    if SarychUI.NameplateNativePresentation then SarychUI.NameplateNativePresentation:InvalidateVisual("pets") end
     local db = SarychUI:GetModuleProfile("health_indicators")
     if db then db.petIconOffsetY = nil end -- Retire the temporary positioning control.
     local configured = db and (db.petDisplay ~= nil or module:GetPetDisplayMode() == "icons")
@@ -362,7 +438,7 @@ function module:RefreshPetIcons()
             if enabled == false then configured = true; break end
         end
     end
-    active = db and db.enabled ~= false and configured or false
+    active = db and db.enabled ~= false and db.petSettingsEnabled ~= false and configured or false
     SyncCallbacks()
     driver:UnregisterAllEvents()
     if active then
@@ -383,11 +459,15 @@ function module:RefreshPetIcons()
         Pets:Reset(true)
         wipe(pending)
     end
+    Pets:SyncNativeSuppression(not active)
+    SyncPolling()
     Refresh()
 end
 
 function module:DisablePetIcons()
     active = false
+    Pets:SyncNativeSuppression(true)
+    SyncPolling()
     SyncCallbacks()
     driver:UnregisterAllEvents()
     driver:Hide()
@@ -395,6 +475,10 @@ function module:DisablePetIcons()
     Pets:Reset(true)
     wipe(pending)
 end
+
+SarychUI.NameplateProvider:Subscribe("nameplate_pets", function()
+    if active then module:RefreshPetIcons() end
+end)
 
 function module:DebugPetNameplates()
     local db = SarychUI:GetModuleProfile("health_indicators")
@@ -448,4 +532,18 @@ end
 
 if SarychUI.RegisterChatCommand then
     SarychUI:RegisterChatCommand("suipets", function() module:DebugPetNameplates() end)
+end
+
+do
+local presentation = SarychUI.NameplateNativePresentation
+if presentation then
+    presentation:RegisterAdapter("pets", function(root)
+        if not active then return end
+        if root then
+            if module.PrepareNativeNameplate then module:PrepareNativeNameplate(root) end
+            if root:IsShown() then module:PreparePetNameplate(root) end
+        else Refresh() end
+        SyncPolling()
+    end)
+end
 end

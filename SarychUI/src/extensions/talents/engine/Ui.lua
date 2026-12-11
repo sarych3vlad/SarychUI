@@ -980,9 +980,6 @@ do
 		Talented:CloseMenu()
 	end
 
-	local function Menu_IsTemplatePlayerClass()
-		return Talented.template.class == select(2, UnitClass("player"))
-	end
 
 	local function Menu_NewTemplate(entry, class)
 		Talented:OpenTemplate(Talented:CreateEmptyTemplate(class))

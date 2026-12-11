@@ -1,14 +1,13 @@
 local module = SarychUI.modules.tooltip_control
 local function DB() return module:GetDB() end
 local function isOn(key) return DB()[key] == 1 or DB()[key] == true end
-local function cursorOff() return not isOn("enableTooltipCursor") end
-local function positionOff() return not isOn("positioningEnabled") end
 
 function module:GetTooltipCursorOptions()
     return {
         tooltipCursorBox = {
             type = "group", name = "ui.tooltip.settings", desc = "ui.tooltip.settings_desc",
             order = 1, inline = true, suiTwoCol = true,
+            suiHeaderToggleKey = "enableTooltipCursor",
             args = {
                 enableTooltipCursor = {
                     type = "toggle", name = "Enable", order = 1, width = "full", suiFullRow = true,
@@ -27,11 +26,10 @@ function module:GetTooltipCursorOptions()
                         DB().tooltipMode = value
                         module:ApplyTooltipCursor(); module:RefreshOptions()
                     end,
-                    hidden = cursorOff,
                 },
                 altBox = {
                     type = "group", name = "", inline = true, order = 3,
-                    hidden = function() return cursorOff() or DB().tooltipMode == "hidden" end,
+                    hidden = function() return DB().tooltipMode == "hidden" end,
                     args = {
                         tooltipCursorAltOnly = {
                             type = "toggle", name = "ui.only_while_holding_cffffd700alt_r_51e31293",
@@ -49,6 +47,7 @@ function module:GetTooltipCursorOptions()
         },
         positionBox = {
             type = "group", name = "ui.tooltip.position_title", order = 2, inline = true, suiTwoCol = true,
+            suiHeaderToggleKey = "positioningEnabled",
             hidden = function() return module:IsDefaultTooltipHidden() end,
             args = {
                 positioningEnabled = {
@@ -64,13 +63,11 @@ function module:GetTooltipCursorOptions()
                     type = "range", name = "ui.x_offset_0b923c73", order = 2, min = -3000, max = 3000, step = 1,
                     get = function() return DB().offsetX or 0 end,
                     set = function(_, value) module:SetTooltipPositionOffset("offsetX", value) end,
-                    hidden = positionOff,
                 },
                 offsetY = {
                     type = "range", name = "ui.y_offset_f7f3fdd7", order = 3, min = -3000, max = 3000, step = 1,
                     get = function() return DB().offsetY or 0 end,
                     set = function(_, value) module:SetTooltipPositionOffset("offsetY", value) end,
-                    hidden = positionOff,
                 },
                 showDragFrame = {
                     type = "execute", order = 4, width = "full", suiFullRow = true,
@@ -84,7 +81,6 @@ function module:GetTooltipCursorOptions()
                         module:SetTooltipPositionOffset("offsetY", 0)
                         module:RefreshOptions()
                     end,
-                    hidden = positionOff,
                 },
             },
         },

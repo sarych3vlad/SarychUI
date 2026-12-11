@@ -153,25 +153,28 @@ local roundPriceDown, ToTightTime, FromTightTime, monthDay;
 
 -----------------------------------------
 
+local auctionatorEventFrame
+local auctionatorRuntimeEvents = {
+    "AUCTION_ITEM_LIST_UPDATE", "AUCTION_OWNED_LIST_UPDATE", "AUCTION_MULTISELL_START",
+    "AUCTION_MULTISELL_UPDATE", "AUCTION_MULTISELL_FAILURE", "AUCTION_HOUSE_SHOW",
+    "AUCTION_HOUSE_CLOSED", "NEW_AUCTION_UPDATE", "CHAT_MSG_ADDON", "WHO_LIST_UPDATE",
+    "PLAYER_ENTERING_WORLD",
+}
+function SarychUI_SetAuctionatorRuntimeEvents(enabled)
+	local frame = auctionatorEventFrame or _G.Atr_core
+	if not frame then return end
+	for _, event in ipairs(auctionatorRuntimeEvents) do
+		if enabled then frame:RegisterEvent(event) else frame:UnregisterEvent(event) end
+	end
+end
+
 function Atr_RegisterEvents(self)
+    auctionatorEventFrame = self
 
 	self:RegisterEvent("VARIABLES_LOADED");
 	self:RegisterEvent("ADDON_LOADED");
 	
-	self:RegisterEvent("AUCTION_ITEM_LIST_UPDATE");
-	self:RegisterEvent("AUCTION_OWNED_LIST_UPDATE");
-
-	self:RegisterEvent("AUCTION_MULTISELL_START");
-	self:RegisterEvent("AUCTION_MULTISELL_UPDATE");
-	self:RegisterEvent("AUCTION_MULTISELL_FAILURE");
-
-	self:RegisterEvent("AUCTION_HOUSE_SHOW");
-	self:RegisterEvent("AUCTION_HOUSE_CLOSED");
-
-	self:RegisterEvent("NEW_AUCTION_UPDATE");
-	self:RegisterEvent("CHAT_MSG_ADDON");
-	self:RegisterEvent("WHO_LIST_UPDATE");
-	self:RegisterEvent("PLAYER_ENTERING_WORLD");
+	SarychUI_SetAuctionatorRuntimeEvents(IsEnabled());
 			
 end
 

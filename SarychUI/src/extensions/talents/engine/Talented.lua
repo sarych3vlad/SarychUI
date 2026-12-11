@@ -201,6 +201,15 @@ do
 		end
 	end
 
+	local function ShowPreparedFrame(self, frame)
+		-- The caller already selected and refreshed the requested template.
+		-- OnShow still performs tab/chrome work, without reading both specs again.
+		self.talentedSkipActiveOnShow = true
+		local ok, err = pcall(ShowUIPanel, frame)
+		self.talentedSkipActiveOnShow = nil
+		if not ok then error(err, 0) end
+	end
+
 	function Talented:OpenTemplate(template)
 		self:UnpackTemplate(template)
 		if not self:ValidateTemplate(template, true) then
@@ -217,9 +226,7 @@ do
 		end
 		self:SetTemplate(template)
 		if not base:IsVisible() then
-			-- Don't override with the active spec in OnShow
-			self.talentedSkipActiveOnShow = true
-			ShowUIPanel(base)
+			ShowPreparedFrame(self, base)
 		end
 	end
 
@@ -326,7 +333,7 @@ do
 			local frame = self.base
 			if not frame or not frame:IsVisible() then
 				self:Update()
-				ShowUIPanel(self.base)
+				ShowPreparedFrame(self, self.base)
 			end
 			dialog:SetFrameLevel(frame:GetFrameLevel() + 5)
 		end
@@ -356,7 +363,7 @@ do
 		local frame = self.base
 		if not frame or not frame:IsVisible() then
 			self:OpenActiveSpec()
-			ShowUIPanel(self.base)
+			ShowPreparedFrame(self, self.base)
 		else
 			HideUIPanel(frame)
 		end
@@ -370,19 +377,23 @@ do
 		local db = self.db.global.templates
 		local invalid = {}
 		for name, code in pairs(db) do
-			if type(code) == "string" then
-				local class = self:GetTemplateStringClass(code)
+			-- The editor also keeps packed templates as {code=..., class=...}.
+			-- ValidateTemplate expects expanded trees and would delete these.
+			local packed = type(code) == "table" and code.code or code
+			if type(packed) == "string" then
+				local ok, class = pcall(self.GetTemplateStringClass, self, packed)
+				if not ok then class = nil end
 				if class then
 					db[name] = {
 						name = name,
-						code = code,
+						code = packed,
 						class = class
 					}
 				elseif not self:IsBuiltinTemplate(name) then
 					db[name] = nil
 					invalid[#invalid + 1] = name
 				end
-			elseif not self:ValidateTemplate(code) then
+			elseif type(code) ~= "table" or not self:ValidateTemplate(code) then
 				if not self:IsBuiltinTemplate(name) then
 					db[name] = nil
 					invalid[#invalid + 1] = name
@@ -2262,11 +2273,11 @@ do
 		self:SetMode("apply")
 	end
 
-	function Talented:ApplyTalentPoints()
+	function Talented:ApplyTalentPoints(savedTemplate)
 		local p = GetCVar "previewTalents"
 		SetCVar("previewTalents", "1")
 
-		local template = self.template
+		local template = savedTemplate or self.template
 		local pet = not RAID_CLASS_COLORS[template.class]
 		local group = template.talentGroup or GetActiveTalentGroup(nil, pet)
 		ResetGroupPreviewTalentPoints(pet, group)
@@ -2299,11 +2310,12 @@ do
 		if cp < 0 then
 			Talented:Print(L["Error while applying talents! Not enough talent points!"])
 			ResetGroupPreviewTalentPoints(pet, group)
-			Talented:EnableUI(true)
+			if not savedTemplate then Talented:EnableUI(true) end
 		else
 			LearnPreviewTalents(pet)
 		end
 		SetCVar("previewTalents", p)
+		return cp >= 0
 	end
 
 	function Talented:CheckTalentPointsApplied()

@@ -239,13 +239,13 @@ function NP:StyleFrameColor(frame, r, g, b)
 end
 
 -- Unit tokens such as focus are aliases: their owner can change while a plate is hidden.
-function NP:MatchesPlateUnit(frame, unit)
+function NP:MatchesPlateUnit(frame, unit, nameOnly)
     if not frame or not frame.UnitName or not unit or not UnitExists(unit) then return false end
     local name, realm = UnitName(unit)
     if not name then return false end
     local fullName = realm and realm ~= "" and (name .. "-" .. realm) or name
     if frame.UnitName ~= name and frame.UnitName ~= fullName then return false end
-    local kind = frame.UnitType
+    local kind = not nameOnly and frame.UnitType
     if (kind == "ENEMY_PLAYER" or kind == "FRIENDLY_PLAYER") and not UnitIsPlayer(unit) then return false end
     if (kind == "ENEMY_NPC" or kind == "FRIENDLY_NPC") and UnitIsPlayer(unit) then return false end
     return UnitGUID(unit) ~= nil
@@ -404,6 +404,22 @@ function NP:UnitLevel(frame)
 end
 
 function NP:GetUnitInfo(frame)
+	-- Show and update must use the same source. API hostility (e.g. 2) is
+	-- not equivalent to the legacy class-colour sentinel (3).
+	local root = frame:GetParent()
+	local classes = SarychUI.FriendlyNameplateClasses
+	local unit = (classes and classes:GetPlateUnit(root)) or root.namePlateUnitToken
+	-- The previous type may belong to the recycled plate; resolve this token
+	-- by name before reading its current reaction/type, without a proxy table.
+	if self:MatchesPlateUnit(frame, unit, true) then
+		-- Reaction is directional: colour the unit's attitude toward the player,
+		-- as Blizzard's GameTooltip does, not the player's attitude toward it.
+		local reaction = UnitReaction(unit, "player")
+		if reaction then
+			return reaction, self:GetUnitTypeFromUnit(unit, reaction), unit
+		end
+	end
+
 	local r, g, b = frame.oldHealthBar:GetStatusBarColor()
 	if r < 0.01 then
 		if b < 0.01 and g > 0.99 then
@@ -425,8 +441,8 @@ function NP:GetUnitInfo(frame)
 	return 3, "ENEMY_PLAYER"
 end
 
-function NP:GetUnitTypeFromUnit(unit)
-	local reaction = UnitReaction("player", unit)
+function NP:GetUnitTypeFromUnit(unit, reaction)
+	reaction = reaction or UnitReaction(unit, "player")
 	local isPlayer = UnitIsPlayer(unit)
 
 	if isPlayer then
@@ -512,14 +528,17 @@ function NP:LearnPlayerIdentity(guid, name, flags)
 		known.seenAt = GetTime()
 		return
 	end
+	local visibility = SarychUI and SarychUI.NameplateVisibility
 	local matched
-	for frame in pairs(self.VisiblePlates) do
-		if frame.UnitName == shortName
-			and (frame.UnitType == "FRIENDLY_PLAYER" or frame.UnitType == "ENEMY_PLAYER") then
-			if matched and matched ~= frame then
-				return
+	if visibility and visibility.FindUniquePlayerFrame then
+		matched = visibility:FindUniquePlayerFrame(shortName)
+	else
+		for frame in pairs(self.VisiblePlates) do
+			if frame.UnitName == shortName
+				and (frame.UnitType == "FRIENDLY_PLAYER" or frame.UnitType == "ENEMY_PLAYER") then
+				if matched and matched ~= frame then return end
+				matched = frame
 			end
-			matched = frame
 		end
 	end
 	if not matched or (matched.guid and matched.guid ~= guid) then return end
@@ -535,6 +554,7 @@ function NP:LearnPlayerIdentity(guid, name, flags)
 	self:Update_HealthColor(matched)
 
 	local root = matched:GetParent()
+	if root and visibility then visibility:Observe(root, nil, guid) end
 	if root and _G.sarPlatesAuras_OnNonAwesomePlate then
 		_G.sarPlatesAuras_OnNonAwesomePlate(root)
 	end
@@ -555,23 +575,12 @@ function NP:OnShow(isConfig, dontHideHighlight)
 	frame.UnitName = gsub(frame.oldName:GetText() or "", FSPAT, "")
     frame.unit, frame.isGroupUnit, frame.guid = nil, nil, nil
 
-	local classes = SarychUI.FriendlyNameplateClasses
-    local unit = (classes and classes:GetPlateUnit(self)) or self.namePlateUnitToken
-	if not NP:MatchesPlateUnit({UnitName = frame.UnitName}, unit) then
-		unit = nil
-	end
-
-	local reaction, unitType
-	if unit then
-		unitType = NP:GetUnitTypeFromUnit(unit)
-		reaction = UnitReaction("player", unit) or 3
-	else
-		reaction, unitType = NP:GetUnitInfo(frame)
-	end
+	local reaction, unitType, unit = NP:GetUnitInfo(frame)
 
 	local oldUnitType = frame.UnitType
 	frame.UnitType = unitType
 	frame.UnitReaction = reaction
+	if SarychUI and SarychUI.NameplateVisibility then SarychUI.NameplateVisibility:Invalidate() end
 
 	if not unit then
 		unit = NP:GetUnitByName(frame, unitType)
@@ -589,6 +598,7 @@ function NP:OnShow(isConfig, dontHideHighlight)
 	end
 
 	frame.UnitClass = NP:UnitClass(frame, unitType)
+	NP:RefreshNativeNameplateAPI()
 
 	if unitType ~= oldUnitType or isConfig then
 		NP:Update_HealthBar(frame)
@@ -621,7 +631,7 @@ function NP:OnShow(isConfig, dontHideHighlight)
 
 	if not frame.isAlphaChanged then
 		if not dontHideHighlight then
-			NP:PlateFade(frame, NP.db.fadeIn and 1 or 0, 0, 1)
+			NP:BasePlateFade(frame, NP.db.fadeIn and 1 or 0, 0, 1)
 		end
 	end
 
@@ -646,6 +656,7 @@ function NP:OnHide(isConfig, dontHideHighlight)
 	local frame = self.UnitFrame
 	frame._suiPetIconTexture = nil
 	NP.VisiblePlates[frame] = nil
+	if SarychUI and SarychUI.NameplateVisibility then SarychUI.NameplateVisibility:Invalidate() end
 	local guidInfo = frame.guid and NP.GUIDList[frame.guid]
 	if guidInfo and guidInfo.active == frame then
 		guidInfo.active = nil
@@ -687,6 +698,7 @@ function NP:OnHide(isConfig, dontHideHighlight)
 	frame.RightIndicator:Hide()
 	frame.Shadow:Hide()
 	frame.Spark:Hide()
+	if frame._suiGlowState then frame._suiGlowState.updated = nil end
 	frame.Health.r, frame.Health.g, frame.Health.b = nil, nil, nil
 	frame.Health:Hide()
 	frame.CastBar:Hide()
@@ -731,6 +743,10 @@ function NP:OnHide(isConfig, dontHideHighlight)
 end
 
 function NP:UpdateAllFrame(frame, isConfig, dontHideHighlight)
+	-- A visual rebuild may precede the target-state pass after a reaction change.
+	if not isConfig and frame.isTarget and frame.guid ~= UnitGUID("target") then
+		self:Detach_CPoints(frame)
+	end
 	frame = frame:GetParent()
 
 	self.OnHide(frame, isConfig, dontHideHighlight)
@@ -744,6 +760,8 @@ function NP:ConfigureAll()
 	NP:StyleFilterConfigure()
 	NP:ForEachPlate("UpdateAllFrame", true, true)
 	NP:UpdateCVars()
+	local preview = _G.SarychUI and _G.SarychUI.NameplateDistancePreview
+	if preview then preview:RefreshAll() end
 end
 
 function NP:ForEachPlate(functionToRun, ...)
@@ -867,9 +885,17 @@ end
 
 local plateID = 0
 function NP:OnCreated(frame)
-	plateID = plateID + 1
-	local Health, CastBar = frame:GetChildren()
-	local Threat, Border, CastBarBorder, CastBarShield, CastBarIcon, Highlight, Name, Level, BossIcon, RaidIcon, EliteIcon = frame:GetRegions()
+    if self.CreatedPlates[frame] then return end
+    -- Classic scaling reparents native artwork and leaves its helper frame on
+    -- the root after restoration. Child order no longer identifies native bars.
+    local native = frame._suiClassicArt or frame
+    local Health, CastBar = native:GetChildren()
+    if not Health or not Health.GetObjectType or Health:GetObjectType() ~= "StatusBar"
+        or not CastBar or not CastBar.GetObjectType or CastBar:GetObjectType() ~= "StatusBar" then return end
+    local art = SarychUI and SarychUI.ClassicNameplateArt
+    if art then native = art:Capture(frame) end
+    local Threat, Border, CastBarBorder, CastBarShield, CastBarIcon, Highlight, Name, Level, BossIcon, RaidIcon, EliteIcon = native:GetRegions()
+    plateID = plateID + 1
 
 	local unitFrame = CreateFrame("Frame", format("ENP_NamePlate%d", plateID), frame)
 	frame.UnitFrame = unitFrame
@@ -935,6 +961,7 @@ function NP:OnCreated(frame)
 
 	self.CreatedPlates[frame] = true
 	self.VisiblePlates[unitFrame] = 1
+	if SarychUI and SarychUI.NameplateVisibility then SarychUI.NameplateVisibility:Invalidate() end
 end
 
 function NP:OnEvent(event, unit, ...)
@@ -1014,10 +1041,67 @@ function NP:PlateFade(nameplate, timeToFade, startAlpha, endAlpha)
 	end
 end
 
-function NP:SetTargetFrame(frame)
-	if hasTarget and frame.alpha == 1 then
+function NP:BasePlateFade(frame, timeToFade, startAlpha, endAlpha)
+	if type(self.nativeNameplateAPI) == "table" then
+		-- Native root alpha owns the base fade; intentional style-filter alpha
+		-- still uses PlateFade directly and remains a separate multiplier.
+		if frame.AlphaChanged then return end
+		E:UIFrameFadeRemoveFrame(frame)
+		if frame:GetAlpha() ~= 1 then frame:SetAlpha(1) end
+	else
+		self:PlateFade(frame, timeToFade, startAlpha, endAlpha)
+	end
+end
+
+function NP:RefreshNativeNameplateAPI()
+	-- Refresh at lifecycle/provider changes, never by scanning capabilities
+	-- for every visible plate. Aura opt-in does not disable native opacity.
+	local provider = SarychUI and SarychUI.NameplateProvider
+	local api = provider and provider.GetAPI and provider:GetAPI() or false
+	if self.nativeNameplateAPI == api then return end
+	self.nativeNameplateAPI = api
+	if not IsNamePlatesRuntimeActive() then return end
+	for frame in pairs(self.VisiblePlates) do
+		frame.isAlphaChanged = nil
+		if api then self:BasePlateFade(frame, 0, frame:GetAlpha(), 1) end
+	end
+end
+
+function NP:GetTargetPlate()
+	if not hasTarget then return end
+	local nativeAPI = type(self.nativeNameplateAPI) == "table" and self.nativeNameplateAPI
+	if nativeAPI then
+		local ok, root = pcall(nativeAPI.GetNamePlateForUnit, "target")
+		if ok then return root end
+		return
+	end
+
+	-- Stock 3.3.5 has no plate unit tokens. Sample before replacing native alpha
+	-- with our own fade, and require a unique opaque plate matching the target.
+	-- Alpha alone can select every plate after a transition or our SetAlpha(1).
+	local target
+	for frame in pairs(self.VisiblePlates) do
+		local root = frame:GetParent()
+		if root:IsShown() and root:GetAlpha() == 1 and self:MatchesPlateUnit(frame, "target") then
+			if target then return end -- identical names with ambiguous native alpha
+			target = root
+		end
+	end
+	return target
+end
+
+function NP:SetTargetFrame(frame, targetPlate, targetSampled)
+	if not targetSampled then
+		hasTarget = not not UnitExists("target")
+		targetPlate = self:GetTargetPlate()
+	end
+	local isTarget = hasTarget and targetPlate == frame:GetParent()
+	local nativeAPI = type(self.nativeNameplateAPI) == "table" and self.nativeNameplateAPI
+	local nonTargetAlpha = nativeAPI and 1 or self.db.nonTargetTransparency
+	if isTarget then
 		if not frame.isTarget then
 			frame.isTarget = true
+			frame.isAlphaChanged = nil
 
 			self:SetPlateFrameLevel(frame, self:GetPlateFrameLevel(frame), true)
 
@@ -1047,7 +1131,7 @@ function NP:SetTargetFrame(frame)
 				self:UpdateElement_All(frame, true)
 			end
 
-			NP:PlateFade(frame, NP.db.fadeIn and 1 or 0, frame:GetAlpha(), 1)
+			NP:BasePlateFade(frame, NP.db.fadeIn and 1 or 0, frame:GetAlpha(), 1)
 
 			self:Update_Highlight(frame)
 			self:Update_CPoints(frame)
@@ -1055,7 +1139,9 @@ function NP:SetTargetFrame(frame)
 			self:ForEachVisiblePlate("ResetNameplateFrameLevel") --keep this after `StyleFilterUpdate`
 		end
 	elseif frame.isTarget then
+		self:Detach_CPoints(frame)
 		frame.isTarget = nil
+		frame.isAlphaChanged = hasTarget and true or nil
 
 		self:SetPlateFrameLevel(frame, self:GetPlateFrameLevel(frame))
 
@@ -1080,9 +1166,9 @@ function NP:SetTargetFrame(frame)
 
 		if not frame.AlphaChanged then
 			if hasTarget then
-				NP:PlateFade(frame, NP.db.fadeIn and 1 or 0, frame:GetAlpha(), self.db.nonTargetTransparency)
+				NP:BasePlateFade(frame, NP.db.fadeIn and 1 or 0, frame:GetAlpha(), nonTargetAlpha)
 			else
-				NP:PlateFade(frame, NP.db.fadeIn and 1 or 0, frame:GetAlpha(), 1)
+				NP:BasePlateFade(frame, NP.db.fadeIn and 1 or 0, frame:GetAlpha(), 1)
 			end
 		end
 
@@ -1093,7 +1179,7 @@ function NP:SetTargetFrame(frame)
 			frame.isAlphaChanged = true
 
 			if not frame.AlphaChanged then
-				NP:PlateFade(frame, NP.db.fadeIn and 1 or 0, frame:GetAlpha(), self.db.nonTargetTransparency)
+				NP:BasePlateFade(frame, NP.db.fadeIn and 1 or 0, frame:GetAlpha(), nonTargetAlpha)
 			end
 
 			self:StyleFilterUpdate(frame, "PLAYER_TARGET_CHANGED")
@@ -1101,7 +1187,7 @@ function NP:SetTargetFrame(frame)
 			frame.isAlphaChanged = nil
 
 			if not frame.AlphaChanged then
-				NP:PlateFade(frame, NP.db.fadeIn and 1 or 0, frame:GetAlpha(), 1)
+				NP:BasePlateFade(frame, NP.db.fadeIn and 1 or 0, frame:GetAlpha(), 1)
 			end
 
 			self:StyleFilterUpdate(frame, "PLAYER_TARGET_CHANGED")
@@ -1144,14 +1230,15 @@ end
 local function findNewPlate(...)
 	for i = lastChildern + 1, numChildren do
 		local frame = select(i, ...)
-		local region = frame:GetRegions()
+        local native = frame._suiClassicArt or frame
+        local region = native:GetRegions()
 		if region and region:GetObjectType() == "Texture" and region:GetTexture() == OVERLAY and not NP.CreatedPlates[frame] then
 			NP:OnCreated(frame)
 		end
 	end
 end
 
-function NP:OnUpdate()
+local function NamePlatesOnUpdate(self)
 	if not IsNamePlatesRuntimeActive() then
 		return
 	end
@@ -1164,12 +1251,25 @@ function NP:OnUpdate()
 		lastChildern = numChildren
 	end
 
+	-- Reconcile target loss even when a transition did not deliver the event.
+	hasTarget = not not UnitExists("target")
+	local nativeAPI = type(NP.nativeNameplateAPI) == "table" and NP.nativeNameplateAPI
+	local targetPlate = NP:GetTargetPlate()
 	for frame in pairs(NP.VisiblePlates) do
-		if hasTarget then
+		local reaction, unitType = NP:GetUnitInfo(frame)
+		if frame.UnitReaction ~= reaction or frame.UnitType ~= unitType then
+			NP:UpdateAllFrame(frame, nil, true)
+		end
+
+		-- A real identity/reaction change may rebuild the plate and clear alpha.
+		-- Sample and apply target state after that rebuild, in the same tick.
+		if hasTarget or nativeAPI then
 			local parent = frame:GetParent()
 			local alpha = parent:GetAlpha()
 			frame.alpha = alpha
-			if alpha ~= 1 then
+			-- Stock alpha identifies the target and is replaced by ElvUI's fade.
+			-- Native alpha already owns occlusion and base opacity for every plate.
+			if not nativeAPI and alpha ~= 1 then
 				parent:SetAlpha(1)
 			end
 		else
@@ -1177,11 +1277,7 @@ function NP:OnUpdate()
 		end
 
 		NP:SetMouseoverFrame(frame)
-		NP:SetTargetFrame(frame)
-
-		if frame.UnitReaction ~= NP:GetUnitInfo(frame) then
-			NP:UpdateAllFrame(frame, nil, true)
-		end
+		NP:SetTargetFrame(frame, targetPlate, true)
 
 		local status = NP:UnitDetailedThreatSituation(frame)
 		if frame.ThreatStatus ~= status then
@@ -1192,6 +1288,8 @@ function NP:OnUpdate()
 	end
 
 end
+
+NP.OnUpdate = NamePlatesOnUpdate
 
 function NP:CheckRaidIcon(frame)
 	if frame.RaidIcon:IsShown() then
@@ -1295,7 +1393,10 @@ function NP:PLAYER_ENTERING_WORLD()
 end
 
 function NP:PLAYER_TARGET_CHANGED()
-	hasTarget = UnitExists("target") == 1
+	hasTarget = not not UnitExists("target")
+	if not hasTarget and IsNamePlatesRuntimeActive() then
+		self:ForEachVisiblePlate("SetTargetFrame", nil, true)
+	end
 end
 
 function NP:UPDATE_MOUSEOVER_UNIT()
@@ -1323,7 +1424,7 @@ function NP:NAME_PLATE_UNIT_ADDED(_, unit)
 	local function BindVisiblePlate()
 		if not IsNamePlatesRuntimeActive() or not SarychUI.Compatibility:IsAwesomeWotlkEnabled() then return false end
 		if not UnitExists(unit) then return false end
-		local root = C_NamePlate.GetNamePlateForUnit(unit)
+		local root = SarychUI.NameplateProvider:GetNamePlateForUnit(unit)
 		local frame = root and root.UnitFrame
 		if not frame or not root:IsShown() or not frame.UnitType then return false end
 		if not self:BindNameplateUnit(frame, unit) then return false end
@@ -1563,7 +1664,7 @@ function NP:Initialize()
 
 	if E.private.nameplates.enable ~= true then return end
 	self.Initialized = true
-	hasTarget = UnitExists("target") == 1
+	hasTarget = not not UnitExists("target")
 
 	self:EnsureNameAbbreviationDefaults()
 
@@ -1632,6 +1733,17 @@ function NP:Initialize()
 	if SarychUI.Compatibility:IsAwesomeWotlkEnabled() then
 		self:RegisterEvent("NAME_PLATE_UNIT_ADDED")
 	end
+	SarychUI.NameplateProvider:Subscribe("elvui_nameplates", function(enabled)
+		self:RefreshNativeNameplateAPI()
+		if enabled and IsNamePlatesRuntimeActive() then
+			self:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+			for _, root in pairs(SarychUI.NameplateProvider:GetNamePlates()) do
+				self:NAME_PLATE_UNIT_ADDED(nil, root.namePlateUnitToken or root.unit)
+			end
+		else
+			self:UnregisterEvent("NAME_PLATE_UNIT_ADDED")
+		end
+	end)
 	self:RegisterEvent("UNIT_COMBO_POINTS")
 	self:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 	self:RegisterEvent("UNIT_HEALTH")

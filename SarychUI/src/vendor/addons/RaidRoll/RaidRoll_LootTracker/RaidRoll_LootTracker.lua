@@ -1,5 +1,7 @@
 
 RaidRoll_LootTrackerLoaded=true
+local SendChatMessage = SarychUI_RaidRollIO.SendChatMessage
+local SendAddonMessage = SarychUI_RaidRollIO.SendAddonMessage
 
 
 function RaidRoll_LootPanel_Setup()
@@ -723,26 +725,7 @@ if RaidRoll_DB["Loot"]["CURRENT WINDOW"] == nil then RaidRoll_DB["Loot"]["CURREN
 
 --RR_LOOT_FRAME = CreateFrame("Frame","RR_LOOT_FRAME",UIParent)
 
-rr_LootFrame_backdrop = {
-  --bgFile="Interface\DialogFrame\UI-DialogBox-Background",  -- path to the background texture
-  --edgeFile="Interface\DialogFrame\UI-DialogBox-Border",  -- path to the border texture
-  
-	--bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",  -- path to the background texture
-	bgFile = 	"Interface\\AddOns\\SarychUI\\media\\components\\vendor\\addons\\RaidRoll\\Images\\Lich_King",	--"Interface/Tooltips/UI-Tooltip-Background",
-	edgeFile = 	"Interface\\Tooltips\\UI-Tooltip-Border",  -- path to the border texture
-  
-  tile = false,    -- true to repeat the background texture to fill the frame, false to scale it
-  tileSize = 32,  -- size (width or height) of the square repeating background tiles (in pixels)
-  edgeSize = 20,  -- thickness of edge segments and square size of edge corners (in pixels)
-  insets = {    -- distance from the edges of the frame to those of the background texture (in pixels)
-    left = 2,
-    right = 2,
-    top = 2,
-    bottom = 2
-  }
-}
-
-RR_LOOT_FRAME:SetBackdrop(rr_LootFrame_backdrop)
+SarychUI_ApplyRaidRollBackdrop(RR_LOOT_FRAME, true)
 
 -- purple
 --RR_LOOT_FRAME:SetBackdropColor(1,0,1,1);
@@ -1045,10 +1028,8 @@ end)
 														TryOnItem = true
 														RR_MouseOver(RR_MouseOverName,TryOnItem)
 													elseif IsShiftKeyDown() then
-														if ChatFrameEditBox:IsShown() then
-															InsertItem = true
-															RR_MouseOver(RR_MouseOverName,TryOnItem,InsertItem)
-														end
+														InsertItem = true
+														RR_MouseOver(self:GetName(),TryOnItem,InsertItem)
 													end
 												end
 											 end)
@@ -1257,13 +1238,21 @@ end
 					else
 						_G["RR_Loot_Announce_1_Button_"..i]:Show()
 						_G["RR_Loot_Announce_2_Button_"..i]:Show()
-						if RaidRoll_DBPC[UnitName("player")]["RR_Enable3Messages"] == true then _G["RR_Loot_Announce_3_Button_"..i]:Show() end
+						if RaidRoll_DBPC[UnitName("player")]["RR_Enable3Messages"] == true then
+							_G["RR_Loot_Announce_3_Button_"..i]:Show()
+						else
+							_G["RR_Loot_Announce_3_Button_"..i]:Hide()
+						end
 						_G["RR_Loot_RaidRollButton_"..i]:Show()
 					end
 				else
 					_G["RR_Loot_Announce_1_Button_"..i]:Show()
 					_G["RR_Loot_Announce_2_Button_"..i]:Show()
-					if RaidRoll_DBPC[UnitName("player")]["RR_Enable3Messages"] == true then _G["RR_Loot_Announce_3_Button_"..i]:Show() end
+					if RaidRoll_DBPC[UnitName("player")]["RR_Enable3Messages"] == true then
+						_G["RR_Loot_Announce_3_Button_"..i]:Show()
+					else
+						_G["RR_Loot_Announce_3_Button_"..i]:Hide()
+					end
 					_G["RR_Loot_RaidRollButton_"..i]:Show()
 				end
 				
@@ -1373,7 +1362,7 @@ function RR_MouseOver(ID,TryOnItem,InsertItem)
 			
 			
 			if InsertItem == true then
-				ChatFrameEditBox:Insert(LootItemlink)
+				ChatEdit_InsertLink(LootItemlink)
 			end
 			
 			if TryOnItem == true then
@@ -1475,6 +1464,7 @@ end
 --		SHOULD BE DISPLAYED.					--
 --	--	--	--	--	--	--	--	--	--	--	--
 function RR_LootButton(Whatbutton)
+	local Current_Window = RaidRoll_DB["Loot"]["CURRENT WINDOW"]
 
 
 	_,_,AnnounceType,ID,Button,ItemID = strsplit("_" ,Whatbutton)

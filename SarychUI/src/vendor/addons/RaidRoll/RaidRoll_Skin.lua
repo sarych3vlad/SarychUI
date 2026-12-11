@@ -46,6 +46,7 @@ local function GetElvUI()
 end
 
 local function ShouldSkip()
+	if RaidRollEnabled == false then return true end
 	local E = GetElvUI()
 	if IsAddOnLoaded and IsAddOnLoaded("ElvUI_AddOnSkins") and E then
 		-- Only skip when AddOnSkins will actually skin RaidRoll
@@ -354,13 +355,13 @@ end
 
 local LayoutRollColumns -- forward decl (used by LayoutBottomPanel)
 
--- SarychUI: no in-window title; close clipped to main window corner; list starts higher.
+-- SarychUI: item/countdown title band inside the window, above the roll list.
 local RR_STOCK_HEIGHT = 155
 
 -- Y for # / Name / Roll headers (and slider aligned just above them)
 local function GetListHeaderY()
 	if GetSkinStyle() == "SarychUI" then
-		return Scale(-14)
+		return -(SarychUI.WindowChrome.titleHeight + Scale(12))
 	end
 	return Scale(-30)
 end
@@ -369,9 +370,30 @@ local function EnsureRollFrameHeight()
 	-- Drop the old list/button gap pad; keep clearly user-resized taller frames.
 	if not RR_RollFrame or ShouldSkip() then return end
 	if GetSkinStyle() ~= "SarychUI" then return end
-	local h = RR_RollFrame:GetHeight() or RR_STOCK_HEIGHT
-	if h <= RR_STOCK_HEIGHT + Scale(40) then
-		RR_RollFrame:SetHeight(RR_STOCK_HEIGHT)
+	local target = RR_STOCK_HEIGHT + SarychUI.WindowChrome.titleHeight
+	local h = RR_RollFrame:GetHeight() or target
+	if h <= target + Scale(40) then
+		RR_RollFrame:SetHeight(target)
+	end
+end
+
+local function LayoutRollHeader()
+	if GetSkinStyle() ~= "SarychUI" or not RR_NAME_FRAME or not RR_Itemname then return end
+	local chrome = SarychUI.WindowChrome
+	chrome:ApplyDarkHeader(RR_NAME_FRAME)
+	RR_NAME_FRAME:ClearAllPoints()
+	RR_NAME_FRAME:SetPoint("TOPLEFT", RR_RollFrame, "TOPLEFT", 1, -1)
+	RR_NAME_FRAME:SetWidth(RR_RollFrame:GetWidth() - 2)
+	RR_Itemname:ClearAllPoints()
+	RR_Itemname:SetPoint("TOPLEFT", RR_NAME_FRAME, "TOPLEFT", Scale(8), -2)
+	RR_Itemname:SetSize(math.max(1, RR_NAME_FRAME:GetWidth() - Scale(13) - chrome.closeSize), chrome.titleHeight - 4)
+	RR_Itemname:SetJustifyH("LEFT")
+	RR_Itemname:SetJustifyV("MIDDLE")
+	RR_Itemname:SetWordWrap(false)
+	if RR_Close_Button then
+		RR_Close_Button:ClearAllPoints()
+		RR_Close_Button:SetPoint("TOPRIGHT", RR_RollFrame, "TOPRIGHT", -1, -1)
+		RR_Close_Button:SetFrameLevel(RR_NAME_FRAME:GetFrameLevel() + 2)
 	end
 end
 
@@ -594,6 +616,8 @@ local function LayoutBottomPanel()
 	end
 
 	LayoutRollColumns()
+	-- Native countdown updates also resize RR_NAME_FRAME: reclaim its header slot.
+	LayoutRollHeader()
 end
 
 -- Name / Rank / Roll / Group columns follow the actual frame width
@@ -760,6 +784,13 @@ SetTemplate = function(frame, template)
 	frame.rrSkinned = true
 end
 
+-- Window construction uses the same chrome as the completed skin. Never
+-- install the legacy landscape/dialog backdrop while waiting for first show.
+function SarychUI_ApplyRaidRollBackdrop(frame, transparent)
+	RefreshMedia()
+	SetTemplate(frame, transparent and "Transparent" or "Default")
+end
+
 local function SetModifiedBackdrop(self)
 	if GetSkinStyle() == "SarychUI" and ApplyThemeFlat(self, "buttonHover", "accent") then
 		return
@@ -881,31 +912,7 @@ local function HandleCloseButton(f, point)
 	if f.SetDisabledTexture then f:SetDisabledTexture("") end
 
 	if GetSkinStyle() == "SarychUI" then
-		-- Same as SarychUI options: 22×22 Cooltip plate + FontString "X"
-		f:SetSize(Scale(22), Scale(22))
-		f:SetHitRectInsets(0, 0, 0, 0)
-		ApplyThemeFlat(f, "buttonBg", "borderSoft")
-
-		if not f.rrCloseX then
-			local T = GetTheme()
-			local font = (T and T.fonts and T.fonts.normal) or "GameFontHighlightSmall"
-			local x = f:CreateFontString(nil, "OVERLAY", font)
-			x:SetPoint("CENTER", 1, 0)
-			x:SetText("X")
-			if T and T.SetTextColor then
-				T:SetTextColor(x, "text")
-			else
-				x:SetTextColor(0.92, 0.92, 0.92, 1)
-			end
-			f.rrCloseX = x
-		end
-
-		f:HookScript("OnEnter", function(btn)
-			ApplyThemeFlat(btn, "buttonHover", "accent")
-		end)
-		f:HookScript("OnLeave", function(btn)
-			ApplyThemeFlat(btn, "buttonBg", "borderSoft")
-		end)
+		SarychUI.WindowChrome:ApplyCloseButton(f)
 	else
 		if not f.Texture then
 			f.Texture = f:CreateTexture(nil, "OVERLAY")
@@ -926,8 +933,7 @@ local function HandleCloseButton(f, point)
 	if point then
 		f:ClearAllPoints()
 		if GetSkinStyle() == "SarychUI" then
-			-- Outside the Cooltip plate, flush to the right edge
-			f:SetPoint("TOPLEFT", point, "TOPRIGHT", Scale(1), Scale(-6))
+			f:SetPoint("TOPRIGHT", point, "TOPRIGHT", -1, -1)
 		else
 			f:SetPoint("TOPRIGHT", point, "TOPRIGHT", Scale(2), Scale(3))
 		end
@@ -974,17 +980,24 @@ local function RePoint(frame, ...)
 	frame:SetPoint(a1, a2, a3, a4, a5)
 end
 
+local mainSkinDirty, lootSkinDirty = true, true
+
 local function SkinRaidRoll()
 	if ShouldSkip() then return end
 	if not RR_RollFrame then return end
 	if not RR_Roll_RollButton then return end
+	if RR_RollFrame.rrSkinnedMain and not mainSkinDirty then return end
 
 	RefreshMedia()
 
 	if not RR_RollFrame.rrSkinnedMain then
 		SetTemplate(RR_RollFrame, "Transparent")
 		if RR_NAME_FRAME then
-			SetTemplate(RR_NAME_FRAME, "Default")
+			if GetSkinStyle() == "SarychUI" then
+				SarychUI.WindowChrome:ApplyDarkHeader(RR_NAME_FRAME)
+			else
+				SetTemplate(RR_NAME_FRAME, "Default")
+			end
 		end
 
 		HideRaidRollWindowTitle()
@@ -1027,7 +1040,7 @@ local function SkinRaidRoll()
 		RR_RollFrame.rrSkinnedMain = true
 	end
 
-	-- Fonts + scale: re-apply (safe to run more than once)
+	-- Refresh after first show or an explicit settings/dynamic-frame change.
 	ApplyFontToFrame(RR_RollFrame)
 	ApplyFontToFrame(RR_Frame)
 	ApplyFontToFrame(RR_NAME_FRAME)
@@ -1037,12 +1050,107 @@ local function SkinRaidRoll()
 	ApplyWindowScale(RR_RollFrame)
 	-- Re-layout after scale so string widths match final fonts
 	LayoutBottomPanel()
+	mainSkinDirty = false
+end
+
+local function LayoutLootTracker()
+	local root = RR_LOOT_FRAME
+	if ShouldSkip() or GetSkinStyle() ~= "SarychUI" or not root or not RR_LootIcon4
+		or not RR_Loot_CurrentVsMaxWindow then return end
+	local pad, gap = Scale(10), Scale(4)
+	local closeW = SarychUI.WindowChrome.closeSize
+	local linkW = math.max(Scale(70), ButtonTextWidth(RR_Loot_LinkLootButton) + Scale(16))
+	local clearW = math.max(Scale(82), ButtonTextWidth(RR_Loot_ButtonClear) + Scale(16))
+	local pageW = math.max(Scale(40), TextWidth(RR_Loot_CurrentVsMaxWindow) + gap)
+	local navW, buttonH = Scale(28), Scale(20)
+	local iconX, iconSize, textX = Scale(26), Scale(28), Scale(62)
+	local messageW, rollW = Scale(32), Scale(76)
+	for i = 1, 4 do
+		for j = 1, 3 do
+			messageW = math.max(messageW, ButtonTextWidth(_G["RR_Loot_Announce_"..j.."_Button_"..i]) + Scale(12))
+		end
+		rollW = math.max(rollW, ButtonTextWidth(_G["RR_Loot_RaidRollButton_"..i]) + Scale(16))
+	end
+	-- Account for localized header/footer labels and reserve room for all three messages.
+	local width = math.max(Scale(330), TextWidth(RR_Loot_String_WindowName) + linkW + closeW + pad * 4,
+		textX + messageW * 3 + rollW + gap * 4 + Scale(28),
+		pad * 2 + clearW + navW * 4 + gap * 3 + pageW + Scale(24))
+	local headerH = SarychUI.WindowChrome.titleHeight
+	local listTop, rowH, rowContentH = headerH + Scale(8), Scale(50), Scale(46)
+	local listH = rowH * 3 + rowContentH
+	local metaTop = listTop + listH + Scale(8)
+	local footerTop = metaTop + Scale(36)
+	local height = footerTop + buttonH + pad
+	local contentRight = width - Scale(28)
+	root:SetSize(width, height)
+	if not root.rrHeader then
+		root.rrHeader = CreateFrame("Frame", nil, root)
+		root.rrHeader:EnableMouse(false)
+		root.rrHeader:SetFrameLevel(root:GetFrameLevel())
+	end
+	SarychUI.WindowChrome:ApplyDarkHeader(root.rrHeader)
+	root.rrHeader:ClearAllPoints()
+	root.rrHeader:SetPoint("TOPLEFT", root, "TOPLEFT", 1, -1)
+	root.rrHeader:SetWidth(width - 2)
+	local function Place(widget, x, y, w, h)
+		widget:ClearAllPoints()
+		widget:SetPoint("TOPLEFT", root, "TOPLEFT", x, -y)
+		widget:SetSize(w, h)
+	end
+	local function Label(widget, x, y, w, h)
+		Place(widget, x, y, w, h)
+		widget:SetJustifyH("LEFT")
+		widget:SetJustifyV("TOP")
+		widget:SetWordWrap(false)
+	end
+	local linkX = width - 1 - closeW - gap - linkW
+	Label(RR_Loot_String_WindowName, pad, Scale(3), linkX - pad - gap, headerH - Scale(4))
+	RR_Loot_String_WindowName:SetJustifyV("MIDDLE")
+	Place(RR_Loot_LinkLootButton, linkX, 1, linkW, headerH)
+	for i = 1, 4 do
+		local top = listTop + (i - 1) * rowH
+		Label(_G["RR_Loot_LootID_String"..i], pad, top + Scale(2), Scale(12), Scale(14))
+		Place(_G["RR_LootIcon"..i], iconX, top, iconSize, iconSize)
+		local name = _G["RR_Loot_Name_String"..i]
+		Label(name, textX, top, contentRight - textX, Scale(26))
+		name:SetWordWrap(true)
+		name:SetNonSpaceWrap(false)
+		for j = 1, 3 do
+			Place(_G["RR_Loot_Announce_"..j.."_Button_"..i], textX + (j-1)*(messageW+gap),
+				top + Scale(28), messageW, Scale(18))
+		end
+		Place(_G["RR_Loot_RaidRollButton_"..i], contentRight - rollW, top + Scale(28), rollW, Scale(18))
+	end
+	-- The track spans just the four item rows, never the metadata/footer.
+	Place(RaidRoll_Loot_Slider, width - pad - Scale(10), listTop, Scale(10), listH)
+	Label(RR_Loot_String_MobName, pad, metaTop, width - pad * 2 - Scale(90), Scale(14))
+	Label(RR_Loot_HowManyLoots, width - pad - Scale(86), metaTop, Scale(86), Scale(14))
+	RR_Loot_HowManyLoots:SetJustifyH("RIGHT")
+	Label(RR_Loot_String_LooterName, pad, metaTop + Scale(14), width - pad * 2, Scale(14))
+	Place(RR_Loot_ButtonClear, pad, footerTop, clearW, buttonH)
+	local navX = width - pad - pageW - Scale(12) - (navW * 4 + gap * 3)
+	for i, button in ipairs({RR_Loot_ButtonFirst, RR_Loot_ButtonPrev, RR_Loot_ButtonNext, RR_Loot_ButtonLast}) do
+		Place(button, navX + (i-1)*(navW+gap), footerTop, navW, buttonH)
+	end
+	Label(RR_Loot_CurrentVsMaxWindow, width - pad - pageW, footerTop, pageW, buttonH)
+	RR_Loot_CurrentVsMaxWindow:SetJustifyH("RIGHT")
+	RR_Loot_CurrentVsMaxWindow:SetJustifyV("MIDDLE")
+	root.rrLootLines = root.rrLootLines or {}
+	for i, y in ipairs({headerH + Scale(2), listTop + rowH - Scale(2), listTop + rowH * 2 - Scale(2),
+		listTop + rowH * 3 - Scale(2), listTop + listH + Scale(4)}) do
+		local line = root.rrLootLines[i]
+		if not line then line = root:CreateTexture(nil, "BORDER"); root.rrLootLines[i] = line end
+		line:SetTexture(BLANK)
+		line:SetVertexColor(BORDER[1], BORDER[2], BORDER[3], 0.55)
+		Place(line, pad, y, contentRight - pad, Scale(1))
+	end
 end
 
 local function SkinLootTracker()
 	if ShouldSkip() then return end
 	if not RR_LOOT_FRAME then return end
 	if not RR_Loot_LinkLootButton then return end
+	if RR_LOOT_FRAME.rrSkinnedLoot and not lootSkinDirty then return end
 
 	RefreshMedia()
 
@@ -1065,10 +1173,10 @@ local function SkinLootTracker()
 			local a2 = _G["RR_Loot_Announce_2_Button_"..i]
 			local a3 = _G["RR_Loot_Announce_3_Button_"..i]
 			local rr = _G["RR_Loot_RaidRollButton_"..i]
-			if a1 then a1:Show(); HandleButton(a1) end
-			if a2 then a2:Show(); HandleButton(a2) end
-			if a3 then a3:Show(); HandleButton(a3) end
-			if rr then rr:Show(); HandleButton(rr) end
+			if a1 then HandleButton(a1) end
+			if a2 then HandleButton(a2) end
+			if a3 then HandleButton(a3) end
+			if rr then HandleButton(rr) end
 		end
 
 		for i = 1, RR_LOOT_FRAME:GetNumChildren() do
@@ -1083,19 +1191,53 @@ local function SkinLootTracker()
 	end
 
 	ApplyFontToFrame(RR_LOOT_FRAME)
+	LayoutLootTracker()
 	ApplyWindowScale(RR_LOOT_FRAME)
+	lootSkinDirty = false
 end
 
-local function TrySkinAll()
+local function SkinVisibleWindows()
 	if ShouldSkip() then return end
 	local ok, err = pcall(function()
-		RefreshMedia()
-		SkinRaidRoll()
-		SkinLootTracker()
+		if RR_RollFrame and RR_RollFrame:IsShown() then SkinRaidRoll() end
+		if RR_LOOT_FRAME and RR_LOOT_FRAME:IsShown() then SkinLootTracker() end
 	end)
 	if not ok and DEFAULT_CHAT_FRAME then
 		DEFAULT_CHAT_FRAME:AddMessage("|cffff5555RaidRoll skin error:|r "..tostring(err))
 	end
+end
+
+local function TrySkinAll(refresh)
+	if refresh then mainSkinDirty, lootSkinDirty = true, true end
+	-- Setup assigns OnShow after the XML roots already exist. Hook only after
+	-- its dynamic controls exist, otherwise SetScript discards the early hook
+	-- while rrSkinShowHooked incorrectly prevents it from being installed again.
+	if RR_RollFrame and RR_Roll_RollButton and not RR_RollFrame.rrSkinShowHooked then
+		RR_RollFrame.rrSkinShowHooked = true
+		RR_RollFrame:HookScript("OnShow", SkinVisibleWindows)
+	end
+	if RR_LOOT_FRAME and RR_Loot_LinkLootButton and not RR_LOOT_FRAME.rrSkinShowHooked then
+		RR_LOOT_FRAME.rrSkinShowHooked = true
+		RR_LOOT_FRAME:HookScript("OnShow", SkinVisibleWindows)
+	end
+	SkinVisibleWindows()
+end
+
+local function RefreshVisibleLayout()
+	if ShouldSkip() then return end
+	if RR_RollFrame and RR_RollFrame:IsShown() then
+		LayoutBottomPanel()
+	else
+		mainSkinDirty = true
+	end
+end
+
+-- The demo can be the first opener after login. Keep normal OnShow/hover hooks.
+function SarychUI_RefreshRaidRollSkin()
+	mainSkinDirty, lootSkinDirty = true, true
+	TrySkinAll(true)
+	SkinRaidRoll()
+	SkinLootTracker()
 end
 
 local function HookScaleSlider()
@@ -1138,38 +1280,39 @@ end
 if type(hooksecurefunc) == "function" then
 	if type(RR_ExtraFrame_Options) == "function" then
 		hooksecurefunc("RR_ExtraFrame_Options", function()
-			TrySkinAll()
+			TrySkinAll(true)
 			HookTooltips()
 		end)
 	end
 	if type(Setup_RR_Panel) == "function" then
 		hooksecurefunc("Setup_RR_Panel", function()
-			TrySkinAll()
+			TrySkinAll(true)
 			HookScaleSlider()
 			HookTooltips()
-			-- Setup_RR_Panel resets SetScale(user/100); re-apply Elv compensation after it
-			ApplyWindowScale(RR_RollFrame)
-			ApplyWindowScale(RR_LOOT_FRAME)
-			FixCheckboxLabels()
-			LayoutBottomPanel()
 		end)
+	end
+	if type(RR_SetupLootFrame) == "function" then
+		hooksecurefunc("RR_SetupLootFrame", function() TrySkinAll(true) end)
+	end
+	if type(RR_Loot_Display_Refresh) == "function" then
+		hooksecurefunc("RR_Loot_Display_Refresh", LayoutLootTracker)
 	end
 	-- Re-flow when ranks/width options change or options panel toggles
 	if type(RaidRoll_CheckButton_Update) == "function" then
-		hooksecurefunc("RaidRoll_CheckButton_Update", LayoutBottomPanel)
+		hooksecurefunc("RaidRoll_CheckButton_Update", RefreshVisibleLayout)
 	end
 	if type(RaidRoll_CheckButton_Update_Panel) == "function" then
-		hooksecurefunc("RaidRoll_CheckButton_Update_Panel", LayoutBottomPanel)
+		hooksecurefunc("RaidRoll_CheckButton_Update_Panel", RefreshVisibleLayout)
 	end
 	if type(RR_Roll_Options_Toggle) == "function" then
-		hooksecurefunc("RR_Roll_Options_Toggle", LayoutBottomPanel)
+		hooksecurefunc("RR_Roll_Options_Toggle", RefreshVisibleLayout)
 	end
 	if type(RR_RollFrame_SortOutSize) == "function" then
-		hooksecurefunc("RR_RollFrame_SortOutSize", LayoutBottomPanel)
+		hooksecurefunc("RR_RollFrame_SortOutSize", RefreshVisibleLayout)
 	end
 	-- A button show/hide + Award text changes here
 	if type(RR_Update_Name_Frame) == "function" then
-		hooksecurefunc("RR_Update_Name_Frame", LayoutBottomPanel)
+		hooksecurefunc("RR_Update_Name_Frame", RefreshVisibleLayout)
 	end
 end
 
@@ -1178,29 +1321,8 @@ boot:RegisterEvent("ADDON_LOADED")
 boot:RegisterEvent("PLAYER_LOGIN")
 boot:RegisterEvent("VARIABLES_LOADED")
 boot:SetScript("OnEvent", function(self, event, arg1)
-	if event == "ADDON_LOADED" then
-		if arg1 == "RaidRoll_LootTracker" or arg1 == "RaidRoll" or arg1 == "SarychUI" then
-			TrySkinAll()
-			HookTooltips()
-		end
-	else
-		TrySkinAll()
-		HookScaleSlider()
-		HookTooltips()
-		FixCheckboxLabels()
-		if not self.retried then
-			self.retried = true
-			local t = 0
-			self:SetScript("OnUpdate", function(frame, elapsed)
-				t = t + elapsed
-				if t > 0.5 then
-					frame:SetScript("OnUpdate", nil)
-					TrySkinAll()
-					HookScaleSlider()
-					HookTooltips()
-					FixCheckboxLabels()
-				end
-			end)
-		end
-	end
+	if event == "ADDON_LOADED" and arg1 ~= "RaidRoll_LootTracker" and arg1 ~= "RaidRoll" and arg1 ~= "SarychUI" then return end
+	TrySkinAll()
+	HookScaleSlider()
+	HookTooltips()
 end)

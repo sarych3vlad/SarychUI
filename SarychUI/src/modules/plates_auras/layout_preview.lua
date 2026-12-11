@@ -1,5 +1,5 @@
 -- SarychUI Plates Auras - live layout preview for options (sizes / positions).
--- Sticky mock nameplate matching in-game anchors; active slider slot is highlighted yellow.
+-- One module-wide native plate; the selected settings group owns the highlight.
 
 local CreateFrame = SarychUI.OptionsPool and SarychUI.OptionsPool.CreateFrame or CreateFrame
 local pairs = pairs
@@ -17,7 +17,8 @@ SarychUI = SarychUI or {}
 SarychUI.PlatesAurasLayoutPreview = SarychUI.PlatesAurasLayoutPreview or {}
 local Preview = SarychUI.PlatesAurasLayoutPreview
 
-local PREVIEW_H = 210
+local PREVIEW_H = 138
+local PREVIEW_MAX_H = 180
 local NOTICE_H = 18
 local PLATE_W = 128
 local PLATE_H = 12
@@ -32,49 +33,9 @@ local SAMPLE_ICONS = {
 	control = "Interface\\Icons\\Spell_Nature_Polymorph",
 	cast = "Interface\\Icons\\Spell_Shadow_PsychicScream",
 	mobility = "Interface\\Icons\\Ability_Rogue_Trip",
-	other = "Interface\\Icons\\Spell_Holy_DivineProtection",
+	other = "Interface\\Icons\\Spell_Holy_DivineIntervention",
 	player = "Interface\\Icons\\Ability_Warrior_Charge",
 }
-
--- Maps option keys to which slot(s) to highlight.
-local KEY_TO_SLOT = {
-	ICON_SIZE_CONTROL = "control",
-	ICON_SIZE_CAST = "cast",
-	ICON_SIZE_MOBILITY = "mobility",
-	ICON_SIZE_OTHER = "other",
-	ICON_SIZE_PLAYER = "player",
-	ICON_SIZE_PLAYER_WIDTH = "player",
-	ICON_SIZE_PLAYER_HEIGHT = "player",
-	MAX_PLAYER_AURAS = "player",
-	spacing = "player",
-	CentrY = "center",
-	CastX = "cast",
-	CastY = "cast",
-	PlayerOffsetY = "player",
-	RightX = "right",
-	RightY = "right",
-	OtherX = "other",
-	OtherY = "other",
-	alpha = "all",
-	scale = "all",
-	-- ElvUI responsive scale (center) / proportional offset keys.
-	["center.enabled"] = "center",
-	["center.factor"] = "center",
-	["center.maxBonus"] = "center",
-	["center.offsetMode"] = "center",
-	["center.widthFactor"] = "center",
-	["center.heightFactor"] = "center",
-	["player.offsetMode"] = "player",
-	["player.widthFactor"] = "player",
-	["player.heightFactor"] = "player",
-	["player.altRight"] = "player",
-	["right.offsetMode"] = "right",
-	["right.widthFactor"] = "right",
-	["right.heightFactor"] = "right",
-}
-
--- Preview simulates an enlarged ElvUI plate so center growth / proportional offsets show.
-local PREVIEW_ELVUI_PLATE_SCALE = 1.3
 
 local RESPONSIVE_SCALE_DEFAULTS = {
 	center = { enabled = true, factor = 0.55, maxBonus = 0.20 },
@@ -212,18 +173,69 @@ local function ProportionalExtra(slotName, plateW, plateH)
 	return plateW * wf, plateH * hf
 end
 
+-- Resolve the composition in stage-local coordinates. Screen bounds can still
+-- describe the previous layout during the first show (especially FontStrings).
+-- Reading anchors also makes fitting independent of the window's position.
+local POINTS = {
+	BOTTOMLEFT={0,0}, BOTTOM={.5,0}, BOTTOMRIGHT={1,0},
+	LEFT={0,.5}, CENTER={.5,.5}, RIGHT={1,.5},
+	TOPLEFT={0,1}, TOP={.5,1}, TOPRIGHT={1,1},
+}
+local function LocalBounds(stage)
+	local scales, rects, visiting = {[stage]=1}, {}, {}
+	rects[stage] = {-.5, -.5, 1, 1}
+	local function Scale(region)
+		if not region then return 1 end
+		if scales[region] then return scales[region] end
+		local scale = Scale(region:GetParent()) * (region.GetScale and region:GetScale() or 1)
+		scales[region] = scale
+		return scale
+	end
+	local function Rect(region)
+		if not region then return end
+		if rects[region] then return rects[region] end
+		if visiting[region] then return end
+		visiting[region] = true
+		local scale = Scale(region)
+		local width, height = region:GetWidth() or 0, region:GetHeight() or 0
+		if region:GetObjectType() == "FontString" then
+			width, height = region:GetStringWidth(), region:GetStringHeight()
+		end
+		width, height = width * scale, height * scale
+		local x1, y1, px1, py1, x2, y2, px2, py2
+		for i = 1, (region:GetNumPoints() or 0) do
+			local point, anchor, relative, x, y = region:GetPoint(i)
+			-- GetPoint is normalized by the client; accept short forms in mocks.
+			if type(anchor) == "number" then
+				x, y, anchor, relative = anchor, relative, region:GetParent(), point
+			end
+			anchor = anchor or region:GetParent()
+			local rect = Rect(anchor)
+			local p, r = POINTS[point], POINTS[relative or point]
+			if rect and p and r then
+				local ax, ay = rect[1]+rect[3]*r[1]+(x or 0)*scale,
+					rect[2]+rect[4]*r[2]+(y or 0)*scale
+				if not x1 then x1, y1, px1, py1 = ax, ay, p[1], p[2]
+				else
+					if p[1] ~= px1 then x2, px2 = ax, p[1] end
+					if p[2] ~= py1 then y2, py2 = ay, p[2] end
+				end
+			end
+		end
+		if x1 then
+			if x2 then width = (x2-x1)/(px2-px1) end
+			if y2 then height = (y2-y1)/(py2-py1) end
+			rects[region] = {x1-width*px1, y1-height*py1, width, height}
+		end
+		visiting[region] = nil
+		return rects[region]
+	end
+	return Rect
+end
+
 local function IsActive(slotName)
-	local key = Preview._activeKey
-	if not key then return false end
-	local mapped = KEY_TO_SLOT[key]
-	if mapped == "all" then return true end
-	if mapped == "center" then
-		return slotName == "control" or slotName == "cast" or slotName == "center"
-	end
-	if mapped == "right" then
-		return slotName == "mobility" or slotName == "other" or slotName == "right"
-	end
-	return mapped == slotName
+	local selected = Preview._selectedGroup
+	return selected == "all" or selected == slotName
 end
 
 local function ApplySlotStyle(frame, active)
@@ -232,13 +244,23 @@ local function ApplySlotStyle(frame, active)
 		local f = active and ACTIVE_FILL or SLOT_FILL
 		frame.bg:SetVertexColor(f[1], f[2], f[3], f[4])
 	end
-	if frame.border then
+	if frame.borderEdges then
+		-- Leave a gap between the editing highlight and the spell's own border.
+		local padding = active and Preview._spellMode and 4 or 1
+		if frame.selectionBorder._padding ~= padding then
+			frame.selectionBorder:ClearAllPoints()
+			frame.selectionBorder:SetPoint("TOPLEFT", frame.icon, "TOPLEFT", -padding, padding)
+			frame.selectionBorder:SetPoint("BOTTOMRIGHT", frame.icon, "BOTTOMRIGHT", padding, -padding)
+			frame.selectionBorder._padding = padding
+		end
 		local b = active and ACTIVE_BORDER or DIM_BORDER
-		frame.border:SetVertexColor(b[1], b[2], b[3], b[4])
+		for _, edge in ipairs(frame.borderEdges) do
+			edge:SetVertexColor(b[1], b[2], b[3], b[4])
+		end
 	end
 	if frame.icon then
-		frame.icon:SetDesaturated(not active)
-		frame.icon:SetAlpha(active and 1 or 0.55)
+		frame.icon:SetDesaturated(false)
+		frame.icon:SetAlpha(1)
 	end
 	if frame.label then
 		if active then
@@ -249,57 +271,55 @@ local function ApplySlotStyle(frame, active)
 	end
 end
 
-local function ApplySquareIcon(icon)
-	if not icon then return end
+local function ApplySlotIconGeometry(slot, size, width, height)
+	local icon = slot.icon
 	icon:ClearAllPoints()
-	icon:SetPoint("TOPLEFT", 1, -1)
-	icon:SetPoint("BOTTOMRIGHT", -1, 1)
-	icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-end
-
--- Match in-game CreateAuraIcon crop for rectangular player strip icons.
-local function ApplyPlayerIconCrop(icon, size, width, height)
-	if not icon then return end
-	size = math_max(1, size or 28)
-	width = math_max(1, width or size)
-	height = math_max(1, height or (size * 0.67))
-	icon:ClearAllPoints()
-	icon:SetSize(width, height)
-	icon:SetPoint("CENTER", icon:GetParent(), "CENTER", 0, 0)
-	local imageScale = 1.17
-	local cropAmount = (imageScale - 1) / (2 * imageScale)
-	local cropTop = (size - height) / (2 * size)
-	if cropTop < 0 then cropTop = 0 end
-	if cropTop > 0.45 then cropTop = 0.45 end
-	local cropBottom = 1 - cropTop
-	local finalCropTop = cropTop + cropAmount
-	local finalCropBottom = cropBottom - cropAmount
-	local finalCropLeft = cropAmount
-	local finalCropRight = 1 - cropAmount
-	icon:SetTexCoord(finalCropLeft, finalCropRight, finalCropTop, finalCropBottom)
+	icon:SetPoint("CENTER", slot, "CENTER", 0, 0)
+	SarychUI.Frameworks.ApplyAuraIconGeometry(icon, size, width, height)
 end
 
 local function MakeSlot(parent, iconPath, labelText)
 	local f = CreateFrame("Frame", nil, parent, nil, "plates_auras.layout_preview:1")
 	f:SetFrameLevel((parent:GetFrameLevel() or 1) + 2)
 
-	local border = f:CreateTexture(nil, "BACKGROUND")
-	border:SetPoint("TOPLEFT", -1, 1)
-	border:SetPoint("BOTTOMRIGHT", 1, -1)
-	border:SetTexture("Interface\\Buttons\\WHITE8X8")
-	border:SetVertexColor(DIM_BORDER[1], DIM_BORDER[2], DIM_BORDER[3], DIM_BORDER[4])
-	f.border = border
-
-	local bg = f:CreateTexture(nil, "ARTWORK")
+	local bg = f:CreateTexture(nil, "BACKGROUND")
 	bg:SetAllPoints()
 	bg:SetTexture("Interface\\Buttons\\WHITE8X8")
 	bg:SetVertexColor(SLOT_FILL[1], SLOT_FILL[2], SLOT_FILL[3], SLOT_FILL[4])
 	f.bg = bg
 
-	local icon = f:CreateTexture(nil, "OVERLAY")
+	local icon = f:CreateTexture(nil, "ARTWORK")
 	icon:SetTexture(iconPath or "Interface\\Icons\\INV_Misc_QuestionMark")
-	ApplySquareIcon(icon)
+	icon:SetPoint("CENTER", f, "CENTER", 0, 0)
 	f.icon = icon
+	f.auraIcon = icon
+	f._sampleTexture = iconPath
+	-- Rectangular player textures can extend beyond their slot. Outline the
+	-- visible texture on a higher frame level so none of the four sides is covered.
+	local border = CreateFrame("Frame", nil, f, nil, "plates_auras.layout_preview:border")
+	border:SetFrameLevel(f:GetFrameLevel() + 1)
+	border:SetPoint("TOPLEFT", icon, "TOPLEFT", -1, 1)
+	border:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 1, -1)
+	f.selectionBorder, f.borderEdges = border, {}
+	local timer = border:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	timer:SetPoint("CENTER", icon, "CENTER", 0, 0)
+	timer:Hide()
+	f.cooldownText = timer
+	for _, side in ipairs({"TOP", "BOTTOM", "LEFT", "RIGHT"}) do
+		local edge = border:CreateTexture(nil, "OVERLAY")
+		edge:SetTexture("Interface\\Buttons\\WHITE8X8")
+		if side == "TOP" or side == "BOTTOM" then
+			edge:SetPoint(side .. "LEFT", border, side .. "LEFT", 0, 0)
+			edge:SetPoint(side .. "RIGHT", border, side .. "RIGHT", 0, 0)
+			edge:SetHeight(1)
+		else
+			edge:SetPoint("TOP" .. side, border, "TOP" .. side, 0, 0)
+			edge:SetPoint("BOTTOM" .. side, border, "BOTTOM" .. side, 0, 0)
+			edge:SetWidth(1)
+		end
+		edge:SetVertexColor(unpack(DIM_BORDER))
+		tinsert(f.borderEdges, edge)
+	end
 
 	if labelText then
 		local fs = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -311,19 +331,37 @@ local function MakeSlot(parent, iconPath, labelText)
 	return f
 end
 
-function Preview:SetActiveKey(key)
-	self._activeKey = key
-	if SarychUI and SarychUI.ApplyOptionsPreviewLive then
-		SarychUI.ApplyOptionsPreviewLive(self, key, self._live[key])
-	else
-		self:RefreshAll()
+local function SampleIcon(slot, spellID)
+	local texture = GetSpellInfo and select(3, GetSpellInfo(spellID))
+	return texture or SAMPLE_ICONS[slot]
+end
+
+-- Hover and slider focus never change the selected aura group.
+function Preview:SetActiveKey() end
+
+function Preview:SetSelectedGroup(group, spellMode)
+	spellMode = not not spellMode
+	local changed = self._selectedGroup ~= group or self._spellMode ~= spellMode or self._selectedSpell ~= nil
+	self._selectedGroup = group
+	self._spellMode = not not spellMode
+	self._selectedSpell = nil
+	if changed then self:RefreshAll() end
+end
+
+function Preview:SetSelectedSpell(spellID)
+	self._selectedSpell = spellID
+	self:RefreshSelectedSpell()
+end
+
+function Preview:RefreshSelectedSpell()
+	for _, host in ipairs(self._instances) do
+		if host.RefreshSelectedSpell then host:RefreshSelectedSpell() end
 	end
 end
 
 function Preview:SetLiveValue(key, value)
 	if key == nil then return end
 	self._live[key] = value
-	self._activeKey = key
 	if SarychUI and SarychUI.ApplyOptionsPreviewLive then
 		SarychUI.ApplyOptionsPreviewLive(self, key, value)
 	else
@@ -382,30 +420,18 @@ function Preview:ClearStickyHosts()
 end
 
 function Preview:Create(parent, tab, noticeText)
-	-- Drop previous sticky hosts from other tabs / remounts.
+	-- The options window owns this host across the module tabs.
 	self:ClearStickyHosts()
-	tab = tab or "sizes"
 	local T = SarychUI.OptionsTheme
-	local OW = SarychUI.OptionsWindow
 
-	-- Spacer stays in the scroll child so content doesn't jump under the sticky preview.
-	local spacer = CreateFrame("Frame", nil, parent, nil, "plates_auras.layout_preview:2")
-	spacer:SetHeight(PREVIEW_H + 6)
-
-	-- Sticky host lives on the content panel (outside the scroll child), flush to top.
-	local stickyParent = (OW and OW.content) or parent
-	local host = CreateFrame("Frame", nil, stickyParent, nil, "plates_auras.layout_preview:3", spacer)
+	local host = CreateFrame("Frame", nil, parent, nil, "plates_auras.layout_preview:3")
 	host:SetHeight(PREVIEW_H)
-	host._previewTab = tab
-	host.spacer = spacer
+	host.spacer = host
 	if type(noticeText) == "function" then
 		host._noticeTextFn = noticeText
 		local ok, text = pcall(noticeText)
 		noticeText = (ok and text) or ""
 	end
-	host:SetFrameStrata((stickyParent.GetFrameStrata and stickyParent:GetFrameStrata()) or "DIALOG")
-	host:SetFrameLevel((stickyParent:GetFrameLevel() or 1) + 40)
-
 	if T and T.ApplyFlat then
 		T:ApplyFlat(host, T.colors.panelBg or { 0.07, 0.07, 0.09, 0.97 }, T.colors.borderSoft)
 	else
@@ -421,77 +447,223 @@ function Preview:Create(parent, tab, noticeText)
 	notice:SetJustifyH("LEFT")
 	notice:SetText(tostring(noticeText or ""))
 	host._notice = notice
+	local widgets = SarychUI.OptionsWidgets
+	if widgets then
+		local reset = widgets:Button(host, SarychUI:T("ui.plates_auras.reset_all"), function()
+			local mod = Module()
+			if mod and mod.ConfirmResetDisplayProfile then mod:ConfirmResetDisplayProfile() end
+		end)
+		reset:SetPoint("TOPRIGHT", host, "TOPRIGHT", -8, -3)
+		reset:SetHeight(NOTICE_H)
+		reset.label:SetFontObject(T.fonts.nav)
+		reset:SetWidth(math_max(90, reset.label:GetStringWidth() + 20))
+		reset:SetFrameLevel(host:GetFrameLevel() + 10)
+		notice:ClearAllPoints()
+		notice:SetPoint("TOPLEFT", host, "TOPLEFT", 8, -5)
+		notice:SetPoint("RIGHT", reset, "LEFT", -8, 0)
+		host._resetAll = reset
+	end
 
-	local stage = CreateFrame("Frame", nil, host, nil, "plates_auras.layout_preview:4")
-	stage:SetPoint("TOPLEFT", 6, -(NOTICE_H + 4))
-	stage:SetPoint("BOTTOMRIGHT", -6, 6)
+	local viewport = CreateFrame("Frame", nil, host, nil, "plates_auras.layout_preview:viewport")
+	viewport:SetPoint("TOPLEFT", 12, -(NOTICE_H + 8))
+	viewport:SetPoint("BOTTOMRIGHT", -12, 12)
+	local stage = CreateFrame("Frame", nil, viewport, nil, "plates_auras.layout_preview:4")
+	stage:SetSize(1, 1)
+	stage:SetPoint("CENTER", viewport, "CENTER", 0, 0)
 
-	-- Mock nameplate (classic health bar look).
-	local plate = CreateFrame("Frame", nil, stage, nil, "plates_auras.layout_preview:5")
-	plate:SetSize(PLATE_W, PLATE_H)
-	plate:SetFrameLevel((stage:GetFrameLevel() or 1) + 1)
-	local plateEdge = plate:CreateTexture(nil, "BACKGROUND")
-	plateEdge:SetPoint("TOPLEFT", -1, 1)
-	plateEdge:SetPoint("BOTTOMRIGHT", 1, -1)
-	plateEdge:SetTexture("Interface\\Buttons\\WHITE8X8")
-	plateEdge:SetVertexColor(0, 0, 0, 0.85)
-	local plateBg = plate:CreateTexture(nil, "ARTWORK")
-	plateBg:SetAllPoints()
-	plateBg:SetTexture("Interface\\Buttons\\WHITE8X8")
-	plateBg:SetVertexColor(0.12, 0.72, 0.12, 0.95)
+	local native = SarychUI.NameplatePreview
+	local plate = native and native:Create(stage, "ENEMY_NPC")
+	if not plate then
+		-- Only used when the isolated preview harness has not loaded nameplates.
+		plate = CreateFrame("Frame", nil, stage, nil, "plates_auras.layout_preview:5")
+		plate:SetSize(PLATE_W, PLATE_H)
+	end
+	local auraRoot = CreateFrame("Frame", nil, stage, nil, "plates_auras.layout_preview:root")
+	auraRoot:SetAllPoints(plate)
+	auraRoot.UnitFrame = plate
+	host._plate, host._auraRoot, host._stage = plate, auraRoot, stage
 
 	-- Mirror in-game hierarchy: centerContainer / mobilityContainer / playerFrame.
-	local centerContainer = CreateFrame("Frame", nil, stage, nil, "plates_auras.layout_preview:6")
+	local centerContainer = CreateFrame("Frame", nil, auraRoot, nil, "plates_auras.layout_preview:6")
 	centerContainer:SetFrameLevel((stage:GetFrameLevel() or 1) + 3)
-	local control = MakeSlot(centerContainer, SAMPLE_ICONS.control, "CC")
-	local cast = MakeSlot(centerContainer, SAMPLE_ICONS.cast, "Cast")
+	local control = MakeSlot(centerContainer, SampleIcon("control", 118))
+	local cast = MakeSlot(centerContainer, SampleIcon("cast", 15487))
 
-	local mobilityContainer = CreateFrame("Frame", nil, stage, nil, "plates_auras.layout_preview:7")
+	local mobilityContainer = CreateFrame("Frame", nil, auraRoot, nil, "plates_auras.layout_preview:7")
 	mobilityContainer:SetFrameLevel((stage:GetFrameLevel() or 1) + 3)
-	local other = MakeSlot(mobilityContainer, SAMPLE_ICONS.other, "Other")
-	local mobility = MakeSlot(mobilityContainer, SAMPLE_ICONS.mobility, "Mob")
+	local other = MakeSlot(mobilityContainer, SampleIcon("other", 642))
+	local mobility = MakeSlot(mobilityContainer, SampleIcon("mobility", 1715))
 
 	-- Sibling of centerContainer under stage (mirrors in-game unitFrame parenting).
-	local playerFrame = CreateFrame("Frame", nil, stage, nil, "plates_auras.layout_preview:8")
+	local playerFrame = CreateFrame("Frame", nil, auraRoot, nil, "plates_auras.layout_preview:8")
 	playerFrame:SetFrameLevel((stage:GetFrameLevel() or 1) + 3)
 	local playerSlots = {}
-	for i = 1, 8 do
+	for i = 1, 12 do
 		playerSlots[i] = MakeSlot(playerFrame, SAMPLE_ICONS.player)
 	end
 
+	auraRoot.centerContainer, auraRoot.mobilityContainer, auraRoot.playerFrame = centerContainer, mobilityContainer, playerFrame
+	host._slots = {control=control, cast=cast, mobility=mobility, other=other, player=playerSlots}
+	local glow = SarychUI.PlatesAurasGlow
+	local function PaintNativeBorders(selected, resolved)
+		local enabled = ReadDisplay().nativeDebuffColors == true
+		local apply = SarychUI.Frameworks.ApplyDebuffTypeBorder
+		local samples = {control="Magic", cast="Magic", mobility="none", player="none"}
+		for group, entry in pairs(host._slots) do
+			local slots = group == "player" and entry or {entry}
+			for _, slot in ipairs(slots) do
+				local debuffType, harmful = samples[group], samples[group] ~= nil
+				if slot == selected then
+					local lib = LibStub and LibStub("LibAuraInfo-1.0", true)
+					debuffType = lib and lib.GetDebuffType and lib:GetDebuffType(slot.spellID)
+					local kind = resolved and resolved.type
+					harmful = kind == "cc" or kind == "silence" or kind == "interrupts"
+						or kind == "snare" or kind == "roots" or kind == "disarm"
+						or (IsHarmfulSpell and IsHarmfulSpell((GetSpellInfo(slot.spellID))))
+					-- FrameXML uses the default red border when a debuff has no
+					-- available dispel type. Missing library metadata must not hide it.
+					if debuffType == "unknown" then debuffType = nil end
+				end
+				apply(slot, slot.icon, enabled, harmful, debuffType)
+			end
+		end
+	end
+	local function StopSelectedSpell()
+		local slot = host._selectedSpellIcon
+		if slot and glow then glow.Stop(slot) end
+	end
+	local function RestoreSelectedSpell()
+		local slot = host._selectedSpellIcon
+		if not slot then return end
+		StopSelectedSpell()
+		slot.icon:SetTexture(slot._sampleTexture)
+		slot.spellID = nil
+		-- Restore a disabled spell's sample without overriding a hidden player row.
+		if slot ~= playerSlots[1] or Num(LiveOr("MAX_PLAYER_AURAS", ReadSizes().MAX_PLAYER_AURAS), 6) > 0 then
+			slot:Show()
+		end
+		host._selectedSpellIcon = nil
+	end
+	host.RefreshSelectedSpell = function()
+		local owner = Module()
+		local id = Preview._spellMode and Preview._selectedSpell
+		local data = id and owner and owner:GetSpellData()[id]
+		local db = SarychUI.db and SarychUI.db.profile.modules.plates_auras
+		local override = id and db and db.spells and db.spells[id]
+		local resolved = {}
+		for key, value in pairs(data or {}) do resolved[key] = value end
+		for key, value in pairs(override or {}) do resolved[key] = value end
+		local group = Preview._selectedGroup
+		local slot = data and (group == "player" and playerSlots[1] or host._slots[group])
+		if host._selectedSpellIcon ~= slot then RestoreSelectedSpell() end
+		if not slot then PaintNativeBorders(); return end
+		host._selectedSpellIcon = slot
+		slot.spellID = id
+		PaintNativeBorders(slot, resolved)
+		slot.icon:SetTexture(select(3, GetSpellInfo(id)) or "Interface\\Icons\\INV_Misc_QuestionMark")
+		if not slot.border then
+			-- Reuse the real aura glow renderer on the existing layout slot.
+			-- The thin selection outline remains independent of the spell's glow.
+			slot.border = slot:CreateTexture(nil, "OVERLAY")
+			slot.border:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+			slot.border:SetBlendMode("ADD")
+			slot.border:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+			slot.border:SetPoint("CENTER", slot.icon, "CENTER", .4, .5)
+			slot.border:Hide()
+			if glow then
+				glow.Install(slot)
+				slot:HookScript("OnHide", function(self) glow.Stop(self) end)
+			end
+		end
+		slot.border:SetSize(slot.icon:GetWidth() * 1.67, slot.icon:GetHeight() * 1.67)
+		if resolved.removed or resolved.enabled == false or resolved.enabled == 0
+			or (db and (db.enabled == false or db.enabled == 0)) then
+			slot:Hide()
+			StopSelectedSpell()
+			return
+		end
+		if slot ~= playerSlots[1] or Num(LiveOr("MAX_PLAYER_AURAS", ReadSizes().MAX_PLAYER_AURAS), 6) > 0 then
+			slot:Show()
+		end
+		if not host:IsVisible() or not slot:IsVisible() then StopSelectedSpell(); return end
+		if glow then glow.Start(slot, resolved) end
+	end
+	local cooldownSlots = {control, cast, mobility, other}
+	for _, slot in ipairs(playerSlots) do tinsert(cooldownSlots, slot) end
+	local timerOptions = {context="auraTracking"}
+	local function ClearSlotSweep(slot)
+		if SarychUI.TextureCooldown then SarychUI.TextureCooldown.Clear(slot) end
+		-- Keep native/custom borders above the artwork even without a cooldown.
+		slot.icon:SetDrawLayer("ARTWORK")
+		slot.bg:Show()
+	end
+	local function ClearSlotCooldown(slot)
+		ClearSlotSweep(slot)
+		slot.cooldownText:Hide()
+	end
+	local function StopCooldownPreview()
+		host:SetScript("OnUpdate", nil)
+		host._cooldownStarted = nil
+		for _, slot in ipairs(cooldownSlots) do ClearSlotCooldown(slot) end
+	end
+	local function PaintCooldownPreview()
+		local progress = ((GetTime() - host._cooldownStarted) % 8) / 8
+		local cc = SarychUI.modules and SarychUI.modules.cc
+		for _, slot in ipairs(cooldownSlots) do
+			if slot:IsVisible() then
+				if host._showCooldownSweep then
+					-- The production cooldown places the icon below its sweep.
+					slot.bg:Hide()
+					SarychUI.TextureCooldown.SetProgress(slot, slot.icon, progress)
+				else
+					ClearSlotSweep(slot)
+				end
+				if cc and cc.UpdateTimerText then
+					cc:UpdateTimerText(slot.cooldownText, 8 * (1-progress), 8, slot, false, timerOptions)
+				else
+					slot.cooldownText:Hide()
+				end
+			else
+				ClearSlotCooldown(slot)
+			end
+		end
+	end
 	local function Layout()
+		if host._layoutBusy or host._placingSharedPreview then return end
+		host._layoutBusy = true
+		local heightChanged = false
 		local sizes = ReadSizes()
 		local pos = ReadPositions()
 		local disp = ReadDisplay()
 		local scale = Num(LiveOr("scale", disp.scale), 1)
+		local legion=SarychUI.GetNameplateMode and SarychUI:GetNameplateMode()=="legion"
+		local hi=legion and SarychUI:GetModule("health_indicators",true)
+		if hi and hi.GetLegionAuraScale then scale=scale*hi:GetLegionAuraScale()*hi:GetLegionConfig().scale end
 		local alpha = Num(LiveOr("alpha", disp.alpha), 1)
 		local elvuiMode = IsElvUIPreviewMode()
 		local altRight = FlagOn(LiveOrSlot("player", "altRight", ReadLayoutSlot("player").altRight))
 		local standardIcons = FlagOn(LiveOrSlot("player", "standardIcons", ReadLayoutSlot("player").standardIcons))
-		-- In ElvUI mode preview shows the plate as if targeted, so responsive/proportional
-		-- sliders produce a visible change (same idea as in-game targetScale).
-		local plateScale = elvuiMode and PREVIEW_ELVUI_PLATE_SCALE or 1
-		local plateW = PLATE_W * plateScale
-		local plateH = PLATE_H * plateScale
+		if native then native:Refresh(plate, SarychUI.GetNameplateMode and SarychUI:GetNameplateMode() or (elvuiMode and "elvui" or "classic")) end
+		local plateScale = 1
+		local plateW = plate.health and plate.health:GetWidth() or PLATE_W
+		local plateH = plate.health and plate.health:GetHeight() or PLATE_H
 		-- Center can grow with plate; player strip stays at base size.
 		local centerMult = 1 + (elvuiMode and ResponsiveBonus("center", plateScale) or 0)
 
 		local szControl = Num(LiveOr("ICON_SIZE_CONTROL", sizes.ICON_SIZE_CONTROL), 46) * centerMult
 		local szCast = Num(LiveOr("ICON_SIZE_CAST", sizes.ICON_SIZE_CAST), 46) * centerMult
-		local szMob = Num(LiveOr("ICON_SIZE_MOBILITY", sizes.ICON_SIZE_MOBILITY), 30) * scale
-		local szOther = Num(LiveOr("ICON_SIZE_OTHER", sizes.ICON_SIZE_OTHER), 30) * scale
+		local szMob = Num(LiveOr("ICON_SIZE_MOBILITY", sizes.ICON_SIZE_MOBILITY), 30)
+		local szOther = Num(LiveOr("ICON_SIZE_OTHER", sizes.ICON_SIZE_OTHER), 30)
 		local szPlayer = Num(LiveOr("ICON_SIZE_PLAYER", sizes.ICON_SIZE_PLAYER), 28)
-		local pw = Num(LiveOr("ICON_SIZE_PLAYER_WIDTH", sizes.ICON_SIZE_PLAYER_WIDTH), 30)
-		local ph = Num(LiveOr("ICON_SIZE_PLAYER_HEIGHT", sizes.ICON_SIZE_PLAYER_HEIGHT), 20)
-		if pw < 8 then pw = szPlayer end
-		if ph < 8 then ph = math_max(8, szPlayer * 0.67) end
 		-- Default: strip frame is square-base * 0.67, icon cropped to width/height.
 		-- Alt right: whole square icons, like the Mob/Other slots.
 		local playerFrameW = szPlayer
 		local playerFrameH = (altRight or standardIcons) and szPlayer or (szPlayer * 0.67)
+		-- The row contains the complete icon height in either shape.
+		local playerRowH = playerFrameH
 
 		local maxPlayer = math_floor(Num(LiveOr("MAX_PLAYER_AURAS", sizes.MAX_PLAYER_AURAS), 6) + 0.5)
-		maxPlayer = math_max(0, math_min(8, maxPlayer))
+		maxPlayer = math_max(0, math_min(12, maxPlayer))
 		local spacing = Num(LiveOr("spacing", ReadPlayerSpacing()), 2)
 
 		local centrY = Num(LiveOr("CentrY", pos.CentrY), 47)
@@ -508,31 +680,19 @@ function Preview:Create(parent, tab, noticeText)
 		end
 		-- Same drop CC/cast use in-game when the player strip is not under them.
 		-- Classic hardcodes 30; ElvUI uses layout.center.noPlayerLift.
+		local centerLift = not altRight and maxPlayer > 0
+            and SarychUI.Frameworks.AuraPlayerRowLift(szPlayer, standardIcons) or 0
 		local centerDrop = 0
-		if altRight then
+		if altRight or maxPlayer == 0 then
 			if elvuiMode then
 				centerDrop = Num(ReadLayoutSlot("center").noPlayerLift, 30)
 			else
 				centerDrop = 30
 			end
 		end
-		-- CastX/CastY/OtherX/OtherY exist in options DB but classic layout packs
-		-- icons inside containers (gap 4). Keep them for highlight only.
-
-		local stageW = stage:GetWidth() or 400
-		local stageH = stage:GetHeight() or (PREVIEW_H - 28)
-		if stageW < 80 then stageW = 400 end
-		if stageH < 40 then stageH = PREVIEW_H - 28 end
-
-		-- Place plate in the lower-middle of the stage (room above for CentrY).
-		-- Alt right stacks player icons upward on the right, so drop the mock lower
-		-- and leave it more room; everything stays relative to the plate either way.
-		local plateX = stageW * (altRight and 0.36 or 0.42)
-		local plateY = stageH * (altRight and 0.80 or 0.62)
-
-		plate:ClearAllPoints()
-		plate:SetSize(plateW, plateH)
-		plate:SetPoint("CENTER", stage, "TOPLEFT", plateX, -plateY)
+		stage:SetScale(1)
+		stage:ClearAllPoints(); stage:SetPoint("CENTER", viewport, "CENTER", 0, 0)
+		plate:ClearAllPoints(); plate:SetPoint("CENTER", stage, "CENTER", 0, 0)
 
 		-- centerContainer: CENTER of plate TOP + CentrY (in-game).
 		-- Preview uses 1:1 offsets; clamp so icons stay inside the stage.
@@ -541,30 +701,37 @@ function Preview:Create(parent, tab, noticeText)
 		centerContainer:SetScale(scale)
 		centerContainer:ClearAllPoints()
 		centerContainer:SetSize(centerW, centerH)
-		centerContainer:SetPoint("CENTER", plate, "TOP", centerExtraX, centrY + centerExtraY - centerDrop)
+		centerContainer:SetPoint("CENTER", plate, "TOP", centerExtraX, centrY + centerExtraY - centerDrop + centerLift)
+		if hi and hi.AnchorLegionAuras then hi:AnchorLegionAuras(plate,centerContainer,"center",0,centrY-centerDrop+centerLift) end
 
 		control:ClearAllPoints()
 		control:SetSize(szControl, szControl)
+		ApplySlotIconGeometry(control, szControl)
 		control:SetPoint("LEFT", centerContainer, "LEFT", 0, 0)
 
 		cast:ClearAllPoints()
 		cast:SetSize(szCast, szCast)
+		ApplySlotIconGeometry(cast, szCast)
 		cast:SetPoint("RIGHT", centerContainer, "RIGHT", 0, 0)
 
 		-- mobilityContainer: LEFT of plate RIGHT + RightX/RightY.
 		-- In-game when both shown: Other then Mobility (left -> right), gap 4.
 		local rightW = szOther + szMob + 4
 		local rightH = math_max(szOther, szMob)
+		mobilityContainer:SetScale(scale)
 		mobilityContainer:ClearAllPoints()
 		mobilityContainer:SetSize(rightW, rightH)
 		mobilityContainer:SetPoint("LEFT", plate, "RIGHT", rightX + rightExtraX, rightY + rightExtraY)
+		if hi and hi.AnchorLegionAuras then hi:AnchorLegionAuras(plate,mobilityContainer,"right",rightX,rightY) end
 
 		other:ClearAllPoints()
 		other:SetSize(szOther, szOther)
+		ApplySlotIconGeometry(other, szOther)
 		other:SetPoint("LEFT", mobilityContainer, "LEFT", 0, 0)
 
 		mobility:ClearAllPoints()
 		mobility:SetSize(szMob, szMob)
+		ApplySlotIconGeometry(mobility, szMob)
 		mobility:SetPoint("LEFT", other, "RIGHT", 4, 0)
 
 		-- playerFrame: TOP of centerContainer BOTTOM + PlayerOffsetY.
@@ -582,14 +749,17 @@ function Preview:Create(parent, tab, noticeText)
 				playerFrame:SetSize(math_max(2 * playerFrameW + spacing, 1), playerFrameH)
 				playerFrame:SetPoint("BOTTOMLEFT", mobilityContainer, "TOPLEFT", 0, spacing)
 			else
-				local rowW = maxPlayer * playerFrameW + math_max(0, maxPlayer - 1) * spacing
-				playerFrame:SetSize(math_max(rowW, 1), playerFrameH)
+				playerFrame:SetSize(math_max(maxPlayer * playerFrameW, 1), playerRowH)
 				playerFrame:SetPoint("TOP", centerContainer, "BOTTOM", playerExtraX, playerOffY + playerExtraY)
 			end
 
+			if hi and hi.AnchorLegionAuras then
+				hi:AnchorLegionAuras(plate,centerContainer,"center",centerExtraX,centrY,
+					{player=playerFrame,visible=not altRight,offsetY=playerOffY+playerExtraY,centerY=centrY+centerExtraY})
+			end
 			local totalWidth = (maxPlayer - 1) * (playerFrameW + spacing)
 			local startX = -totalWidth / 2
-			for i = 1, 8 do
+			for i = 1, 12 do
 				local slot = playerSlots[i]
 				if i <= maxPlayer then
 					slot:Show()
@@ -600,17 +770,14 @@ function Preview:Create(parent, tab, noticeText)
 						local row = math_floor((i - 1) / 2)
 						slot:SetPoint("BOTTOMLEFT", playerFrame, "BOTTOMLEFT",
 							column * (playerFrameW + spacing), row * (playerFrameH + spacing))
-						ApplySquareIcon(slot.icon)
+						ApplySlotIconGeometry(slot, szPlayer)
                         if standardIcons then slot.icon:SetTexCoord(0, 1, 0, 1) end
 					else
 						slot:SetPoint("CENTER", playerFrame, "CENTER", startX + (i - 1) * (playerFrameW + spacing), 0)
 						if standardIcons then
-                            slot.icon:ClearAllPoints()
-                            slot.icon:SetPoint("CENTER", slot, "CENTER")
-                            slot.icon:SetSize(szPlayer, szPlayer)
-                            slot.icon:SetTexCoord(0, 1, 0, 1)
+                            ApplySlotIconGeometry(slot, szPlayer)
                         else
-                            ApplyPlayerIconCrop(slot.icon, szPlayer, pw, ph)
+                            ApplySlotIconGeometry(slot, szPlayer, szPlayer, szPlayer * 0.67)
                         end
 					end
 				else
@@ -619,6 +786,23 @@ function Preview:Create(parent, tab, noticeText)
 			end
 		else
 			playerFrame:Hide()
+		end
+
+		local liveLayout = SarychUI.PlatesAurasElvUI
+		if elvuiMode and native and liveLayout then
+			local function Anchor(container, slotName, offsetX, offsetY)
+				local slot = liveLayout.GetSlotConfig(DisplayProfile(), slotName)
+				slot.offsetX, slot.offsetY = offsetX, offsetY
+				for _, key in ipairs({"offsetMode", "widthFactor", "heightFactor"}) do
+					slot[key] = LiveOrSlot(slotName, key, slot[key])
+				end
+				if slot.offsetMode == true then slot.offsetMode = "proportional"
+				elseif slot.offsetMode == false then slot.offsetMode = "fixed" end
+				liveLayout.ApplySlotAnchor(container, auraRoot, slotName, slot)
+			end
+			Anchor(centerContainer, "center", ReadLayoutSlot("center").offsetX or 0, centrY - centerDrop + centerLift)
+			Anchor(mobilityContainer, "right", rightX, rightY)
+			if not altRight then Anchor(playerFrame, "player", ReadLayoutSlot("player").offsetX or 0, playerOffY) end
 		end
 
 		-- Highlight + dim.
@@ -631,127 +815,86 @@ function Preview:Create(parent, tab, noticeText)
 			ApplySlotStyle(playerSlots[i], playerActive)
 		end
 
-		local layerA = math_max(0.25, math_min(1, alpha))
+		local layerA = math_max(0, math_min(1, alpha))
 		local function SlotAlpha(name)
-			return (IsActive(name) and ACTIVE_A or DIM_A) * layerA
+			return ((not Preview._selectedGroup or IsActive(name)) and ACTIVE_A or DIM_A) * layerA
 		end
 		control:SetAlpha(SlotAlpha("control"))
 		cast:SetAlpha(SlotAlpha("cast"))
 		mobility:SetAlpha(SlotAlpha("mobility"))
 		other:SetAlpha(SlotAlpha("other"))
 		for i = 1, maxPlayer do
-			playerSlots[i]:SetAlpha((playerActive and ACTIVE_A or DIM_A) * layerA)
+			playerSlots[i]:SetAlpha(((not Preview._selectedGroup or playerActive) and ACTIVE_A or DIM_A) * layerA)
 		end
 		-- Soft-dim whole containers when their group isn't active.
 		centerContainer:SetAlpha(1)
 		mobilityContainer:SetAlpha(1)
 		playerFrame:SetAlpha(1)
-	end
-
-	local function PinSticky()
-		if not spacer:GetParent() then
-			host:Hide()
-			return
-		end
-		if not spacer:IsShown() then
-			host:Hide()
-			return
-		end
-		host:Show()
-		local scroll = OW and OW.contentScroll
-		if scroll and stickyParent == (OW and OW.content) then
-			host:SetParent(stickyParent)
-			host:ClearAllPoints()
-			host:SetPoint("TOPLEFT", scroll, "TOPLEFT", 0, 0)
-			host:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", 0, 0)
-			host:SetHeight(PREVIEW_H)
-			host:SetFrameLevel((stickyParent:GetFrameLevel() or 1) + 40)
+		host._showCooldownSweep = FlagOn(LiveOr("cooldownEnabled", disp.cooldownEnabled)) and SarychUI.TextureCooldown ~= nil
+		local cc = SarychUI.modules and SarychUI.modules.cc
+		if host._showCooldownSweep or (cc and cc.UpdateTimerText) then
+			host._cooldownStarted = host._cooldownStarted or (GetTime() - 2)
+			PaintCooldownPreview()
+			host:SetScript("OnUpdate", PaintCooldownPreview)
 		else
-			host:SetParent(parent)
-			host:ClearAllPoints()
-			host:SetPoint("TOPLEFT", spacer, "TOPLEFT", 0, 0)
-			host:SetPoint("TOPRIGHT", spacer, "TOPRIGHT", 0, 0)
+			StopCooldownPreview()
 		end
-		if host._notice and type(host._noticeTextFn) == "function" then
-			local ok, text = pcall(host._noticeTextFn)
-			if ok and text then
-				host._notice:SetText(tostring(text))
+		-- Both tabs share the spell editor's content-fitting viewport.
+		-- Changing the selected spell only replaces its slot's artwork/glow;
+		-- tab selection itself must not change the composition's geometry.
+		local bounds = LocalBounds(stage)
+		local left, right, bottom, top
+		local function Include(region)
+			if not region or not region:IsShown() then return end
+			local rect = bounds(region)
+			if not rect then return end
+			local l, b = rect[1], rect[2]
+			local r, t = l+rect[3], b+rect[4]
+			left, right = math_min(left or l, l), math_max(right or r, r)
+			bottom, top = math_min(bottom or b, b), math_max(top or t, t)
+		end
+		if not native then Include(plate) end
+		Include(plate.health); Include(plate.border); Include(plate.nameFs); Include(plate.level); Include(plate.distance)
+		Include(control); Include(cast); Include(other); Include(mobility)
+		for i = 1, maxPlayer do Include(playerSlots[i]); Include(playerSlots[i].icon) end
+		if left then
+			local width, height = math_max(1, right-left), math_max(1, top-bottom)
+			local availableWidth = host:GetWidth() - 32
+			local widthFit = math_min(1, math_max(1, availableWidth) / width)
+			-- Grow vertically before reducing the icons, as in the original spell
+			-- preview. Only extreme compositions need to shrink at the height cap.
+			local newHeight = math_max(PREVIEW_H,
+				math_min(PREVIEW_MAX_H, math.ceil(height * widthFit + NOTICE_H + 24)))
+			local fit = math_min(widthFit, (newHeight-NOTICE_H-24) / height)
+			local viewX, viewY = -(left+right)/2, -(bottom+top)/2
+			if host:GetHeight() ~= newHeight then
+				host:SetHeight(newHeight)
+				heightChanged = true
 			end
+			stage:SetScale(fit)
+			stage:ClearAllPoints()
+			stage:SetPoint("CENTER", viewport, "CENTER", viewX, viewY)
+			host._viewScale = fit
+			host._contentBounds = {width=width,height=height}
 		end
+		if heightChanged and host._onPreviewHeightChanged then host:_onPreviewHeightChanged() end
+		host:RefreshSelectedSpell()
+		host._layoutBusy = nil
 	end
 
-	host.LayoutLive = function()
-		Layout()
-	end
+	host.LayoutLive = Layout
 	host.RefreshLayout = Layout
-	host.PinOnly = function()
-		-- Re-pin without full icon rebuild on scroll.
-		if not spacer:GetParent() or not spacer:IsShown() then
-			host:Hide()
-			return
-		end
-		host:Show()
-		local scrollFrame = OW and OW.contentScroll
-		if scrollFrame and stickyParent == (OW and OW.content) then
-			host:SetParent(stickyParent)
-			host:ClearAllPoints()
-			host:SetPoint("TOPLEFT", scrollFrame, "TOPLEFT", 0, 0)
-			host:SetPoint("TOPRIGHT", scrollFrame, "TOPRIGHT", 0, 0)
-			host:SetHeight(PREVIEW_H)
-			host:SetFrameLevel((stickyParent:GetFrameLevel() or 1) + 40)
-		end
-	end
 	host.Refresh = function()
-		PinSticky()
+		if host._noticeTextFn then host._notice:SetText(tostring(host._noticeTextFn() or "")) end
 		Layout()
 	end
-
-	host:SetScript("OnSizeChanged", function()
-		Layout()
+	host:SetScript("OnSizeChanged", Layout)
+	host:SetScript("OnShow", host.Refresh)
+	host:SetScript("OnHide", function()
+		StopCooldownPreview()
+		StopSelectedSpell()
 	end)
-	host:SetScript("OnShow", function()
-		PinSticky()
-		Layout()
-	end)
-
-	-- Keep sticky aligned when the options scroll viewport moves/resizes.
-	local scroll = OW and OW.contentScroll
-	if scroll then
-		if not scroll._suiPreviewPinHooked then
-			scroll._suiPreviewPinHooked = true
-			scroll:HookScript("OnVerticalScroll", function()
-				for _, inst in ipairs(Preview._instances) do
-					if inst and inst.PinOnly then inst:PinOnly() end
-				end
-			end)
-			scroll:HookScript("OnSizeChanged", function()
-				for _, inst in ipairs(Preview._instances) do
-					if inst and inst.PinOnly then inst:PinOnly() end
-				end
-			end)
-		end
-	end
-
-	-- One-shot deferred layout (width often 0 on first paint).
-	host:SetScript("OnUpdate", function(self)
-		self:SetScript("OnUpdate", nil)
-		PinSticky()
-		Layout()
-	end)
-
-	spacer:SetScript("OnHide", function()
-		host:Hide()
-	end)
-	spacer:SetScript("OnShow", function()
-		host:Show()
-		PinSticky()
-		Layout()
-	end)
-
 	if SarychUI.OptionsPool then SarychUI.OptionsPool:TrackPreview(Preview, host) else tinsert(Preview._instances, host) end
-	PinSticky()
 	Layout()
-
-	-- Spacer reserves scroll-child height so content starts below the sticky preview.
-	return spacer
+	return host
 end

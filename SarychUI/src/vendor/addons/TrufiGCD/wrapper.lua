@@ -168,7 +168,7 @@ function wrapper:GetOptions()
     local root=Group("TrufiGCD",18); root.childGroups="tab"
     root.args.enabled={type="toggle",name="Включить",order=1,get=function() return wrapper:IsRuntimeEnabled() end,
         set=function(_,v) wrapper:SetRuntimeEnabled(v) end}
-    if not TrGCDQueueOpt or not TrGCDGUI then return root end
+    if not TrGCDQueueOpt or not TrGCDQueueFr then return root end
     local general=Group("Основное",2); root.args.general=general
     local settings=Group("",1); settings.inline=true; general.args.settings=settings
     for i,row in ipairs({{"ModScroll","Движение иконок"},{"TooltipEnable","Подсказки"},{"TooltipStopMove","Останавливать иконки при наведении"},{"TooltipSpellID","Показывать ID заклинания в чате"}}) do

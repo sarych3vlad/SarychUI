@@ -371,12 +371,6 @@ local function sortItemsElvUI(items, fromIndex, toIndex)
     end
 end
 
-local function DB()
-    if not SarychUI or not SarychUI.db or not SarychUI.db.profile or not SarychUI.db.profile.modules then
-        return nil
-    end
-    return SarychUI.db.profile.modules[moduleName]
-end
 
 local function AutomationDB()
     if not SarychUI or not SarychUI.db or not SarychUI.db.profile or not SarychUI.db.profile.modules then
@@ -477,13 +471,11 @@ local function AnchorClassicBagControls(parent)
         if searchEditBox.searchIcon then searchEditBox.searchIcon:Hide() end
         searchEditBox:SetTextInsets(6, 6, 0, 0)
         searchEditBox:ClearAllPoints()
-        if sortButton and sortButton:IsShown() then
-            searchEditBox:SetPoint("RIGHT", sortButton, "LEFT", 1, 0)
-        else
-            local x = K.SORT_BTN_OFFSET_X - K.SORT_BTN_SIZE + K.SEARCH_BOX_GAP
-            local y = K.SORT_BTN_OFFSET_Y - math.floor((K.SORT_BTN_SIZE - K.SEARCH_BOX_HEIGHT) / 2)
-            searchEditBox:SetPoint("TOPRIGHT", parent, "TOPRIGHT", x, y)
-        end
+        -- Reserve the same button space even while sorting is disabled.
+        -- Anchoring to the button used a different gap and shifted the search box.
+        local x = K.SORT_BTN_OFFSET_X - K.SORT_BTN_SIZE + K.SEARCH_BOX_GAP
+        local y = K.SORT_BTN_OFFSET_Y - math.floor((K.SORT_BTN_SIZE - K.SEARCH_BOX_HEIGHT) / 2)
+        searchEditBox:SetPoint("TOPRIGHT", parent, "TOPRIGHT", x, y)
     end
 end
 
@@ -1568,56 +1560,7 @@ local function IsPlayerBagID(bagID)
     return bagID >= 0 and bagID <= K.PLAYER_BAG_MAX
 end
 
-local function ForEachBackpackSlot(callback)
-    local container = GetBackpackContainerFrame()
-    if not container then return end
 
-    local numSlots = SafeBagNumSlots(K.BACKPACK_BAG_ID)
-    for slot = 1, numSlots do
-        local button = _G[container:GetName() .. "Item" .. slot]
-        if button then
-            callback(button, slot)
-        end
-    end
-end
-
-local function ResetSlotButtonVisual(button)
-    if not button then return end
-
-    SetItemButtonDesaturated(button, 0)
-    button:SetAlpha(1)
-
-    local icon = button.icon
-    local buttonName = button.GetName and button:GetName()
-    if not icon and buttonName then
-        icon = _G[buttonName .. "IconTexture"]
-    end
-    if not icon and button.IconTexture then
-        icon = button.IconTexture
-    end
-    if icon then
-        icon:SetAlpha(1)
-        if icon.SetDesaturated then
-            icon:SetDesaturated(false)
-        end
-        if icon.SetVertexColor then
-            icon:SetVertexColor(1, 1, 1)
-        end
-    end
-
-    if button.GetNormalTexture then
-        local normal = button:GetNormalTexture()
-        if normal then
-            normal:SetAlpha(1)
-        end
-    end
-    if button.GetPushedTexture then
-        local pushed = button:GetPushedTexture()
-        if pushed then
-            pushed:SetAlpha(1)
-        end
-    end
-end
 
 local SEARCH_PLACEHOLDERS = {
     ["Search"] = true,

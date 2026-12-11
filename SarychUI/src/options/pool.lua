@@ -140,6 +140,7 @@ local function ResetVisual(record)
         Call(object, 'SetHitRectInsets', 0, 0, 0, 0)
         if kind == 'Button' or kind == 'CheckButton' then
             Call(object, 'Enable')
+            Call(object, 'UnlockHighlight')
             Call(object, 'SetButtonState', 'NORMAL')
             Call(object, 'RegisterForClicks', 'LeftButtonUp')
         elseif kind == 'EditBox' then

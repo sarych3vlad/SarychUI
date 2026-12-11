@@ -37,8 +37,9 @@ end
 local frame = CreateFrame("Frame")
 local function onUpdate(_, elapsed)
 	for object, target in next, activeObjects do
-		local new = lerp(object._value, target, clamp(AMOUNT * elapsed * TARGET_FPS))
-		if isCloseEnough(new, target, object._max - object._min) then
+		local hidden = object.IsVisible and not object:IsVisible()
+		local new = hidden and target or lerp(object._value, target, clamp(AMOUNT * elapsed * TARGET_FPS))
+		if hidden or isCloseEnough(new, target, object._max - object._min) then
 			new = target
 			activeObjects[object] = nil
 		end
@@ -55,7 +56,15 @@ local function bar_SetSmoothedValue(self, value)
 	assert(value, "bar_SetSmoothedValue requires (value) to be a number.")
 
 	self._value = self:GetValue()
-	activeObjects[self] = clamp(value, self._min, self._max)
+	value = clamp(value, self._min, self._max)
+	if self.IsVisible and not self:IsVisible() then
+		activeObjects[self] = nil
+		self:SetValue_(value)
+		self._value = value
+		if not next(activeObjects) then frame:SetScript("OnUpdate", nil) end
+		return
+	end
+	activeObjects[self] = value
 	if not frame:GetScript("OnUpdate") then
 		frame:SetScript("OnUpdate", onUpdate)
 	end

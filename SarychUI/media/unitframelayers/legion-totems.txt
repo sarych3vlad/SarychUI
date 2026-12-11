@@ -1,0 +1,6 @@
+Blizzard Entertainment UI artwork, mirrored by Gethe/wow-ui-textures.
+Legion 7.3.0 build 24920, commit 1d3b17874d193dc368f02a23d9ce10f9da669e0f.
+CHARACTERFRAME/TotemBorder.PNG and MINIMAP/UI-Minimap-Background.PNG.
+Lossless RGBA conversion from PNG to uncompressed 32-bit TGA for WoW 3.3.5.
+Original pixels retained; no animation sheet exists in Legion TotemFrame.xml.
+https://github.com/Gethe/wow-ui-textures/tree/1d3b17874d193dc368f02a23d9ce10f9da669e0f

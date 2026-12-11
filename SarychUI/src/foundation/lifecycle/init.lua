@@ -28,6 +28,7 @@ SarychUI = {
 SarychUI.DOTA_ALT_HELP_ICON = {
 	path = "Interface\\AddOns\\SarychUI\\media\\dota_logo_white",
 	color = { 1.0, 0.12, 0.12 },
+	size = 18,
 }
 
 -- Chat colors (matches BlizzMove: |cffffd200SarychUI:|r ...)
@@ -250,6 +251,10 @@ function SarychUI:OnInitialize()
 		self:Print("|cffff0000AceDB-3.0 не найден!|r Используется упрощённая база данных.")
 	end
 	
+	-- Theme customization was removed; discard its account-wide saved setting.
+	if self.db.global and self.db.global.general then
+		self.db.global.general.optionsTheme = nil
+	end
 	-- Ensure profile exists
 	if not self.db.profile then
 		self.db.profile = self:GetDefaults().profile
@@ -292,6 +297,8 @@ end
 
 -- Enable function
 function SarychUI:OnEnable()
+	-- Modules consult the live lifecycle state while OnEnable is running.
+	self.enabled = true
     if CL_Fix then CL_Fix:RefreshRuntime() end
 	-- Initialize Alt Mode utility
 	if self.AltMode then
@@ -307,9 +314,20 @@ function SarychUI:OnEnable()
 		self.ApplyFeatureCoordination(self, { startup = true })
 	end
 
+	-- Install system media before any module constructs its visible bars.
+	local interfaceStyle = self.modules.interface_style
+	if interfaceStyle and interfaceStyle.Apply then
+		interfaceStyle:Apply()
+	end
+	-- Start the plate engine before aura/overlay consumers, once per enable.
+	local health = self.modules.health_indicators
+	local healthDB = self.db.profile.modules.health_indicators
+	if health and health.Enable and healthDB and healthDB.enabled then
+		health:Enable()
+	end
 	-- Enable all registered modules
 	for name, module in pairs(self.modules) do
-		if module.Enable and self.db.profile.modules[name].enabled then
+		if name ~= "interface_style" and name ~= "health_indicators" and module.Enable and self.db.profile.modules[name].enabled then
 			module.Enable(module)
 		end
 	end
@@ -319,13 +337,11 @@ function SarychUI:OnEnable()
 		self.EnableAddOns(self)
 	end
 
-	-- InitializeOptions (PLAYER_LOGIN) finishes startup profiling when AceConfig is available.
-	local AceConfig = LibStub and LibStub("AceConfig-3.0", true)
-
 end
 
 -- Disable function
 function SarychUI:OnDisable()
+	self.enabled = false
     if CL_Fix and CL_Fix.f then CL_Fix.f:SetScript("OnUpdate", nil) end
 	-- Disable all modules
 	for name, module in pairs(self.modules) do
@@ -333,13 +349,17 @@ function SarychUI:OnDisable()
 			module:Disable()
 		end
 	end
+	if self.DisableAddOns then self:DisableAddOns() end
+	if self.AltMode and self.AltMode.Shutdown then self.AltMode:Shutdown() end
 	if self.UpdateScheduler then self.UpdateScheduler:Shutdown() end
 end
 
 -- Initialize all modules
 function SarychUI:InitializeModules()
+	local interfaceStyle = self.modules.interface_style
+	if interfaceStyle and interfaceStyle.Initialize then interfaceStyle:Initialize() end
 	for name, module in pairs(self.modules) do
-		if module.Initialize then
+		if name ~= "interface_style" and module.Initialize then
 			module:Initialize()
 		end
 	end

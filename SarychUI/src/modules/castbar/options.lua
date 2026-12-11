@@ -9,6 +9,7 @@ local function DB()
 end
 
 local function NotifyOptionsChange()
+	if SarychUI.CastbarTimerPreview then SarychUI.CastbarTimerPreview:RefreshAll() end
 	if SarychUI.NotifySarychUIOptionsChange then
 		SarychUI:NotifySarychUIOptionsChange()
 	elseif SarychUI.RefreshConfig then
@@ -36,13 +37,6 @@ end
 
 local function IsDragonflightStyle()
 	return GetBarStyle() == "dragonflight"
-end
-
-local function OpenCastbarSettings()
-	local OC = SarychUI and SarychUI.OptionsCore
-	if OC and OC.SelectTab then
-		OC:SelectTab("settings")
-	end
 end
 
 local function ApplyScale()
@@ -127,7 +121,7 @@ local function PositionOptions(style, description)
     local prefix = style .. "Castbar"
     local key = prefix .. "OffsetY"
     local function IsOn()
-        return SarychUI.ManagedPosition:GetSettings(DB(), prefix)
+        return isTimerOn("layoutEnabled")
     end
     local function Hidden() return not IsOn() end
     local function Apply()
@@ -136,6 +130,7 @@ local function PositionOptions(style, description)
     end
     local function SetOffset(_, value)
         local db = DB(); if not db then return end
+        db[prefix .. "PositionEnabled"] = true
         db[key] = value
         Apply()
     end
@@ -144,17 +139,6 @@ local function PositionOptions(style, description)
         inline = true, suiTwoCol = true,
         hidden = function() return GetBarStyle() ~= style end,
         args = {
-            positionEnabled = {
-                type = "toggle", name = "ui.enable_a54eaf37", order = 1,
-                width = "full", suiFullRow = true,
-                get = function() return IsOn() end,
-                set = function(_, value)
-                    local db = DB(); if not db then return end
-                    db[prefix .. "PositionEnabled"] = value and true or false
-                    Apply()
-                    NotifyOptionsChange()
-                end,
-            },
             [key] = {
                 type = "range", name = "ui.y_offset_f7f3fdd7", desc = description,
                 min = -300, max = 300, step = 1, order = 2, hidden = Hidden,
@@ -229,7 +213,6 @@ function module:GetOptions()
 						name = "ui.cast_bar_type_54a6b97c",
 						order = 10,
 						inline = true,
-						suiSelectWithButton = true,
 						args = {
 							select = {
 								type = "select",
@@ -238,7 +221,7 @@ function module:GetOptions()
 								order = 1,
 								values = {
 									__order = { "classic", "dragonflight" },
-									classic = SarychUI:T("ui.options_03ced8ccad"),
+									classic = "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. "|r",
 									dragonflight = "Dragonflight",
 								},
 								get = function()
@@ -266,18 +249,12 @@ function module:GetOptions()
 									end
 								end,
 							},
-							openSettings = {
-								type = "execute",
-								name = "ui.settings_985b5e0f",
-								desc = "ui.text_977d7582",
-								order = 2,
-								func = OpenCastbarSettings,
-							},
 						},
 					},
 					modeHint = {
 						type = "description",
 						name = "ui.cffffd700warning_r_changing_the_cast_bar_type_re_e4466ce0",
+						suiWarningCursor = true,
 						order = 30,
 						width = "full",
 					},
@@ -606,7 +583,7 @@ function module:GetOptions()
         type = "execute",
         name = "ui.options_469631cb16",
         order = 5,
-        suiTrailingFit = true,
+        width = "full", suiFullRow = true,
         disabled = tickBox.args.castbarTickWidth.disabled,
         func = function()
             local defaults = SarychUI.defaults and SarychUI.defaults.profile
@@ -671,25 +648,13 @@ function module:GetOptions()
                     return value ~= true and value ~= 1
                 end,
                 args = {
-                    showCastbarLatencyText = {
-                        type = "toggle", name = "ui.castbar.latency_text", order = 1, width = "full",
-                        get = function() return isTimerOn("showCastbarLatencyText") end,
-                        set = function(_, value)
-                            local db = DB()
-                            if not db then return end
-                            db.showCastbarLatencyText = value and true or false
-                            module:ApplyLatency()
-                            NotifyOptionsChange()
-                        end,
-                    },
                     castbarLatencyTextPosition = {
                         type = "select", name = "ui.castbar.latency_text_position", order = 2, width = "full",
-                        hidden = function() return not isTimerOn("showCastbarLatencyText") end,
-                        values = {
+                        values = function() return {
                             __order = { "above", "below" },
                             above = SarychUI:T("ui.castbar.latency_above"),
                             below = SarychUI:T("ui.castbar.latency_below"),
-                        },
+                        } end,
                         get = function() return GetTimerSetting("castbarLatencyTextPosition", "above") end,
                         set = function(_, value)
                             local db = DB()
@@ -701,7 +666,6 @@ function module:GetOptions()
                     castbarLatencyTextAlpha = {
                         type = "range", name = "ui.castbar.latency_text_alpha", order = 3, width = "full",
                         min = 0, max = 1, step = 0.05,
-                        hidden = function() return not isTimerOn("showCastbarLatencyText") end,
                         get = function() return GetTimerSetting("castbarLatencyTextAlpha", 0.7) end,
                         set = function(_, value)
                             local db = DB()
@@ -715,22 +679,102 @@ function module:GetOptions()
         },
     }
 
-    settings.childGroups = "tab"
-    settings.args = {
-        position = {
-            type = "group", name = "ui.positions_and_scale_14cee8fd", order = 1,
-            args = {
-                classicCastbarBox = current.classicCastbarBox,
-                dragonflightCastbarBox = current.dragonflightCastbarBox,
-                appearanceBox = appearance,
-            },
-        },
-        additional = {
-            type = "group", name = "ui.extra_d51dd676", order = 2,
-            args = { ticksBox = tickBox, iconsBox = icons, latencyBox = latencyBox },
-        },
-        timers = timers,
+    local function Page(title, order, enabled, args, hidden)
+        enabled.name, enabled.order = "ui.enable_a54eaf37", 0
+        local set = enabled.set
+        enabled.set = function(info, value)
+            set(info, value)
+            NotifyOptionsChange()
+            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+        end
+        args.enabled = enabled
+        return {
+            type = "group", name = title, order = order, hidden = hidden,
+            disabled = settings.disabled,
+            suiBodyDisabled = function() return not enabled.get() end,
+            args = args,
+        }
+    end
+    local positionEnabled = {
+        type = "toggle",
+        get = function() return isTimerOn("layoutEnabled") end,
+        set = function(_, value)
+            local db = DB(); if not db then return end
+            db.layoutEnabled = value == true
+            if value then db[GetBarStyle() .. "CastbarPositionEnabled"] = true end
+            module:ApplyDragonflightCastbarOffset()
+            ApplyScale()
+        end,
     }
-    options.args.timers = nil
+    local tickEnabled = tickBox.args.enableCastbarTicks
+    tickBox.args.enableCastbarTicks = nil
+    tickBox.name = ""
+    local latencyEnabled = latencyBox.args.enableCastbarLatency
+    latencyBox.args.enableCastbarLatency = nil
+    -- Keep the disabled controls visible, just as in other two-pane modules.
+    latencyBox.args.textBox.hidden = nil
+    local timerBox = timers.args.castbarBox
+    local timerEnabled = timerBox.args.enableCastbarTimers
+    timerBox.args.enableCastbarTimers, timerBox.args.preview = nil, nil
+    timerBox.name = ""
+    local iconEnabled = icons.args.showPlayerIcon
+    icons.args.showPlayerIcon = nil
+    icons.args.iconCooldownBox.hidden = nil
+    icons.args.iconCooldownBox.args.showPlayerIconCooldown.hidden = nil
+    local general = options.args.general.args
+    general.typeRow.order = 3
+    general.typeRow.name = ""
+    general.typeRow.args.select.name = ""
+    general.typeRow.disabled = settings.disabled
+    general.modeHint.order = 4
+    options.childGroups = "tree"
+    options.suiTwoPane, options.suiTitleAccent = true, true
+    options.suiListSort, options.suiShowEnabledState = "order", true
+    local positionArgs = current[GetBarStyle() .. "CastbarBox"].args
+    positionArgs.scale = appearance.args.scale
+    positionArgs.scale.order = 5
+    positionArgs.scale.hidden = function() return not IsDragonflightStyle() or not positionEnabled.get() end
+    options.args = {
+        enabled = general.enabled,
+        heading = { type = "header", name = "ui.castbar.management", order = 2, suiTitleAccent = true },
+        typeRow = general.typeRow,
+        modeHint = general.modeHint,
+        position = Page(IsDragonflightStyle() and "ui.positions_and_scale_14cee8fd" or "ui.castbar.position", 10, positionEnabled, {
+            controls = { type = "group", name = "", inline = true, suiTwoCol = true, order = 1,
+                hidden = function() return not positionEnabled.get() end, args = positionArgs },
+        }),
+        ticks = Page("ui.castbar_tick_marks", 20, tickEnabled, {
+            conditions = {
+                type = "group", name = "ui.castbar.display_conditions", order = 1,
+                args = { tickTargets = tickBox.args.tickTargets },
+            },
+            appearance = {
+                type = "group", name = "ui.appearance_c407960b", order = 2, suiTwoCol = true,
+                args = { castbarTickColor = tickBox.args.castbarTickColor,
+                    castbarTickWidth = tickBox.args.castbarTickWidth, resetWidth = tickBox.args.resetWidth },
+            },
+        }),
+        latency = Page(latencyBox.name, 30, latencyEnabled, latencyBox.args.textBox.args),
+        timers = Page("ui.timers_on_cast_bars_05596314", 40, timerEnabled, {
+            castbarTargets = timerBox.args.castbarTargets,
+            playerTimerBox = timers.args.playerTimerBox,
+        }),
+        icons = Page(icons.name, 50, iconEnabled, icons.args, icons.hidden),
+    }
+    options.args.ticks.childGroups = "tab"
+    -- Sliders and colour pickers refresh the same sample without rebuilding it.
+    local function BindPreview(option)
+        for _, key in ipairs({ "set", "func" }) do
+            local callback = option[key]
+            if type(callback) == "function" then
+                option[key] = function(...)
+                    callback(...)
+                    if SarychUI.CastbarTimerPreview then SarychUI.CastbarTimerPreview:RefreshAll() end
+                end
+            end
+        end
+        for _, child in pairs(option.args or {}) do BindPreview(child) end
+    end
+    BindPreview(options)
 	return options
 end

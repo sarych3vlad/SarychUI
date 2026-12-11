@@ -35,9 +35,6 @@ local function NeuterTrufiRuntime()
 	if TrGCDEnterEventFrame then
 		TrGCDEnterEventFrame:UnregisterAllEvents()
 	end
-	if TrGCDEventBuffFrame then
-		TrGCDEventBuffFrame:UnregisterAllEvents()
-	end
 	HideTrufiQueues()
 end
 
@@ -60,10 +57,7 @@ local function RestoreTrufiRuntime()
 		TrGCDEnterEventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 		TrGCDEnterEventFrame:SetScript("OnEvent", TrGCDEnterEventHandler)
 	end
-	if TrGCDEventBuffFrame and TrGCDEventBuffHandler then
-		TrGCDEventBuffFrame:RegisterEvent("UNIT_AURA")
-		TrGCDEventBuffFrame:SetScript("OnEvent", TrGCDEventBuffHandler)
-	end
+
 end
 
 function SarychUI_ApplyTrufiGCDRuntime(enable)

@@ -273,6 +273,40 @@ local function CreateBorder(frame, color, strata)
 	return border
 end
 
+local petClickDefaults = {}
+
+local function ConfigurePetClick(pet, bar, enabled)
+	if not pet or (InCombatLockdown and InCombatLockdown()) then return end
+	if not petClickDefaults[pet] then
+		local saved = { width=pet:GetWidth(), height=pet:GetHeight(), level=pet:GetFrameLevel(),
+			alpha=pet:GetAlpha(), mouse=pet:IsMouseEnabled(), points={} }
+		for i=1,pet:GetNumPoints() do saved.points[i] = {pet:GetPoint(i)} end
+		petClickDefaults[pet] = saved
+	end
+	-- Keep Blizzard's secure unit/actions/events and visibility. Only align
+	-- its transparent hit area with the non-interactive Gladius artwork.
+	pet:ClearAllPoints()
+	-- Copy the anchor to the arena frame, not to the combat-updated artwork.
+	pet:SetPoint(bar:GetPoint(1))
+	pet:SetSize(bar:GetWidth(), bar:GetHeight())
+	pet:SetFrameLevel(bar:GetFrameLevel() + 1)
+	pet:SetAlpha(0)
+	pet:EnableMouse(enabled)
+end
+
+function module:RestoreGladiusPetClicks()
+	if InCombatLockdown and InCombatLockdown() then return end
+	for pet, saved in pairs(petClickDefaults) do
+		pet:ClearAllPoints()
+		for _, point in ipairs(saved.points) do pet:SetPoint(unpack(point)) end
+		pet:SetSize(saved.width, saved.height)
+		pet:SetFrameLevel(saved.level)
+		pet:SetAlpha(saved.alpha)
+		pet:EnableMouse(saved.mouse)
+		petClickDefaults[pet] = nil
+	end
+end
+
 local function EnsurePetBar(frame)
 	if frame._suiGladiusPet then return frame._suiGladiusPet end
 	local bar = CreateFrame("StatusBar", nil, frame)
@@ -521,7 +555,9 @@ function module:UpdateGladiusVisuals()
 				if cast._suiGladiusSpellText then
 					cast._suiGladiusSpellText:SetText(spell and rank and rank ~= ""
 						and (spell .. " (" .. rank .. ")") or (spell or ""))
-					cast._suiGladiusTimeText:SetText(spell and finish and string.format("%.1f", math.max(0, finish / 1000 - GetTime())) or "")
+					local left = spell and finish and math.max(0, finish / 1000 - GetTime())
+					local compact = left and SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(left)
+					cast._suiGladiusTimeText:SetText(compact or (left and string.format("%.1f", left)) or "")
 					if spell and texture then icon:SetTexture(texture) end
 				end
 			end
@@ -606,12 +642,6 @@ function module:ApplyGladiusStyle()
 			EnsureBarFill(frame.healthbar)
 			StyleBar(frame.manabar, barWidth, 15, 40, -26, frame)
 			EnsureBarFill(frame.manabar, true)
-			if frame.healthbar and frame.healthbar._suiBarUnderlay then
-				frame.healthbar._suiBarUnderlay:Hide()
-			end
-			if frame.manabar and frame.manabar._suiBarUnderlay then
-				frame.manabar._suiBarUnderlay:Hide()
-			end
 			if frame.manabar and not frame.manabar._suiGladiusSpecIcon then
 				local icon = frame.manabar:CreateTexture(nil, "OVERLAY")
 				icon:SetSize(13, 13)
@@ -655,22 +685,18 @@ function module:ApplyGladiusStyle()
 				for _, region in ipairs({ frame:GetRegions() }) do
 					if region and region.GetObjectType and region:GetObjectType() == "Texture"
 						and region ~= portrait and region ~= frame._suiGladiusCastBackground
-						and region ~= (frame.healthbar and frame.healthbar._suiGladiusBackground)
-						and region ~= (frame.healthbar and frame.healthbar._suiBarUnderlay) then
+						and region ~= (frame.healthbar and frame.healthbar._suiGladiusBackground) then
 						HideArtwork(region)
 					end
 				end
 			end
 			local pet = frame.petFrame or _G[name .. "PetFrame"]
-			if pet then
-				pet:SetAlpha(0)
-				if pet.EnableMouse then pet:EnableMouse(false) end
-			end
 			HideArtwork(_G[name .. "PetFrameTexture"])
 			local petBar = EnsurePetBar(frame)
 			petBar:ClearAllPoints()
 			petBar:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -PET_GAP)
 			petBar:SetSize(barWidth, PET_HEIGHT)
+			ConfigurePetClick(pet, petBar, style.showPets ~= false)
 			petBar.target:SetSize(barWidth + 4, PET_HEIGHT + 4)
 			petBar.focus:SetSize(barWidth + 4, PET_HEIGHT + 4)
 			local cast = _G[name .. "CastingBar"]

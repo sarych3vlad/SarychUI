@@ -67,18 +67,7 @@
         tinsert(parent.debuffFrames, self);
         self:RegisterForClicks("LeftButtonDown", "RightButtonUp");
       </OnLoad>
-      <OnUpdate>
-        if ( GameTooltip:IsOwned(self) ) then
-          local unit = self:GetParent():GetParent().displayedUnit;
-          if ( not unit or not UnitExists(unit) or not self:GetID() or self:GetID() &lt; 1 ) then GameTooltip:Hide(); return; end
-          if ( self.isBossBuff ) then
-            GameTooltip:SetUnitBuff(self:GetParent():GetParent().displayedUnit, self:GetID(), self.filter);
-          else
-            GameTooltip:SetUnitDebuff(self:GetParent():GetParent().displayedUnit, self:GetID(), self.filter);
-          end
-        end
-      </OnUpdate>
-      <OnEnter>
+<OnEnter>
         local unit = self:GetParent():GetParent().displayedUnit;
         if ( not unit or not UnitExists(unit) or not self:GetID() or self:GetID() &lt; 1 ) then return; end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT", 0, 0);
@@ -88,14 +77,14 @@
             GameTooltip:SetUnitDebuff(self:GetParent():GetParent().displayedUnit, self:GetID(), self.filter);
           end
       </OnEnter>
-      <OnLeave>
-        GameTooltip:Hide();
-      </OnLeave>
+      <OnLeave function="CompactUnitFrame_AuraTooltipOnLeave" />
+      <OnHide function="CompactUnitFrame_AuraTooltipOnLeave" />
     </Scripts>
   </Button>
   <Button name="CompactBuffTemplate" inherits="CompactAuraTemplate" virtual="true">
     <Scripts>
       <OnLoad>
+        self._suiAuraTooltipBuff = true;
         local parent = self:GetParent();
         if ( not parent.buffFrames ) then
           parent.buffFrames = {};
@@ -103,22 +92,14 @@
         tinsert(parent.buffFrames, self);
         self:RegisterForClicks("LeftButtonDown", "RightButtonUp");
       </OnLoad>
-      <OnUpdate>
-        if ( GameTooltip:IsOwned(self) ) then
-          local unit = self:GetParent():GetParent().displayedUnit;
-          if ( not unit or not UnitExists(unit) or not self:GetID() or self:GetID() &lt; 1 ) then GameTooltip:Hide(); return; end
-          GameTooltip:SetUnitBuff(self:GetParent():GetParent().displayedUnit, self:GetID());
-        end
-      </OnUpdate>
-      <OnEnter>
+<OnEnter>
         local unit = self:GetParent():GetParent().displayedUnit;
         if ( not unit or not UnitExists(unit) or not self:GetID() or self:GetID() &lt; 1 ) then return; end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT", 0, 0);
         GameTooltip:SetUnitBuff(self:GetParent():GetParent().displayedUnit, self:GetID());
       </OnEnter>
-      <OnLeave>
-        GameTooltip:Hide();
-      </OnLeave>
+      <OnLeave function="CompactUnitFrame_AuraTooltipOnLeave" />
+      <OnHide function="CompactUnitFrame_AuraTooltipOnLeave" />
     </Scripts>
   </Button>
   <Button name="CompactUnitFrameTemplate" frameStrata="LOW" inherits="SecureUnitButtonTemplate, SecureHandlerStateTemplate" virtual="true">

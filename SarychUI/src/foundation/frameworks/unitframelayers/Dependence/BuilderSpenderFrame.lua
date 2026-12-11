@@ -208,7 +208,7 @@ end
 
 function FullResourcePulse:StartAnimIfFull(oldValue, newValue)
 	-- If going to max and in combat, show alert/pulse animations
-	if ( newValue == self.maxValue and UnitAffectingCombat("player") ) then
+	if ( newValue == self.maxValue and (self._suiPreview or UnitAffectingCombat("player")) ) then
 		local fading = self.FadeoutAnim:IsPlaying();
 		local pulsing = self.PulseFrame.PulseAnim:IsPlaying();
 		if ( fading or not pulsing ) then

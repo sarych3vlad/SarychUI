@@ -24,6 +24,7 @@ local function RegisterFonts()
 	local base = [[Interface\AddOns\SarychUI\media\components\modules\nameplates\engines\elvui\Media\Fonts\]]
 	local cyrillic = LSM.LOCALE_BIT_ruRU + LSM.LOCALE_BIT_western
 	LSM:Register("font", "Friz Quadrata TT", [[Fonts\FRIZQT__.TTF]], cyrillic)
+	LSM:Register("font", "Intro Black", [[Interface\AddOns\SarychUI\media\fonts\IntroBlack.ttf]], cyrillic)
 	for _, entry in ipairs({
 		{ "PT Sans Narrow", "PTSansNarrow", cyrillic },
 		{ "Homespun", "Homespun", cyrillic },
@@ -38,6 +39,7 @@ end
 
 -- Register custom textures
 local function RegisterTextures()
+	LSM:Register("statusbar", "SarychUI Smooth", [[Interface\AddOns\SarychUI\media\components\extensions\interface_style\bars\smooth\UI-StatusBar.blp]])
 	-- Publish bundled skins alongside media registered by other addons.
 	local base = [[Interface\AddOns\SarychUI\media\cooldowns\]]
 	for _, entry in ipairs({

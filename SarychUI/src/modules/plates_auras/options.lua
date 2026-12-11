@@ -73,6 +73,7 @@ end
 
 local function GetProfileModeLabel()
 	local mode = module.GetActiveProfileMode and module:GetActiveProfileMode() or "classic"
+	if mode == "legion" then return SarychUI:T("ui.action_bars.blizzard_interface") .. " (Legion)" end
 	if mode == "elvui" then
 		return L and (L["ElvUI Nameplates"] or SarychUI:T("ui.options_e75dd9a064")) or SarychUI:T("ui.options_e75dd9a064")
 	end
@@ -103,6 +104,8 @@ local function OnDataSetting(spellID, field, value)
 	if module.OnAuraDataSettingChanged then
 		module:OnAuraDataSettingChanged(spellID, field, value)
 	end
+	local preview = SarychUI.PlatesAurasLayoutPreview
+	if preview and preview.RefreshSelectedSpell then preview:RefreshSelectedSpell() end
 end
 
 local function DisplayProfile()
@@ -164,6 +167,21 @@ local function RefreshOptionsDisabledState()
 	elseif SarychUI and SarychUI.RefreshConfig then
 		SarychUI:RefreshConfig()
 	end
+end
+
+function module:ConfirmResetDisplayProfile()
+	if not SarychUI.ShowReloadPopup then return end
+	local db = SarychUI.db.profile.modules[moduleName]
+	local mode = self:GetActiveProfileMode()
+	local message = format(SarychUI:T("ui.plates_auras.reset_all_confirm"), GetProfileModeLabel())
+	SarychUI:ShowReloadPopup(message, nil, function()
+		-- The dialog belongs to the profile that was open when it was requested.
+		if SarychUI.db.profile.modules[moduleName] ~= db then return end
+		if not self:ResetDisplayProfile(mode) then return end
+		local preview = SarychUI.PlatesAurasLayoutPreview
+		if preview then preview:ClearLiveValue() end
+		RefreshOptionsDisabledState()
+	end)
 end
 
 local GLOW_DEFAULTS = (SarychUI.PlatesAurasGlow and SarychUI.PlatesAurasGlow.defaults) or {
@@ -321,38 +339,30 @@ local order = {
 	buffs_offensive = 8,
 	buffs_other = 9,
 	snare = 10,
-	cast = 11,
-	other = 12,
+	other = 11,
 }
 
--- Localized spell type names
-local typeNames = {
-	immunities = L and (L["immunities"] or "immunities") or "immunities",
-	cc = L and (L["cc"] or "cc") or "cc",
-	silence = L and (L["silence"] or "silence") or "silence",
-	interrupts = L and (L["interrupts"] or "interrupts") or "interrupts",
-	roots = L and (L["roots"] or "roots") or "roots",
-	disarm = L and (L["disarm"] or "disarm") or "disarm",
-	buffs_defensive = L and (L["buffs_defensive"] or "buffs_defensive") or "buffs_defensive",
-	buffs_offensive = L and (L["buffs_offensive"] or "buffs_offensive") or "buffs_offensive",
-	buffs_other = L and (L["buffs_other"] or "buffs_other") or "buffs_other",
-	snare = L and (L["snare"] or "snare") or "snare",
-	cast = L and (L["cast"] or "cast") or "cast",
-	other = L and (L["other"] or "other") or "other",
-}
+-- Resolve categories when building options, after the current UI locale is applied.
+local function GetTypeNames()
+	local names = {}
+	for key in pairs(order) do names[key] = (L and L[key]) or key end
+	return names
+end
 
 -- Cache spell names and icons
 local SpellNames = {}
 local SpellIcons = {}
+-- Opening the type editor does not change the spell's saved category.
+local SpellTypeEditing = {}
 
 -- Build spells configuration table (similar to BigDebuffs)
 -- This function rebuilds the structure dynamically
-local function BuildSpells()
+local function BuildSpells(typeNames)
 	local Spells = {}
 	local spellData = module:GetSpellData() or {}
 	
 	for spellID, spell in pairs(spellData) do
-		if type(spell) == "table" and spell.type then
+		if type(spell) == "table" and spell.type and spell.type ~= "cast" then
 			-- Create group for spell type if not exists
 			Spells[spell.type] = Spells[spell.type] or {
 				name = typeNames[spell.type] or spell.type,
@@ -382,10 +392,10 @@ local function BuildSpells()
 				name = function(info)
 					local name = SpellNames[spellID]
 					if not name then
-						name = GetSpellInfo(spellID) or ("ID " .. spellID)
+						name = GetSpellInfo(spellID)
 						SpellNames[spellID] = name
 					end
-					return name
+					return name or ("ID " .. spellID)
 				end,
 				icon = function()
 					local icon = SpellIcons[spellID]
@@ -430,6 +440,7 @@ local function BuildSpells()
 							local on = (value == true or value == 1)
 							db.spells[spellID].enabled = on
 							OnDataSetting(spellID, "enabled", on)
+							if SarychUI.SyncOpenOptionsValues then SarychUI:SyncOpenOptionsValues() end
 						end,
 					},
 					type = {
@@ -464,6 +475,10 @@ local function BuildSpells()
 						args = {
 							customPriority = {
 								name = L and (L["Custom Priority"] or SarychUI:T("ui.options_11a48e654b")) or SarychUI:T("ui.options_11a48e654b"),
+								suiTooltip = function()
+                                    return "|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\group_frames\\engine\\CompactRaidFrame\\Media\\FriendsFrame\\InformationIcon.blp:12:12|t "
+                                        .. SarychUI:T("ui.plates_auras.spell_priority_note")
+                                end,
 								type = "toggle",
 								order = 1,
 								get = function()
@@ -484,7 +499,7 @@ local function BuildSpells()
 							},
 							priority = {
 								name = L and (L["Priority"] or SarychUI:T("ui.options_b5b6ddbf62")) or SarychUI:T("ui.options_b5b6ddbf62"),
-								desc = L and (L["Higher priority spells will take precedence regardless of duration"] or SarychUI:T("ui.options_4638a5102c")) or SarychUI:T("ui.options_4638a5102c"),
+								desc = "ui.plates_auras.spell_priority_note",
 								type = "range",
 								min = 1,
 								max = 999,
@@ -781,7 +796,7 @@ local function BuildSpells()
 								order = 1,
 								get = function()
 									local db = SarychUI.db.profile.modules[moduleName]
-									return db.spells[spellID] and db.spells[spellID].allowFromOthers == true
+									return (db.spells[spellID] and db.spells[spellID].allowFromOthers) == true
 								end,
 								set = function(info, value)
 									local db = SarychUI.db.profile.modules[moduleName]
@@ -797,7 +812,7 @@ local function BuildSpells()
 					remove = {
 						type = "group",
 						inline = true,
-						name = L and (L["Remove Spell"] or SarychUI:T("ui.options_f45839d47b")) or SarychUI:T("ui.options_f45839d47b"),
+						name = "",
 						order = 999,
 						args = {
 							removeButton = {
@@ -831,7 +846,62 @@ local function BuildSpells()
 					},
 				},
 		}  -- End of Spells[spell.type].args[key]
-		end  -- End of if type(spell) == "table" and spell.type then
+			local entry = Spells[spell.type].args[key]
+			local controls = entry.args
+			for key, toggleKey in pairs({ type="enabled", priority="customPriority", highlight="enabled", allowFromOthers="enabled" }) do
+				local group = controls[key]
+				group.suiHeaderToggleKey = toggleKey
+				group.suiHideEmptyPanel = true
+				if group.args[toggleKey] then group.args[toggleKey].name = "ui.enable_a54eaf37" end
+			end
+			controls.type.name = "ui.plates_auras.change_spell_type"
+			controls.type.args.enabled = {
+				type="toggle", name="ui.enable_a54eaf37", order=0,
+				get=function() return SpellTypeEditing[spellID] == true end,
+				set=function(_, value)
+					SpellTypeEditing[spellID] = value == true or value == 1
+					RefreshOptionsDisabledState()
+				end,
+			}
+			controls.type.args.type.name = ""
+			controls.type.args.type.width = "full"
+			controls.type.args.type.hidden = function() return not SpellTypeEditing[spellID] end
+			controls.priority.name = "ui.plates_auras.custom_spell_priority"
+			controls.priority.args.priority.hidden = function()
+				return not controls.priority.args.customPriority.get()
+			end
+			controls.highlight.name = "ui.show_glow_66edb6d2"
+			controls.highlight.args.glowType.name = ""
+			controls.highlight.args.glowType.width = "full"
+			controls.highlight.args.glowType.suiFullRow = true
+			controls.highlight.args.glowType.hidden = function() return not IsSpellHighlightOn(spellID, spell) end
+			entry.suiOnSelect = function()
+				local preview = SarychUI.PlatesAurasLayoutPreview
+				if preview then preview:SetSelectedSpell(spellID) end
+			end
+			entry.suiDetailTitleMeta = tostring(spellID)
+			entry.suiDetailTitleDivider = true
+			entry.suiTitleAccent = true
+			entry.suiBodyDisabled = function() return not entry.args.enabled.get() end
+			entry.suiLiveBodyDisabled = true
+			local function GuardControls(args)
+				for _, control in pairs(args) do
+					if control.type == "group" then
+						GuardControls(control.args or {})
+					else
+						local previous = control.disabled
+						control.disabled = function(...)
+							if entry.suiBodyDisabled() then return true end
+							if type(previous) == "function" then return previous(...) end
+							return previous or false
+						end
+					end
+				end
+			end
+			for field, control in pairs(entry.args) do
+				if field ~= "enabled" then GuardControls({control}) end
+			end
+		end
 	end  -- End of for spellID, spell in pairs(spellData) do
 	
 	return Spells
@@ -839,12 +909,13 @@ end  -- End of function BuildSpells()
 
 -- Module options
 function module:GetOptions()
+	local typeNames = GetTypeNames()
 	local testModeOpt = {
 		type = "execute",
-		name = function()
+		name = "ui.options_ec1868c5a7",
+		suiTestActive = function()
 			local db = SarychUI.db.profile.modules[moduleName]
-			return SarychUI:T(db and db.testModeEnabled
-				and "ui.options_2aa205e3d3" or "ui.options_ec1868c5a7")
+			return db and db.testModeEnabled
 		end,
 		desc = "ui.show_random_icons_on_nearby_existing_nameplates__c2e599f3",
 		func = function()
@@ -867,7 +938,7 @@ function module:GetOptions()
 		end,
 	}
 
-	return {
+	local options = {
 		type = "group",
 		name = "|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates:20:20:0:0:256:128:0:38:45:81|t " .. (L and (L["Plates Auras"] or SarychUI:T("ui.options_c1d832336d")) or SarychUI:T("ui.options_c1d832336d")),
 		desc = L and (L["Plates Auras module displays auras on nameplates."] or SarychUI:T("ui.options_193776ba59")) or SarychUI:T("ui.options_193776ba59"),
@@ -908,7 +979,7 @@ function module:GetOptions()
 						get = function() return ProfileDisplay().cooldownEnabled == true end,
 						set = function(_, value)
 							ProfileDisplay().cooldownEnabled = value
-							OnDisplaySetting("cooldownEnabled", value)
+							OnDisplaySettingPreview("cooldownEnabled", value)
 						end,
 					},
 				},
@@ -975,7 +1046,7 @@ function module:GetOptions()
 						args = {
 							iconSizeControl = {
 								type = "range",
-								name = "ui.size_control_9c7a5988",
+								name = "",
 								desc = "ui.size_of_center_control_effect_icons_cc_e8dc73f5",
 								order = 1,
 								min = 16,
@@ -990,7 +1061,7 @@ function module:GetOptions()
 							},
 							iconSizeCast = {
 								type = "range",
-								name = "ui.size_cast_b446bc98",
+								name = "",
 								desc = "ui.size_of_cast_effect_icons_silence_interrupts_rig_1e3677da",
 								order = 2,
 								min = 16,
@@ -1025,7 +1096,7 @@ function module:GetOptions()
                             },
 							iconSizePlayer = {
 								type = "range",
-								name = "ui.icon_size_040a2fda",
+								name = "",
 								desc = "ui.size_of_player_ability_icons_under_the_main_icon_a2b811be",
 								order = 1,
 								min = 16,
@@ -1082,7 +1153,7 @@ function module:GetOptions()
 						args = {
 							iconSizeMobility = {
 								type = "range",
-								name = "ui.size_mobility_470c942f",
+								name = "",
 								desc = "ui.size_of_mobility_effect_icons_snare_roots_right__dc57e8f0",
 								order = 1,
 								min = 16,
@@ -1097,7 +1168,7 @@ function module:GetOptions()
 							},
 							iconSizeOther = {
 								type = "range",
-								name = "ui.size_other_1dfc1618",
+								name = "",
 								desc = "ui.size_of_other_effect_icons_immunities_buffs_next_ca5f4016",
 								order = 2,
 								min = 16,
@@ -1123,15 +1194,9 @@ function module:GetOptions()
 							return not IsElvUIProfileMode()
 						end,
 						args = {
-							hint = {
-								type = "description",
-								name = "ui.cff808080when_an_elvui_nameplate_grows_target_et_f32196aa",
-								order = 0,
-								width = "full",
-							},
-							centerEnabled = {
+							enabled = {
 								type = "toggle",
-								name = "ui.large_icons_centered_5e26f3ff",
+								name = "ui.enable_a54eaf37",
 								desc = "ui.resize_center_icons_control_cast_when_the_elvui__21f50f0c",
 								order = 1,
 								suiPreviewKey = "center.enabled",
@@ -1551,7 +1616,7 @@ function module:GetOptions()
 				},
 			},
 			
-			-- Spells tab: type subtabs (cc/cast/...) + two-pane list inside each.
+			-- Spell categories supported by the aura renderer.
 			spells = {
 				name = L and (L["Spell Settings"] or SarychUI:T("ui.options_f56a97f56d")) or SarychUI:T("ui.options_f56a97f56d"),
 				type = "group",
@@ -1632,7 +1697,7 @@ function module:GetOptions()
 							},
 						}
 
-						local Spells = BuildSpells()
+						local Spells = BuildSpells(typeNames)
 						for key, value in pairs(Spells) do
 							if type(value) == "table" then
 								value.suiTwoPane = true
@@ -1651,4 +1716,164 @@ function module:GetOptions()
 			},
 		},
 	}
+	local sizes, positions = options.args.sizes.args, options.args.positions.args
+	local function Detail(name, order, args)
+		return {type="group", name=name, order=order, suiTitleAccent=true, args=args}
+	end
+	local function Group(name, order, slot, sizeArgs, positionArgs)
+		return {type="group", name=name, order=order, suiTwoPane=true, suiListSort="order",
+			suiPreviewGroup=slot, args={
+				size=Detail("ui.size_572095d4",1,sizeArgs),
+				position=Detail("ui.position_e0984603",2,positionArgs),
+			}}
+	end
+	local groups = {
+		control=Group("ui.plates_auras.control",1,"control",
+			{iconSizeControl=sizes.centerGroup.args.iconSizeControl},
+			{centrY=positions.centerGroup.args.centrY}),
+		cast=Group("ui.plates_auras.cast",2,"cast",
+			{iconSizeCast=sizes.centerGroup.args.iconSizeCast},
+			{centrY=positions.centerGroup.args.centrY}),
+		player=Group("ui.player_abilities_8dc65c16",3,"player",
+			sizes.playerGroup.args,positions.playerGroup.args),
+		mobility=Group("ui.plates_auras.mobility",5,"mobility",
+			{iconSizeMobility=sizes.rightGroup.args.iconSizeMobility},
+			{rightX=positions.rightGroup.args.rightX,rightY=positions.rightGroup.args.rightY}),
+		other=Group("ui.plates_auras.other",4,"other",
+			{iconSizeOther=sizes.rightGroup.args.iconSizeOther},
+			{rightX=positions.rightGroup.args.rightX,rightY=positions.rightGroup.args.rightY}),
+	}
+	local player = groups.player.args
+	player.visibility = Detail("ui.text_09f49033", 0, {
+		standardPlayerIcons = player.size.args.standardPlayerIcons,
+		playerAltRight = player.position.args.playerAltRight,
+	})
+	player.size.args.standardPlayerIcons = nil
+	player.position.args.playerAltRight = nil
+	player.position.hidden = function() return ProfileLayoutPlayer().altRight == true end
+	-- CC/Cast share one live container, as do Mobility/Other. Keep their common
+	-- position controls together; legacy CastX/OtherX offsets never reach the renderer.
+	groups.display={type="group",name="ui.display_settings_91ae2667",order=6,
+		suiPreviewGroup="all",suiTwoPane=true,suiListSort="order",args={
+			appearance=Detail("ui.display_settings_91ae2667",1,{
+				appearanceBox={type="group",name="",order=1,inline=true,args=sizes.displayGroup.args},
+			}),
+		}}
+	groups.display.args.elvui = Detail("ui.plates_auras.additional_elvui", 2, sizes.responsiveScaleGroup.args)
+	groups.display.args.elvui.hidden = sizes.responsiveScaleGroup.hidden
+	groups.display.args.elvui.suiDetailFooter = "ui.plates_auras.additional_elvui_note"
+	groups.display.args.appearance.args.nativeBorders = {
+		type="group", name="ui.plates_auras.native_colors", order=4, inline=true, args={
+		enabled = {
+			type="toggle", name="ui.enable_a54eaf37", order=1, width="full",
+			desc="ui.plates_auras.native_colors_desc",
+			get=function() return ProfileDisplay().nativeDebuffColors == true end,
+			set=function(_, value)
+				ProfileDisplay().nativeDebuffColors = value
+				OnDisplaySettingPreview("nativeDebuffColors", value)
+			end,
+		},
+		},
+	}
+	local cooldownEnabled = options.args.general.args.cooldownEnabled
+	local cooldownTitle = cooldownEnabled.name
+	cooldownEnabled.name = "ui.enable_a54eaf37"
+	groups.display.args.appearance.args.cooldownBox = {
+		type = "group", name = cooldownTitle, order = 3, inline = true,
+		args = { enabled = cooldownEnabled },
+	}
+	-- Use the same trailing-button layout as castbar offsets. Resolve defaults
+	-- at click time, so switching nameplate engines never resets the other profile.
+	local function AddLayoutResets(args)
+		for key, opt in pairs(args) do
+			if opt.type == "range" then
+				local original = opt
+				opt = {}
+				for field, value in pairs(original) do opt[field] = value end
+				local previewKey = opt.suiPreviewKey
+				local order = opt.order
+				opt.order = 1
+				args[key] = {type="group",name="",order=order,inline=true,suiTwoCol=true,args={
+					value=opt,
+					reset={type="execute",name="ui.options_469631cb16",order=2,
+						suiTrailingFit=true,hidden=opt.hidden,disabled=opt.disabled,
+						func=function()
+							local defaults = module:GetDefaultDisplayProfile(module:GetActiveProfileMode())
+							local value
+							for _, section in ipairs({"positions", "sizes", "display"}) do
+								if defaults[section] and defaults[section][previewKey] ~= nil then
+									value = defaults[section][previewKey]
+									break
+								end
+							end
+							if previewKey == "spacing" then value = defaults.layout.player.spacing end
+							local slot, field = previewKey:match("^(%w+)%.(%w+)$")
+							if slot then
+								local responsive = defaults.plateResponsiveScale or RESPONSIVE_SCALE_DEFAULTS
+								value = responsive[slot] and responsive[slot][field]
+							end
+							if value ~= nil then opt.set(nil, value) end
+							if SarychUI.SyncOpenOptionsValues then SarychUI:SyncOpenOptionsValues()
+							else RefreshOptionsDisabledState() end
+						end},
+				}}
+			elseif opt.args then AddLayoutResets(opt.args) end
+		end
+	end
+	AddLayoutResets(groups)
+	groups.player.args.position.suiDetailTitleMeta = function()
+		local altRight = ProfileLayoutPlayer().altRight == true
+		local centerName = SarychUI:T(groups.control.name) .. " / " .. SarychUI:T(groups.cast.name)
+		local rightName = SarychUI:T(groups.other.name) .. " / " .. SarychUI:T(groups.mobility.name)
+		return format(SarychUI:T("ui.plates_auras.position_parent"), altRight and rightName or centerName)
+	end
+	for slot, peer in pairs({control="cast",cast="control",other="mobility",mobility="other"}) do
+		groups[slot].args.position.suiDetailFooter = format(
+			SarychUI:T("ui.plates_auras.position_shared_note"), SarychUI:T(groups[peer].name))
+	end
+	options.args.settings={type="group",name="ui.settings_985b5e0f",order=2,
+		childGroups="tab",suiInlineTabs=true,disabled=options.args.sizes.disabled,args=groups}
+	options.args.sizes,options.args.positions=nil,nil
+	options.args.general=nil
+	options.suiSharedPreview="PlatesAurasLayoutPreview"
+	options.suiLayoutPreviewNotice=ProfileModeInfoText
+	local spells=options.args.spells
+	local original=spells.args
+	local mapping={
+		control={"cc"},cast={"silence","interrupts"},player={"other"},
+		mobility={"snare","roots"},other={"immunities","buffs_defensive","buffs_offensive","buffs_other","disarm"},
+	}
+	spells.suiInlineTabs=true
+	spells.args={}
+	for _,key in ipairs({"control","cast","player","mobility","other"}) do
+		local group=groups[key]
+		local categories={}
+		for index,category in ipairs(mapping[key]) do
+			local page=original[category] or {type="group",name=typeNames[category],args={}}
+			page.order=index
+			page.suiTwoPane=true
+			page.suiShowEnabledState=true
+			page.args.addSpell=original.addSpell
+			if key=="player" then
+				local add={};for field,value in pairs(original.addSpell) do add[field]=value end
+				add.args={};for field,value in pairs(original.addSpell.args) do add.args[field]=value end
+				add.suiHeaderToggleKey="showUnregisteredDebuffs"
+				add.args.showUnregisteredDebuffs={type="toggle",name="ui.plates_auras.unregistered_debuffs",
+					desc="ui.plates_auras.unregistered_debuffs_desc",order=0,
+					disabled=function() return not SarychUI.db.profile.modules[moduleName].enabled end,
+					get=function() return SarychUI.db.profile.modules[moduleName].showUnregisteredDebuffs==true end,
+					set=function(_,value)
+						SarychUI.db.profile.modules[moduleName].showUnregisteredDebuffs=value and true or false
+						if value and _G.sarPlatesAuras_RefreshUnregisteredDebuffs then _G.sarPlatesAuras_RefreshUnregisteredDebuffs() end
+						module:OnAuraDataSettingChanged()
+					end}
+				page.args.addSpell=add
+			end
+			categories[category]=page
+		end
+		spells.args[key]={type="group",name=group.name,order=group.order,
+			childGroups="tab",suiInlineTabs=true,suiPreviewGroup=key,suiPreviewSelectedSpell=true,args=categories}
+	end
+	return options
+
 end

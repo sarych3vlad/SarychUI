@@ -12,8 +12,9 @@ local function ParsePayload(...)
     end
     local source, sourceName, sourceFlags = select(sourceIndex, ...)
     local dest, destName, destFlags = select(destIndex, ...)
-    local spell = select(spellIndex, ...)
-    return event, source, sourceName, sourceFlags, dest, spell, destName, destFlags, timestamp
+    local spell, spellName, school, extraSpell, extraName, extraSchool, auraType = select(spellIndex, ...)
+    return event, source, sourceName, sourceFlags, dest, spell, destName, destFlags, timestamp,
+        spellName, school, extraSpell, extraName, extraSchool, auraType
 end
 
 function CombatLog.Parse(...)

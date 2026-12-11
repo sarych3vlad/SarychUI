@@ -20,10 +20,41 @@ local function FloatingTextDB()
 	return modules and modules[FLOATING_TEXT_MODULE]
 end
 
+local function SystemMessagesEnabled(db)
+    return db.notificationsEnabled ~= false and db.systemMessagesEnabled ~= false
+end
+
 -- Session-only preview: use the real rendering paths, without broadcasting events,
 -- echoing errors to chat, playing sounds, or persisting the test in a profile.
 function module:IsTestModeEnabled()
     return S.testModeEnabled == true
+end
+
+local function CombatTextPreviewReady()
+    local locations = COMBAT_TEXT_LOCATIONS
+    return type(COMBAT_TEXT_SCROLL_FUNCTION) == "function" and type(locations) == "table"
+        and type(locations.startX) == "number" and type(locations.endX) == "number"
+        and type(locations.startY) == "number" and type(locations.endY) == "number"
+end
+
+local function PrepareCombatTextPreview()
+    if not CombatText or not CombatText_AddMessage then return false end
+    if CombatTextPreviewReady() then return true end
+    if not CombatText_UpdateDisplayedMessages then return false end
+
+    -- In Wrath, SHOW_COMBAT_TEXT == "0" makes Blizzard's initializer return
+    -- before setting scroll coordinates. A scroll-function fallback alone
+    -- leaves AddMessage comparing nil startY/endY. Initialize once using the
+    -- selected float mode, without changing CVars or keeping events enabled.
+    local previousShow = SHOW_COMBAT_TEXT
+    if previousShow == "0" then SHOW_COMBAT_TEXT = "1" end
+    local initialized = pcall(CombatText_UpdateDisplayedMessages)
+    SHOW_COMBAT_TEXT = previousShow
+    if previousShow == "0" then
+        local restored = pcall(CombatText_UpdateDisplayedMessages)
+        if not restored then return false end
+    end
+    return initialized and CombatTextPreviewReady()
 end
 
 function module:ShowTestMessages()
@@ -31,6 +62,7 @@ function module:ShowTestMessages()
     if not S.testModeEnabled then return end
     if not db or not db.enabled then self:StopTestMode(); return end
     S.testStep = (S.testStep or 0) + 1
+    if self.TestCombatEvents then self:TestCombatEvents() end
     local prefix = SarychUI:T("ui.options_ec1868c5a7") .. ": "
     -- Bypass the error router deliberately: hidden errors also need a visual
     -- sample, and test traffic must not affect its duplicate suppression.
@@ -39,10 +71,10 @@ function module:ShowTestMessages()
             SarychUI:T("ui.error_filter_92f36794")), 1, 0.1, 0.1, 1)
     end
     local frames = S.errorFilterFrames
-    if frames.enabled and db.errorExtraEnabled == 1 and frames.filtered then
+    if frames.enabled and db.errorExtraEnabled == 1 and db.errorExceptionsEnabled ~= false and frames.filtered then
         frames.filtered:AddMessage(prefix .. SarychUI:T("ui.extra_error_frame_5571a4e3"), 1, 0.1, 0.1, 1)
     end
-    local sys = frames.enabled and frames.sys or UIErrorsFrame
+    local sys = frames.enabled and frames.sys and frames.sys:IsShown() and frames.sys or UIErrorsFrame
     if sys then
         sys:AddMessage(prefix .. SarychUI:T("ui.system_messages_b49f1ebf"), 1, 1, 0, 1)
     end
@@ -50,21 +82,21 @@ function module:ShowTestMessages()
         RaidNotice_AddMessage(RaidBossEmoteFrame,
             prefix .. SarychUI:T("ui.game_notifications_fe17712d"), {r = 1, g = 0.82, b = 0})
     end
-    if CombatText_AddMessage then
-        local scroll = COMBAT_TEXT_SCROLL_FUNCTION or CombatText_StandardScroll
-        if scroll then
-            CombatText_AddMessage("-" .. (1250 + S.testStep % 7 * 137), scroll, 1, 0.1, 0.1)
-            CombatText_AddMessage("+" .. (2400 + S.testStep % 5 * 213), scroll, 0.1, 1, 0.1)
-            CombatText_AddMessage("<" .. SarychUI:T("ui.options_ec1868c5a7") .. ">", scroll, 1, 0.82, 0)
-        end
+    if PrepareCombatTextPreview() then
+        CombatText:Show()
+        local scroll = COMBAT_TEXT_SCROLL_FUNCTION
+        CombatText_AddMessage("-" .. (1250 + S.testStep % 7 * 137), scroll, 1, 0.1, 0.1)
+        CombatText_AddMessage("+" .. (2400 + S.testStep % 5 * 213), scroll, 0.1, 1, 0.1)
+        CombatText_AddMessage("<" .. SarychUI:T("ui.options_ec1868c5a7") .. ">", scroll, 1, 0.82, 0)
     end
     local frameDb = SarychUI.db.profile.modules.frame or {}
+    local hitSettingsEnabled = frameDb.enabled and (not frameDb.appearanceSections or frameDb.appearanceSections.combatText ~= false)
     if CombatFeedback_OnCombatEvent then
         local event = S.testStep % 2 == 0 and "HEAL" or "WOUND"
-        if PlayerFrame and PlayerFrame.feedbackText and frameDb.hidePlayerHitIndicator ~= 1 then
+        if PlayerFrame and PlayerFrame.feedbackText and (not hitSettingsEnabled or frameDb.hidePlayerHitIndicator ~= 1) then
             CombatFeedback_OnCombatEvent(PlayerFrame, event, "", 1250, 1)
         end
-        if PetFrame and PetFrame.feedbackText and PetFrame:IsShown() and frameDb.hidePetHitIndicator ~= 1 then
+        if PetFrame and PetFrame.feedbackText and PetFrame:IsShown() and (not hitSettingsEnabled or frameDb.hidePetHitIndicator ~= 1) then
             CombatFeedback_OnCombatEvent(PetFrame, event, "", 350, 1)
         end
     end
@@ -79,7 +111,6 @@ function module:StartTestMode()
     S.testStep = 0
     if CombatText then
         S.testCombatWasShown = CombatText:IsShown()
-        CombatText:Show()
     end
     if not S.testFrame then S.testFrame = CreateFrame("Frame") end
     S.testFrame.elapsed = 0
@@ -97,6 +128,7 @@ end
 function module:StopTestMode()
     if not S.testModeEnabled then return end
     S.testModeEnabled = false
+    if self.ClearCombatEventSamples then self:ClearCombatEventSamples() end
     if S.testFrame then
         S.testFrame:SetScript("OnUpdate", nil)
         S.testFrame:Hide()
@@ -104,7 +136,7 @@ function module:StopTestMode()
     -- Do not clear shared frames: real notifications may have arrived during
     -- the test. Existing samples finish their normal fade.
     if CombatText and S.testCombatWasShown == false
-        and GetCVar and GetCVar("enableFloatingCombatText") ~= "1" then
+        and GetCVar and GetCVar("enableCombatText") ~= "1" then
         CombatText:Hide()
     end
     S.testCombatWasShown = nil
@@ -133,6 +165,7 @@ S.errorFilterFrames = {
 }
 
 function SarychUI.modules.floating_text:ApplyCombatTextAdjust()
+    if self.RefreshCombatEventPositions then self:RefreshCombatEventPositions() end
     local db = FloatingTextDB()
     if not db or not db.enabled then
         -- Disable if module is disabled
@@ -207,8 +240,7 @@ function SarychUI.modules.floating_text:EnableCombatTextAdjust()
                         if first == '+' then
                             -- Shift "+" lines (incoming heal)
                             if hookDb.healShiftPlus == 1 then
-                                local plusX = hookDb.healPlusX or -467
-                                local plusY = hookDb.healPlusY or -45
+                                local plusX, plusY = SarychUI.FloatingText:Position(hookDb, "plus")
                                 s:SetPoint(a, b, c, d + plusX, e + plusY)
                             else
                                 S.combatTextFlag = false
@@ -216,9 +248,7 @@ function SarychUI.modules.floating_text:EnableCombatTextAdjust()
                         elseif first == '-' then
                             -- Shift "-" lines (incoming damage)
                             if hookDb.healShiftMinus == 1 then
-                                local minusX = hookDb.healMinusX or 0
-                                local minusY = hookDb.healMinusY
-                                if minusY == nil then minusY = -50 end
+                                local minusX, minusY = SarychUI.FloatingText:Position(hookDb, "minus")
                                 s:SetPoint(a, b, c, d + minusX, e + minusY)
                             else
                                 S.combatTextFlag = false
@@ -282,7 +312,7 @@ function SarychUI.modules.floating_text:ApplyRaidBossEmoteReposition()
         return
     end
 
-    if db.enableRaidBossEmoteReposition == 1 then
+    if db.notificationsEnabled ~= false and db.enableRaidBossEmoteReposition == 1 then
         -- Enable if not already enabled
         if not S.raidBossEmoteHooked then
             SarychUI.modules.floating_text:EnableRaidBossEmoteReposition()
@@ -301,7 +331,7 @@ function SarychUI.modules.floating_text:RepositionRaidBossEmoteFrame()
     -- ПРОВЕРЯЕМ, ВКЛЮЧЕН ЛИ МОДУЛЬ
     local db = FloatingTextDB()
     if not db or not db.enabled then return end
-    if db.enableRaidBossEmoteReposition ~= 1 then
+    if db.notificationsEnabled == false or db.enableRaidBossEmoteReposition ~= 1 then
         -- If disabled, restore original position and width
         if RaidBossEmoteFrame then
             if S.raidBossRepositioned and S.originalRaidBossPosition then
@@ -382,7 +412,7 @@ function SarychUI.modules.floating_text:EnableRaidBossEmoteReposition()
         -- ПРОВЕРЯЕМ, ВКЛЮЧЕН ЛИ МОДУЛЬ
         local checkDb = FloatingTextDB()
         if not checkDb or not checkDb.enabled then return end
-        if checkDb.enableRaidBossEmoteReposition ~= 1 then return end
+        if checkDb.notificationsEnabled == false or checkDb.enableRaidBossEmoteReposition ~= 1 then return end
 
         if addonName == "Blizzard_RaidUI" or addonName == "Blizzard_CombatText" then
             -- Small delay to ensure frame is created
@@ -398,7 +428,7 @@ function SarychUI.modules.floating_text:EnableRaidBossEmoteReposition()
         -- ПРОВЕРЯЕМ, ВКЛЮЧЕН ЛИ МОДУЛЬ
         local checkDb = FloatingTextDB()
         if not checkDb or not checkDb.enabled then return end
-        if checkDb.enableRaidBossEmoteReposition ~= 1 then return end
+        if checkDb.notificationsEnabled == false or checkDb.enableRaidBossEmoteReposition ~= 1 then return end
 
         raidBossTimer = raidBossTimer + elapsed
         if raidBossTimer >= 1.0 then  -- Check every second
@@ -559,7 +589,7 @@ local function UpdateErrorAltVisibility(isAltPressed)
     if not S.errorFilterFrames.enabled then return end
 
     -- Hiding stays active unless the optional modifier override is held.
-    UIErrorsFrame:SetAlpha(S.errorFilterFrames.altOnly and isAltPressed and 1 or 0)
+    UIErrorsFrame:SetAlpha((db.enableErrorFilter ~= 1 or (S.errorFilterFrames.altOnly and isAltPressed)) and 1 or 0)
 end
 
 local function InstallErrorHandler()
@@ -584,27 +614,32 @@ local function InstallErrorHandler()
         local now = GetTime()
 
         if module.ShouldHideArenaAnnouncement and module:ShouldHideArenaAnnouncement(msg) then return end
-        if event == "UI_ERROR_MESSAGE" and S.errorFilterFrames.enabled then
+        if event == "UI_ERROR_MESSAGE" and S.errorFilterFrames.enabled
+            and (checkDb.enableErrorFilter == 1 or checkDb.errorExtraEnabled == 1) then
             local throttle = checkDb.errorThrottleWindow or 0.5
-            if msg == S.errorFilterFrames.lastMsg and (now - (S.errorFilterFrames.lastAt or 0)) < throttle then
+            local throttled = msg == S.errorFilterFrames.lastMsg and (now - (S.errorFilterFrames.lastAt or 0)) < throttle
+            if checkDb.enableErrorFilter == 1 and throttled then
                 return
             end
 
             -- Check hide patterns
-            local hidePat = SplitErrorPatterns(checkDb.errorHidePatterns or GetDefaultErrorHidePatterns())
-            for _, hidden in ipairs(hidePat) do
-                if hidden ~= "" and msg:find(hidden) then
-                    return
+            if checkDb.enableErrorFilter == 1 and checkDb.errorHidePatternsEnabled ~= false then
+                local hidePat = SplitErrorPatterns(checkDb.errorHidePatterns or GetDefaultErrorHidePatterns())
+                for _, hidden in ipairs(hidePat) do
+                    if hidden ~= "" and msg:find(hidden) then
+                        return
+                    end
                 end
             end
 
             S.errorFilterFrames.lastMsg, S.errorFilterFrames.lastAt = msg, now
 
             -- Check exception patterns (only if extra frame enabled)
-            if checkDb.errorExtraEnabled == 1 then
+            if checkDb.errorExtraEnabled == 1 and checkDb.errorExceptionsEnabled ~= false then
                 local excPat = SplitErrorPatterns(checkDb.errorExceptionPatterns or GetDefaultErrorExceptionPatterns())
                 for _, exc in ipairs(excPat) do
                     if exc ~= "" and msg:find(exc) then
+                        if throttled then return end
                         if S.errorFilterFrames.filtered then
                             S.errorFilterFrames.filtered:AddMessage(msg, 1, 0.1, 0.1, 1)
                         end
@@ -628,6 +663,7 @@ local function InstallErrorHandler()
 end
 
 function SarychUI.modules.floating_text:ApplyErrorFilter()
+    if self.ApplyCombatEvents then self:ApplyCombatEvents() end
     local db = FloatingTextDB()
     if not db or not db.enabled then
         -- Disable if module is disabled
@@ -637,7 +673,7 @@ function SarychUI.modules.floating_text:ApplyErrorFilter()
         return
     end
 
-    if db.enableErrorFilter == 1 then
+    if db.enableErrorFilter == 1 or db.errorExtraEnabled == 1 or SystemMessagesEnabled(db) then
         -- Enable if not already enabled
         if not S.errorFilterInitialized then
             SarychUI.modules.floating_text:EnableErrorFilter()
@@ -652,11 +688,21 @@ function SarychUI.modules.floating_text:ApplyErrorFilter()
     end
 end
 
+-- Local combat notices share the actual system-message surface and its native
+-- ErrorFont, position, insertion and fade settings (FrameXML/UIErrorsFrame.xml).
+function module:ShowSystemMessage(message)
+    local db = FloatingTextDB()
+    if not db or not db.enabled or not SystemMessagesEnabled(db) then return end
+    if not S.errorFilterFrames.enabled or not S.errorFilterFrames.sys then self:ApplyErrorFilter() end
+    local frame = S.errorFilterFrames.sys
+    if frame and frame:IsShown() then frame:AddMessage(message, 1, 1, 0, 1) end
+end
+
 function SarychUI.modules.floating_text:UpdateErrorFilterSettings()
     -- ПРОВЕРЯЕМ, ВКЛЮЧЕН ЛИ МОДУЛЬ
     local db = FloatingTextDB()
     if not db or not db.enabled then return end
-    if db.enableErrorFilter ~= 1 then return end
+    if db.enableErrorFilter ~= 1 and db.errorExtraEnabled ~= 1 and not SystemMessagesEnabled(db) then return end
 
     S.errorFilterFrames.enabled = true
     S.errorFilterFrames.altOnly = (db.errorShowOriginalOnAlt == 1)
@@ -675,24 +721,53 @@ function SarychUI.modules.floating_text:UpdateErrorFilterSettings()
         local fadeDuration = db.errorFadeDuration or 1.5
         S.errorFilterFrames.filtered:SetFadeDuration(fadeDuration)
         S.errorFilterFrames.filtered:SetAlpha(1)
-        S.errorFilterFrames.filtered:Show()
+        if db.errorExtraEnabled == 1 and db.errorExceptionsEnabled ~= false then
+            S.errorFilterFrames.filtered:Show()
+        else
+            S.errorFilterFrames.filtered:Clear()
+            S.errorFilterFrames.filtered:Hide()
+        end
     end
 
     if S.errorFilterFrames.sys then
         S.errorFilterFrames.sys:ClearAllPoints()
         local sysOffsetY = db.errorSysMsgOffsetY or 0
-        S.errorFilterFrames.sys:SetPoint("BOTTOM", UIErrorsFrame, "TOP", 0, sysOffsetY)
+        if SystemMessagesEnabled(db) then
+            S.errorFilterFrames.sys:SetPoint("BOTTOM", UIErrorsFrame, "TOP", 0, sysOffsetY)
+        else
+            -- Keep native informational text visible when the error filter
+            -- hides UIErrorsFrame itself, at its original position.
+            S.errorFilterFrames.sys:SetPoint("CENTER", UIErrorsFrame, "CENTER", 0, 0)
+        end
         S.errorFilterFrames.sys:SetTimeVisible(UIErrorsFrame:GetTimeVisible())
         local fadeDuration = db.errorFadeDuration or 1.5
         S.errorFilterFrames.sys:SetFadeDuration(fadeDuration)
         S.errorFilterFrames.sys:SetAlpha(1)
-        S.errorFilterFrames.sys:Show()
+        if SystemMessagesEnabled(db) or db.enableErrorFilter == 1 then
+            UIErrorsFrame:UnregisterEvent("SYSMSG")
+            UIErrorsFrame:UnregisterEvent("UI_INFO_MESSAGE")
+            S.errorFilterFrames.sys:RegisterEvent("SYSMSG")
+            S.errorFilterFrames.sys:RegisterEvent("UI_INFO_MESSAGE")
+            S.errorFilterFrames.sys:Show()
+        else
+            S.errorFilterFrames.sys:UnregisterAllEvents()
+            S.errorFilterFrames.sys:Hide()
+            UIErrorsFrame:RegisterEvent("SYSMSG")
+            UIErrorsFrame:RegisterEvent("UI_INFO_MESSAGE")
+        end
     end
 
     local fadeDuration = db.errorFadeDuration or 1.5
     UIErrorsFrame:SetFadeDuration(fadeDuration)
 
     InstallErrorHandler()
+    if SarychUI.AltMode then
+        if db.enableErrorFilter == 1 then
+            SarychUI.AltMode:RegisterCallback("errorFilter", UpdateErrorAltVisibility)
+        else
+            SarychUI.AltMode:UnregisterCallback("errorFilter")
+        end
+    end
     UpdateErrorAltVisibility(SarychUI.AltMode and SarychUI.AltMode:IsAltPressed() or false)
 end
 
@@ -702,11 +777,6 @@ function SarychUI.modules.floating_text:EnableErrorFilter()
     if not db or not db.enabled then return end
 
     if S.errorFilterInitialized then return end -- Already enabled
-
-    -- Register Alt mode callback
-    if SarychUI.AltMode then
-        SarychUI.AltMode:RegisterCallback("errorFilter", UpdateErrorAltVisibility)
-    end
 
     -- Apply settings
     SarychUI.modules.floating_text:UpdateErrorFilterSettings()

@@ -44,7 +44,7 @@ local hiddenAuraGroups = {}
 local function ShouldHideNamedAuras(prefix)
 	local db = ModuleDB()
 	local key = prefix == "FocusFrame" and "hideFocusAuras" or "hideTargetAuras"
-	return auraVisibilityActive and db and db.enabled and db[key] == 1
+	return auraVisibilityActive and db and db.enabled and db.frameAuraHidingEnabled ~= false and db[key] == 1
 end
 
 local function GuardAuraOnShow(button)
@@ -69,6 +69,17 @@ local function HideNamedAuras(prefix, hide)
 			end
 		end
 	end
+    if hide then
+        local frame = _G[prefix]
+        -- Hidden buttons must not reserve rows for either native or DF bars.
+        -- DF follows the native bar even while that bar itself is hidden.
+        if frame and (frame.auraRows ~= 0 or frame.spellbarAnchor ~= nil) then
+            frame.auraRows, frame.spellbarAnchor = 0, nil
+            if frame.spellbar and Target_Spellbar_AdjustPosition then
+                Target_Spellbar_AdjustPosition(frame.spellbar)
+            end
+        end
+    end
 end
 
 function module:ApplyFrameAuraVisibility(frame)
@@ -107,7 +118,7 @@ function module:UpdateToTAuras()
 		return
 	end
 
-	if GetSetting("hideTargetOfTargetAuras", 0) == 1 then
+	if db.frameAuraHidingEnabled ~= false and GetSetting("hideTargetOfTargetAuras", 0) == 1 then
 		for _, v in pairs({ "TargetFrameToTDebuff", "FocusFrameToTDebuff" }) do
 			for i = 1, 4 do
 				local aura = _G[v .. i]
@@ -986,12 +997,14 @@ function module:OnDebuffButtonUpdateAnchors(buttonName, index)
 end
 
 function module:OnFrameAuraLayoutUpdated(frame)
-	self:ApplyFrameAuraVisibility(frame)
 	-- TargetFrame_UpdateAuras is also used by protected boss frames.  Keep the
 	-- layout restricted to the two frames owned here.
 	if CustomFrameAuraLayout() and (frame == TargetFrame or frame == FocusFrame) then
 		self:LayoutFrameAuras(frame)
 	end
+    -- Layout rebuilds auraRows; apply hiding after it so invisible rows cannot
+    -- move the native anchor (and its Dragonflight follower) downward again.
+    self:ApplyFrameAuraVisibility(frame)
 	if self.UpdateDispelHighlight then self:UpdateDispelHighlight(frame) end
 end
 
@@ -1114,8 +1127,7 @@ function module:UpdateConsolidatedAura(buttonName, index, filter)
             local values, count = {...}, select("#", ...)
             if consolidate and values[1] then
                 local caster = values[8]
-                local own = caster and (caster == "player" or caster == "pet" or caster == "vehicle"
-                    or (UnitIsUnit and (UnitIsUnit(caster, "player") or UnitIsUnit(caster, "pet") or UnitIsUnit(caster, unit))))
+                local own = SarychUI.AuraTracking:IsPlayerSource(caster,true,unit)
                 values[10] = self:IsConsolidationException(values[11]) or not own
                 count = math.max(count, 10)
             end

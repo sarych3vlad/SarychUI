@@ -116,7 +116,9 @@ local function PaintNow(plate, directUnit, beforeShow)
         -- Alpha changes do not turn our class colour into a native base colour.
         state.original[4] = select(4, fs:GetTextColor()) or 1
     end
-    state.applied = {color.r, color.g, color.b, state.original[4] or 1}
+    state.applied = state.applied or {}
+    state.applied[1], state.applied[2], state.applied[3], state.applied[4] =
+        color.r, color.g, color.b, state.original[4] or 1
     if not SameColor(fs, state.applied) then fs:SetTextColor(unpack(state.applied)) end
 end
 
@@ -137,7 +139,7 @@ local function Refresh()
     local awesome = UseAwesome()
     if awesome then
         wipe(seen)
-        for _, plate in pairs(C_NamePlate.GetNamePlates() or {}) do
+        for _, plate in pairs(SarychUI.NameplateProvider:GetNamePlates() or {}) do
             seen[plate] = true
             Paint(plate, DirectUnit(plate))
         end
@@ -190,7 +192,7 @@ end
 
 function module:RefreshFriendlyClassNames()
     local db = SarychUI:GetModuleProfile("health_indicators")
-    local classic = SarychUI:GetNameplateMode() == "classic"
+    local classic = SarychUI:GetNameplateMode() ~= "elvui"
     local enabled = db and db.enabled ~= false
     local paint = enabled and classic and db.friendlyClassNames
     if not paint then StopClassic() end

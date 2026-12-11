@@ -42,7 +42,6 @@ local GetButtonSettings
 local armHide, cancelPending
 
 local zoneRefreshFrame
-local zoneRefreshPending
 
 local DEFAULT_ICON_SETTINGS = {
 	managed = true,
@@ -119,8 +118,13 @@ local function MigrateCanonicalButtonSettings(icons)
 	return #moves
 end
 
--- Seed only discovered buttons, preserving the addon's own initial position.
+-- Seed only discovered buttons. Known icons use the shared preset layout;
+-- other addons retain their own initial position. Saved settings take priority.
 local function GetDefaultAngleForButton(buttonID)
+    buttonID = CanonicalizeButtonID(buttonID)
+    local defaults = SarychUI.MinimapButtonDefaultAngles
+    local preferred = defaults and defaults[buttonID]
+    if preferred then return preferred end
     local button = buttonID and ResolveAddonButtonFrame(buttonID)
     local angle = button and button.db and tonumber(button.db.minimapPos)
     if angle then return angle % 360 end
@@ -208,12 +212,6 @@ local carboniteMBSUHookInstalled = false
 local worldMapButtonReapplyTimer
 
 -- Helper functions
-local function MinimapChatPrefix(scope)
-	if SarychUI and SarychUI.GetScopedChatPrefix then
-		return SarychUI:GetScopedChatPrefix(scope)
-	end
-	return "|cffffd200SarychUI " .. scope .. ":|r"
-end
 
 local function ClearButtonLayoutCache(button, buttonID)
 	if not button then
@@ -301,9 +299,10 @@ local function UpdateManagedButtonDrag(button)
 	return WriteManagedButtonAngle(button, GetManagedButtonDragAngle(), false)
 end
 
-local function StopManagedButtonDrag(button, commit)
+local function StopManagedButtonDrag(button, commit, releaseOwner)
 	button = button or activeAddonButtonDrag
 	if not button then return end
+	local wasDragging = activeAddonButtonDrag == button or button._SarychUIDragging
 
 	if activeAddonButtonDrag == button then
 		activeAddonButtonDrag = nil
@@ -312,17 +311,31 @@ local function StopManagedButtonDrag(button, commit)
 		end
 	end
 	button._SarychUIDragging = nil
+	-- Disabling mouse input can swallow the real drag-stop event. Release the
+	-- owner's drag too (e.g. LibDBIcon's OnUpdate), after clearing our state so
+	-- its hooked OnDragStop cannot recurse or commit twice. Never synthesize a click.
+	if releaseOwner and wasDragging then
+		local stop = button.GetScript and button:GetScript("OnDragStop")
+		if stop then stop(button) end
+		if button.StopMovingOrSizing then button:StopMovingOrSizing() end
+		if button.SetButtonState then button:SetButtonState("NORMAL") end
+	end
 
 	if commit then
 		WriteManagedButtonAngle(button, GetManagedButtonDragAngle(), true)
 	end
 end
 
+function module:StopAddonButtonDrag()
+	StopManagedButtonDrag(nil, true, true)
+end
+
 local function ManagedButtonDragOnUpdate()
 	local button = activeAddonButtonDrag
 	if not button then return end
-	if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
-		StopManagedButtonDrag(button, true)
+	if (IsMouseButtonDown and not IsMouseButtonDown("LeftButton"))
+		or (button.IsVisible and not button:IsVisible()) then
+		StopManagedButtonDrag(button, true, true)
 		return
 	end
 	UpdateManagedButtonDrag(button)
@@ -335,7 +348,7 @@ local function ManagedButtonOnDragStart(button)
 	if not cfg or not cfg.managed or cfg.shown == false then return end
 
 	if activeAddonButtonDrag and activeAddonButtonDrag ~= button then
-		StopManagedButtonDrag(activeAddonButtonDrag, true)
+		StopManagedButtonDrag(activeAddonButtonDrag, true, true)
 	end
 	if not addonButtonDragDriver then
 		addonButtonDragDriver = CreateFrame("Frame")
@@ -350,6 +363,12 @@ end
 local function ManagedButtonOnDragStop(button)
 	if activeAddonButtonDrag == button then
 		StopManagedButtonDrag(button, true)
+	end
+end
+
+local function ManagedButtonOnHide(button)
+	if activeAddonButtonDrag == button then
+		StopManagedButtonDrag(button, true, true)
 	end
 end
 
@@ -395,7 +414,7 @@ end
 local function UninstallSarychUIButtonDrag(button)
 	if not button or not button._SarychUIDragInstalled then return end
 	if activeAddonButtonDrag == button then
-		StopManagedButtonDrag(button, false)
+		StopManagedButtonDrag(button, false, true)
 	end
 	if button._SarychUICompatDragScripts and button.SetScript then
 		if button:GetScript("OnDragStart") == CompatManagedButtonOnDragStart then
@@ -432,6 +451,7 @@ local function InstallSarychUIButtonDrag(button, buttonID)
 			button:HookScript("OnDragStart", ManagedButtonOnDragStart)
 			button:HookScript("OnDragStop", ManagedButtonOnDragStop)
 			button:HookScript("OnMouseUp", ManagedButtonOnMouseUp)
+			button:HookScript("OnHide", ManagedButtonOnHide)
 		else
 			-- Compatibility fallback for clients without Frame:HookScript.
 			button._SarychUIOriginalOnDragStart = button:GetScript("OnDragStart")
@@ -723,9 +743,6 @@ local function IsManagedMinimapButton(frame)
 	return IsValidAddonMinimapButton(frame)
 end
 
-local function IsAddonMinimapButton(frame)
-	return IsManagedMinimapButton(frame)
-end
 
 local function IsButtonManagedBySarychUI(frame)
 	if not IsManagedMinimapButton(frame) then
@@ -745,8 +762,14 @@ local function ShouldParticipateInAutoHide(frame)
 	return cfg and cfg.shown ~= false
 end
 
+local visibilitySettings = {
+	hideBorder = true, hideZoomButtons = true, hideWorldMapButton = true,
+	hideClock = true, hideTracking = true, hideCalendar = true, hideInstanceDifficulty = true,
+}
+
 local function GetSetting(key, default)
 	if not db then return default end
+	if db.elementVisibilityEnabled == false and visibilitySettings[key] then return 0 end
 	return db[key] ~= nil and db[key] or default
 end
 
@@ -1187,6 +1210,7 @@ local function SetManagedButtonRuntimeVisible(button, visible, fadeTime)
 			button:SetAlpha(1)
 		end
 	else
+		if activeAddonButtonDrag == button then StopManagedButtonDrag(button, true, true) end
 		if button.EnableMouse then button:EnableMouse(false) end
 		if button.Disable then button:Disable() end
 		if fadeTime > 0 and a > 0 then
@@ -1199,6 +1223,7 @@ local function SetManagedButtonRuntimeVisible(button, visible, fadeTime)
 end
 
 local function DisableMinimapButton(button)
+	if activeAddonButtonDrag == button then StopManagedButtonDrag(button, true, true) end
 	PrepareManagedButtonForAutoHide(button)
 	button:SetAlpha(0)
 	button:EnableMouse(false)
@@ -1217,16 +1242,18 @@ end
 HideMinimapButtons = function()
 
 	InvalidateManagedButtonsList()
+	local buttons = GetManagedButtons()
 
 	local fadeTime = GetSetting('fadeTime', 0.1)
 	isAnimatingShow = false
 	areButtonsVisible = false
+	if #buttons == 0 then return end
 
 	if PlaySound then
 		PlaySound("UChatScrollButton")
 	end
 
-	for _, button in ipairs(GetManagedButtons()) do
+	for _, button in ipairs(buttons) do
 		SetManagedButtonRuntimeVisible(button, false, fadeTime)
 	end
 
@@ -1248,6 +1275,12 @@ end
 ShowMinimapButtons = function()
 
 	InvalidateManagedButtonsList()
+	local buttons = GetManagedButtons()
+	if #buttons == 0 then
+		isAnimatingShow = false
+		areButtonsVisible = false
+		return
+	end
 
 	local fadeTime = GetSetting('fadeTime', 0.1)
 	isAnimatingShow = true
@@ -1257,7 +1290,7 @@ ShowMinimapButtons = function()
 		PlaySound("UChatScrollButton")
 	end
 
-	for _, button in ipairs(GetManagedButtons()) do
+	for _, button in ipairs(buttons) do
 		SetManagedButtonRuntimeVisible(button, true, fadeTime)
 	end
 
@@ -1286,6 +1319,10 @@ local function InstallMinimapMouseHandler()
 		if btn == "LeftButton" then
 			if IsShiftKeyDown() and GetSetting('leftClickEnabled', 1) == 1 then
 				Minimap_OnClick(self)
+			elseif not IsShiftKeyDown() and #GetManagedButtons() == 0 then
+				-- No addon buttons to reveal: retain the native minimap click.
+				HideMinimapButtons()
+				Minimap_OnClick(self)
 			else
 				if GetSetting('buttonsEnabled', 1) == 1 then
 					if areButtonsVisible then
@@ -1304,7 +1341,7 @@ local function InstallMinimapMouseHandler()
 end
 
 local function HandleMinimapWorldChanged(event)
-	if not db or not db.enabled then return end
+	if not active or not db or not db.enabled then return end
 
 	isAnimatingShow = false
 	if pendingHideTimer then module:CancelTimer(pendingHideTimer); pendingHideTimer = nil end
@@ -1317,31 +1354,16 @@ local function HandleMinimapWorldChanged(event)
 		InstallMinimapMouseHandler()
 	end
 
-	if zoneRefreshPending then return end
-	zoneRefreshPending = true
-	local generation = lifecycleGeneration
-	SuiTimer.After(0.3, function()
-		if generation ~= lifecycleGeneration or not active then return end
-		zoneRefreshPending = false
-		if not db or not db.enabled then return end
-
-		RefreshMinimapChildrenCache()
-		-- Blizzard and addon login handlers may restore frames after Enable.
-		-- Reapply appearance and position too, once world initialization settles.
-		if event == "PLAYER_ENTERING_WORLD" then
-			module:ApplySettings()
-		end
+	-- ApplySettings already places the icon layout synchronously. Deferring this
+	-- by 0.3s displayed the native layout first and scheduled a duplicate pass.
+	if event == "PLAYER_ENTERING_WORLD" then
+		module:ApplySettings()
+	else
 		module:ApplyAddonButtonLayout(true)
-
-		if GetSetting('buttonsEnabled', 1) == 1 then
-			isAnimatingShow = false
-			areButtonsVisible = false
-			for _, button in ipairs(GetManagedButtons()) do
-				DisableMinimapButton(button)
-			end
-			InstallMinimapMouseHandler()
-		end
-	end)
+	end
+	if GetSetting('buttonsEnabled', 1) == 1 then
+		for _, button in ipairs(GetManagedButtons()) do DisableMinimapButton(button) end
+	end
 end
 
 local function EnsureZoneRefreshListener()
@@ -1360,7 +1382,6 @@ local function StopZoneRefreshListener()
 	zoneRefreshFrame:UnregisterAllEvents()
 	zoneRefreshFrame:SetScript("OnEvent", nil)
 	zoneRefreshFrame = nil
-	zoneRefreshPending = false
 end
 
 
@@ -1522,6 +1543,14 @@ local function SaveCurrentCustomPosition()
     db.minimapSavedY = db.minimapY ~= nil and db.minimapY or (db.offsetY or 0)
 end
 
+function module:GetPositionRange(axis, point, relativePoint)
+    local minX, maxX, minY, maxY = SarychUI.ScreenPosition:GetOffsetBounds(MinimapCluster,
+        point or GetSetting('minimapA', "TOPRIGHT"),
+        relativePoint or GetSetting('minimapR', "TOPRIGHT"))
+    if axis == "y" then return minY, maxY end
+    return minX, maxX
+end
+
 local function MoveMinimap()
     if GetSetting('positioningEnabled', 0) == 1 then
         local point = GetSetting('minimapA', "TOPRIGHT")
@@ -1530,6 +1559,12 @@ local function MoveMinimap()
         -- Prefer the slider keys so /sui offsets actually move the cluster.
         local x = GetSetting('offsetX', GetSetting('minimapX', 0))
         local y = GetSetting('offsetY', GetSetting('minimapY', 0))
+        local minX, maxX = module:GetPositionRange("x", point, relPoint)
+        local minY, maxY = module:GetPositionRange("y", point, relPoint)
+        x = math.max(minX, math.min(maxX, x))
+        y = math.max(minY, math.min(maxY, y))
+        db.offsetX, db.minimapX, db.minimapSavedX = x, x, x
+        db.offsetY, db.minimapY, db.minimapSavedY = y, y, y
         MinimapCluster.ignoreFramePositionManager = true
         if MinimapCluster.SetUserPlaced then
             pcall(MinimapCluster.SetUserPlaced, MinimapCluster, true)
@@ -1555,7 +1590,7 @@ local function ApplyButtonPosition(button, cfg, force, buttonID)
 	-- /sui is the other input path for the same cfg.angle value. A direct entry
 	-- is authoritative and cancels an unfinished mouse drag before applying it.
 	if force and activeAddonButtonDrag == button then
-		StopManagedButtonDrag(button, false)
+		StopManagedButtonDrag(button, false, true)
 	end
 	if button._SarychUIDragging and not force then
 		return
@@ -1820,7 +1855,6 @@ function module:Enable()
 	active = true
 	lifecycleGeneration = lifecycleGeneration + 1
 	local generation = lifecycleGeneration
-	zoneRefreshPending = false
 	
 	StopMouseWatch() -- останавливаем наблюдение при включении модуля
 	
@@ -1831,16 +1865,7 @@ function module:Enable()
 	MoveMinimap()
 	Fix_MinimapPing()
 
-	if SuiTimer and SuiTimer.After then
-		SuiTimer.After(0.3, function()
-			if not active or generation ~= lifecycleGeneration then return end
-			if module.ScanAddonMinimapButtons then
-				module:ScanAddonMinimapButtons()
-			end
-		end)
-	else
-		self:ScanAddonMinimapButtons()
-	end
+	self:ScanAddonMinimapButtons()
 	self:InstallCarboniteWorldMapButtonHook()
 	self:ApplyWorldMapButtonVisibility()
 	EnsureZoneRefreshListener()

@@ -66,6 +66,9 @@ end
 function Maps:Get(key)
 	local db = self:DB()
 	if not db then return nil end
+	if db.behaviorEnabled == false and (key == "resetLayout" or key == "fadeOnMove") then
+		return false
+	end
 	if self.windowed and MINI_KEYS[key] then
 		return db.mini and db.mini[key]
 	end

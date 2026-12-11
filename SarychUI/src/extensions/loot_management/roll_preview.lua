@@ -15,9 +15,17 @@ SarychUI.LootRollPreview = SarychUI.LootRollPreview or {}
 local Preview = SarychUI.LootRollPreview
 
 local PREVIEW_H = 108
-local SAMPLE_ITEM_ID = 54590
--- Sharpened Twilight Scale (54590) - known WotLK icon path as cache-independent fallback.
-local SAMPLE_ITEM_ICON = "Interface\\Icons\\INV_Misc_RubySanctum4"
+-- Cache-independent names and icons for the three quality examples.
+local SAMPLE_ITEMS = {
+	{ id = 43297, quality = 2, nameKey = "ui.loot_preview.necklace", icon = "Interface\\Icons\\INV_Jewelry_Amulet_02", disabledRolls = { need = true, disenchant = true } },
+	{ id = 43102, quality = 3, nameKey = "ui.loot_preview.orb", icon = "Interface\\Icons\\Spell_Frost_FrozenCore", disabledRolls = { need = true, disenchant = true } },
+	{ id = 54590, quality = 4, nameKey = "ui.options_961f2c26f2", icon = "Interface\\Icons\\INV_Misc_RubySanctum4" },
+}
+local QUALITY_COLORS = {
+	[2] = { r = 0.12, g = 1, b = 0 },
+	[3] = { r = 0, g = 0.44, b = 0.87 },
+	[4] = { r = 0.64, g = 0.21, b = 0.93 },
+}
 local ACTIVE_BORDER = { 1, 0.82, 0.2, 1 }
 local SAMPLE_COUNTS = {
 	need = 2,
@@ -120,42 +128,47 @@ function Preview:ClearStickyHosts()
 	self._instances = {}
 end
 
-local function ResolveSampleItem()
-	local name, _, quality, _, _, _, _, _, _, texture = GetItemInfo(SAMPLE_ITEM_ID)
+local function ResolveSampleItem(item)
+	local name, _, quality, _, _, _, _, _, _, texture = GetItemInfo(item.id)
 	return {
-		name = name,
-		quality = quality or 4,
-		texture = texture or SAMPLE_ITEM_ICON,
+		name = name and name ~= "" and name or SarychUI:T(item.nameKey),
+		quality = quality or item.quality,
+		texture = texture or item.icon,
 	}
 end
 
-local function MakeRollButton(parent, texture, count)
+local function MakeRollButton(parent, texture, count, disabled)
 	local btn = CreateFrame("Frame", nil, parent, nil, "loot_management.roll_preview:1")
 	btn:SetSize(32, 32)
 
 	local icon = btn:CreateTexture(nil, "ARTWORK")
 	icon:SetAllPoints()
 	icon:SetTexture(texture)
+	icon:SetDesaturated(disabled and true or false)
+	local brightness = disabled and 0.25 or 1
+	icon:SetVertexColor(brightness, brightness, brightness, disabled and 0.35 or 1)
 	btn.icon = icon
 
 	local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	fs:SetPoint("CENTER", btn, "CENTER", 0, 0)
 	fs:SetTextColor(1, 0.95, 0.4, 1)
-	fs:SetText(tostring(count))
+	fs:SetText(disabled and "" or tostring(count))
 	btn.count = fs
 
 	return btn
 end
 
-function Preview:Create(parent)
-	self:ClearStickyHosts()
+local function CreateSample(parent, decoration, item)
 	local T = SarychUI.OptionsTheme
 
 	local host = CreateFrame("Frame", nil, parent, nil, "loot_management.roll_preview:2")
 	host:SetHeight(PREVIEW_H)
 	host.spacer = host
 
-	if T and T.ApplyFlat then
+	if decoration then
+		host:SetSize(253, 84)
+		host:EnableMouse(false)
+	elseif T and T.ApplyFlat then
 		T:ApplyFlat(host, T.colors.panelBg or { 0.07, 0.07, 0.09, 0.97 }, T.colors.borderSoft)
 	else
 		local bg = host:CreateTexture(nil, "BACKGROUND")
@@ -167,6 +180,7 @@ function Preview:Create(parent)
 	local stage = CreateFrame("Frame", nil, host, nil, "loot_management.roll_preview:3")
 	stage:SetPoint("TOPLEFT", 8, -8)
 	stage:SetPoint("BOTTOMRIGHT", -8, 8)
+	if decoration then stage:ClearAllPoints(); stage:SetAllPoints(host) end
 
 	-- Original Blizzard GroupLootFrameTemplate textures/layout (LootFrame.xml).
 	local frame = CreateFrame("Frame", nil, stage, nil, "loot_management.roll_preview:4")
@@ -180,6 +194,7 @@ function Preview:Create(parent)
 		edgeSize = 32,
 		insets = { left = 11, right = 12, top = 12, bottom = 11 },
 	})
+	host._sampleFrame = frame
 
 	local slotTexture = frame:CreateTexture(nil, "ARTWORK")
 	slotTexture:SetTexture("Interface\\Buttons\\UI-EmptySlot")
@@ -196,7 +211,8 @@ function Preview:Create(parent)
 	corner:SetSize(32, 32)
 	corner:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -6, -7)
 
-	local sample = ResolveSampleItem()
+	local sample = ResolveSampleItem(item)
+	host._itemID = item.id
 
 	-- Item icon must sit above UI-EmptySlot (same ARTWORK layer would hide it).
 	local itemIcon = frame:CreateTexture(nil, "OVERLAY")
@@ -210,18 +226,9 @@ function Preview:Create(parent)
 	nameFs:SetSize(90, 30)
 	nameFs:SetJustifyH("LEFT")
 	nameFs:SetPoint("LEFT", slotTexture, "RIGHT", -5, 5)
-	if sample.name and sample.name ~= "" then
-		local color = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[sample.quality]
-		nameFs:SetText(sample.name)
-		if color then
-			nameFs:SetTextColor(color.r, color.g, color.b)
-		else
-			nameFs:SetTextColor(0.64, 0.21, 0.93)
-		end
-	else
-		nameFs:SetText(SarychUI:T("ui.options_961f2c26f2"))
-		nameFs:SetTextColor(0.64, 0.21, 0.93)
-	end
+	local color = (ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[sample.quality]) or QUALITY_COLORS[item.quality]
+	nameFs:SetText(sample.name)
+	nameFs:SetTextColor(color.r, color.g, color.b)
 
 	-- Timer bar (visual only)
 	local timerBorder = frame:CreateTexture(nil, "OVERLAY")
@@ -236,7 +243,8 @@ function Preview:Create(parent)
 	timerBar:SetVertexColor(1, 1, 0, 1)
 
 	local buttons = {}
-	local need = MakeRollButton(frame, "Interface\\Buttons\\UI-GroupLoot-Dice-Up", SAMPLE_COUNTS.need)
+	local disabledRolls = item.disabledRolls or {}
+	local need = MakeRollButton(frame, "Interface\\Buttons\\UI-GroupLoot-Dice-Up", SAMPLE_COUNTS.need, disabledRolls.need)
 	need:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -48, -14)
 	buttons.need = need
 
@@ -244,7 +252,7 @@ function Preview:Create(parent)
 	greed:SetPoint("TOP", need, "BOTTOM", -2, 2)
 	buttons.greed = greed
 
-	local disenchant = MakeRollButton(frame, "Interface\\Buttons\\UI-GroupLoot-DE-Up", SAMPLE_COUNTS.disenchant)
+	local disenchant = MakeRollButton(frame, "Interface\\Buttons\\UI-GroupLoot-DE-Up", SAMPLE_COUNTS.disenchant, disabledRolls.disenchant)
 	disenchant:SetPoint("LEFT", greed, "RIGHT", 3, 3)
 	buttons.disenchant = disenchant
 
@@ -289,7 +297,31 @@ function Preview:Create(parent)
 		Layout()
 	end)
 
-	if SarychUI.OptionsPool then SarychUI.OptionsPool:TrackPreview(Preview, host) else tinsert(Preview._instances, host) end
 	Layout()
+	return host
+end
+
+function Preview:Create(parent, decoration, variant)
+	if not decoration then self:ClearStickyHosts() end
+	local host
+	if variant == "qualities" then
+		host = CreateFrame("Frame", nil, parent, nil, "loot_management.roll_preview:qualities")
+		local gap, sampleH = 12, 84
+		host:SetSize(253, #SAMPLE_ITEMS * sampleH + (#SAMPLE_ITEMS - 1) * gap)
+		host:EnableMouse(false)
+		host.spacer = host
+		host._samples = {}
+		for i, item in ipairs(SAMPLE_ITEMS) do
+			local sample = CreateSample(host, true, item)
+			sample:SetPoint("TOP", host, "TOP", 0, -(i - 1) * (sampleH + gap))
+			host._samples[i] = sample
+		end
+		host.Refresh = function()
+			for _, sample in ipairs(host._samples) do sample:Refresh() end
+		end
+	else
+		host = CreateSample(parent, decoration, SAMPLE_ITEMS[3])
+	end
+	if SarychUI.OptionsPool then SarychUI.OptionsPool:TrackPreview(Preview, host) else tinsert(Preview._instances, host) end
 	return host
 end

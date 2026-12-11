@@ -1,14 +1,37 @@
 SarychUI.Frameworks = SarychUI.Frameworks or {}
 
--- The same icon inset and crop for styled buttons and their previews.
-function SarychUI.Frameworks.ApplyButtonIconCrop(icon, button, inset)
-	if button then
-		inset = inset or 2
-		icon:ClearAllPoints()
-		icon:SetPoint("TOPLEFT", button, "TOPLEFT", inset, -inset)
-		icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -inset, inset)
+local function Near(a, b)
+	return a and b and math.abs(a - b) < 0.00001
+end
+
+function SarychUI.Frameworks.TextureCoordsMatch(region, left, right, top, bottom)
+	local a, b, c, d, e, f, g, h = region:GetTexCoord()
+	if e then
+		return Near(a, left) and Near(b, top) and Near(c, left) and Near(d, bottom)
+			and Near(e, right) and Near(f, top) and Near(g, right) and Near(h, bottom)
 	end
-	icon:SetTexCoord(0.1, 0.9, 0.1, 0.9)
+	return Near(a, left) and Near(b, right) and Near(c, top) and Near(d, bottom)
+end
+
+function SarychUI.Frameworks.SetRegionInset(region, parent, inset)
+	inset = inset or 0
+	if region.GetNumPoints and region.GetPoint and region:GetNumPoints() == 2 then
+		local a, b, c, x, y = region:GetPoint(1)
+		local d, e, f, u, v = region:GetPoint(2)
+		if a == "TOPLEFT" and b == parent and c == "TOPLEFT" and Near(x, inset) and Near(y, -inset)
+			and d == "BOTTOMRIGHT" and e == parent and f == "BOTTOMRIGHT" and Near(u, -inset) and Near(v, inset) then return end
+	end
+	region:ClearAllPoints()
+	region:SetPoint("TOPLEFT", parent, "TOPLEFT", inset, -inset)
+	region:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -inset, inset)
+end
+
+-- Geometry changes once, or when another owner actually resets it.
+function SarychUI.Frameworks.ApplyButtonIconCrop(icon, button, inset)
+	if button then SarychUI.Frameworks.SetRegionInset(icon, button, inset or 2) end
+	if not SarychUI.Frameworks.TextureCoordsMatch(icon, 0.1, 0.9, 0.1, 0.9) then
+		icon:SetTexCoord(0.1, 0.9, 0.1, 0.9)
+	end
 end
 
 -- The owner retains the snapshot; no second cache or update driver is needed.
@@ -36,4 +59,58 @@ function SarychUI.Frameworks.SetIconCrop(icon, saved, enabled, button, inset)
 	end
 	SarychUI.Frameworks.ApplyButtonIconCrop(icon, button, inset)
 	return saved
+end
+
+-- The original nameplate layout reserves the default 28px cropped row.
+-- Grow upward by the extra row height; all aura containers share display.scale.
+-- Callers apply this only while the player row is below the center icons.
+function SarychUI.Frameworks.AuraPlayerRowLift(size, square)
+    local height = math.max(0, tonumber(size) or 28) * (square and 1 or 0.67)
+    return math.max(0, height - 28 * 0.67)
+end
+
+-- Shared by live nameplate auras and their settings preview.
+function SarychUI.Frameworks.ApplyAuraIconGeometry(icon, size, width, height)
+    if not icon then return end
+    if width and height then
+        icon:SetSize(width, height)
+        -- Увеличиваем изображение на 17% (показываем меньшую центральную часть)
+        local imageScale = 1.17
+        local cropAmount = (imageScale - 1) / (2 * imageScale)  -- (1.17-1)/(2*1.17) = 0.073
+
+        -- Простая обрезка: от 30x30 к 30x20 = отрезаем по 5px сверху и снизу
+        local cropTop = (size - height) / (2 * size)  -- 5/60 = 0.083
+        local cropBottom = 1 - cropTop  -- 0.917
+
+        icon:SetTexCoord(cropAmount, 1 - cropAmount, cropTop + cropAmount, cropBottom - cropAmount)
+    else
+        icon:SetSize(size, size)
+        icon:SetTexCoord(0, 1, 0, 1) -- Полная иконка для квадратных
+    end
+end
+
+-- FrameXML TargetFrame/BuffFrame debuff artwork; independent of proc/glow borders.
+function SarychUI.Frameworks.ApplyDebuffTypeBorder(frame, icon, enabled, isDebuff, debuffType)
+    local border = frame.nativeDebuffBorder
+    if not enabled or not isDebuff or not icon then
+        if border then border:Hide() end
+        return
+    end
+    local colors = DebuffTypeColor
+    local color = colors and (colors[debuffType or "none"] or colors.none)
+    if not color then return end
+    if not border then
+        border = frame:CreateTexture(nil, "OVERLAY")
+        border:SetTexture("Interface\\Buttons\\UI-Debuff-Overlays")
+        border:SetTexCoord(0.296875, 0.5703125, 0, 0.515625)
+        frame.nativeDebuffBorder = border
+    end
+    if border._suiAuraIcon ~= icon then
+        border:ClearAllPoints()
+        border:SetPoint("TOPLEFT", icon, "TOPLEFT", -1, 1)
+        border:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 1, -1)
+        border._suiAuraIcon = icon
+    end
+    border:SetVertexColor(color.r, color.g, color.b)
+    border:Show()
 end

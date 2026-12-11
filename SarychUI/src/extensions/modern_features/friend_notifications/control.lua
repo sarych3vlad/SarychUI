@@ -41,7 +41,7 @@ function owner:GetBNetToastOptions()
 		args = {
 			enabled = {
 				type = "toggle",
-				name = "Включить",
+				name = "ui.enable_a54eaf37",
 				desc = "Включить/выключить BNetToast",
 				order = 1,
 				get = function()

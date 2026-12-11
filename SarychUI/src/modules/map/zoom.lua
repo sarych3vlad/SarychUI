@@ -308,6 +308,10 @@ end
 ----------------------------------------------------------------------
 
 local function onPan()
+	if Maps:Get("panningEnabled") == false then
+		scrollFrame.panning, scrollFrame.moved = false, false
+		return
+	end
 	local cursorX, cursorY = GetCursorPosition()
 	local effective = scrollFrame:GetEffectiveScale()
 	if not effective or effective == 0 then return end
@@ -390,6 +394,7 @@ end
 
 local function onMouseDown(_, button)
 	if not Maps:IsActive() then return end
+	if Maps:Get("panningEnabled") == false then return end
 	if button ~= panButton() then return end
 	if not scrollFrame.zoomedIn then return end
 
@@ -764,6 +769,9 @@ end
 
 function zoom:Refresh()
 	if not scrollFrame then return end
+	if Maps:Get("panningEnabled") == false then
+		scrollFrame.panning, scrollFrame.moved = false, false
+	end
 	updateScrollBounds()
 	-- Lowering the maximum zoom below the current level must not leave the map
 	-- scrolled past its bounds.

@@ -36,6 +36,7 @@ end
 function SarychUI.modules.blizzard_improvements:GetBlizzardImprovementOptions()
     return {
 blizzMoveBox = {
+						suiHeaderToggleKey = "enableBlizzMove",
 						type = "group",
 						name = "ui.move_blizzard_windows_a183d3af",
 						desc = "ui.blizzard_window_move_settings_76817d68",
@@ -58,6 +59,7 @@ blizzMoveBox = {
 							},
 							blizzMoveMouseButton = {
 								type = "select",
+								suiFullRow = true,
 								name = "ui.mouse_button_for_moving_123aad3c",
 								desc = "ui.choose_a_mouse_button_for_moving_windows_e71188c8",
 								order = 2,

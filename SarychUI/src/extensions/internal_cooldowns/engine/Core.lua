@@ -63,12 +63,17 @@ function mod:ForEachVisibleActionButton(fn)
 		if not button or seen[button] then return end
 		if button.IsVisible and not button:IsVisible() then return end
 		local slot = button.action
-		if not slot or slot <= 0 then return end
+        local framework = SarychUI and SarychUI.ActionBars
+        local stored = framework and framework.storedButtons and framework.storedButtons[button]
+        if stored then
+            if not stored.enabled or not stored.get() then return end
+        elseif not slot or slot <= 0 then return end
 		seen[button] = true
 		fn(button)
 	end
 
-	local FA = SarychUI and SarychUI.FrostAtomBars
+    for _, button in ipairs(SarychUI and SarychUI.ActionBars and SarychUI.ActionBars.extraButtons or {}) do visit(button) end
+    local FA = SarychUI and SarychUI.FrostAtomBars
 	if FA and FA.IsActive and FA.IsActive() and FA.ForEachStyledButton then
 		FA.ForEachStyledButton(visit)
 	end

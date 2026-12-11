@@ -27,16 +27,36 @@ end
 
 local function DataBarRegionOptions(position, label, default, order)
     local key = "dataBar" .. position:gsub("^%l", string.upper)
+    local enabledKey = key .. "Enabled"
+    local function RegionOff()
+        local value = GetSetting(enabledKey, 1)
+        return value == false or value == 0
+    end
     local function Apply()
         if _G.ApplyDataBarSettings then _G.ApplyDataBarSettings() end
     end
     return {
         type = "group", name = label, inline = true, order = order,
+        suiHeaderToggleKey = "enabled",
         hidden = function() return GetSetting("dataBarEnabled", 0) ~= 1 end,
         disabled = function() return GetSetting("dataBarEnabled", 0) ~= 1 end,
         args = {
+            enabled = {
+                type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+                get = function() return not RegionOff() end,
+                set = function(_, value)
+                    SarychUI:GetModuleProfile(moduleName)[enabledKey] = value and 1 or 0
+                    Apply()
+                    if SarychUI.NotifySarychUIOptionsChange then
+                        SarychUI:NotifySarychUIOptionsChange()
+                    elseif SarychUI.RefreshConfig then
+                        SarychUI:RefreshConfig()
+                    end
+                end,
+            },
             content = {
                 type = "select", name = "ui.chat.data_bar.content", order = 1, width = "full",
+                disabled = RegionOff,
                 values = function() return _G.SarychUI_ChatDataTexts:GetValues() end,
                 get = function() return GetSetting(key, default) end,
                 set = function(_, value)
@@ -46,6 +66,7 @@ local function DataBarRegionOptions(position, label, default, order)
             },
             tooltip = {
                 type = "toggle", name = "ui.chat.data_bar.tooltip", order = 2, width = "full",
+                disabled = RegionOff,
                 get = function()
                     local value = GetSetting(key .. "Tooltip", true)
                     return value ~= false and value ~= 0
@@ -57,6 +78,7 @@ local function DataBarRegionOptions(position, label, default, order)
             },
             text = {
                 type = "toggle", name = "ui.chat.data_bar.text", order = 3, width = "full",
+                disabled = RegionOff,
                 desc = "ui.chat.data_bar.text_desc",
                 get = function()
                     local value = GetSetting(key .. "Text", true)
@@ -69,6 +91,7 @@ local function DataBarRegionOptions(position, label, default, order)
             },
             altEnabled = {
                 type = "toggle", name = "ui.chat.data_bar.alt_enabled", order = 4, width = "full",
+                disabled = RegionOff,
                 desc = "ui.chat.data_bar.alt_desc",
                 suiHelpIcon = SarychUI.DOTA_ALT_HELP_ICON,
                 get = function()
@@ -83,6 +106,7 @@ local function DataBarRegionOptions(position, label, default, order)
             },
             altContent = {
                 type = "select", name = "ui.chat.data_bar.alt_content", order = 5, width = "full",
+                disabled = RegionOff,
                 hidden = function()
                     local value = GetSetting(key .. "AltEnabled", false)
                     return value ~= true and value ~= 1
@@ -119,6 +143,49 @@ local function DataBarStyleOptions()
                 set = function(_, value)
                     SarychUI.db.profile.modules.chat.dataBarTooltipStyle = value
                     _G.SarychUI_ChatDataTexts:ApplyTooltipStyle()
+                end,
+            },
+        },
+    }
+end
+
+local function DataBarFontOptions()
+    local function Off()
+        local value = GetSetting("dataBarFontEnabled", 0)
+        return value ~= 1 and value ~= true
+    end
+    local function Apply()
+        local host = _G.SarychUI_ChatDataTexts
+        if host then host:ApplyFontSettings(SarychUI.db.profile.modules.chat) end
+        if SarychUI.NotifySarychUIOptionsChange then SarychUI:NotifySarychUIOptionsChange() end
+        if SarychUI.OptionsCore and SarychUI.OptionsCore.ScheduleSmartRefresh then
+            SarychUI.OptionsCore:ScheduleSmartRefresh(true)
+        end
+    end
+    return {
+        type="group", name="ui.chat.data_bar.font", inline=true, order=2.5,
+        hidden=function() return GetSetting("dataBarEnabled", 0) ~= 1 end,
+        suiBodyDisabled=Off,
+        args={
+            enabled={
+                type="toggle", name="ui.enable_a54eaf37", order=1, width="full",
+                suiHeaderToggle=true, get=function() return not Off() end,
+                set=function(_, value)
+                    SarychUI.db.profile.modules.chat.dataBarFontEnabled=value and 1 or 0
+                    Apply()
+                end,
+            },
+            selection={
+                type="select", name="ui.font_23997845", order=2, width="full", hidden=Off,
+                values=function()
+                    local values={}
+                    for _, name in ipairs(SarychUI.Media.GetFonts()) do values[name]=name end
+                    return values
+                end,
+                get=function() return GetSetting("dataBarFont", "Expressway") end,
+                set=function(_, value)
+                    SarychUI.db.profile.modules.chat.dataBarFont=value
+                    Apply()
                 end,
             },
         },
@@ -198,13 +265,15 @@ local function ChatWheelModuleEnabled()
     return cw and (cw.enabled == 1 or cw.enabled == true)
 end
 
-local pendingSpamFilterInput = ""
-
-local function RefreshChatOptionsPanel()
+local function RefreshChatOptionsPanel(forceRebuild)
     if SarychUI and SarychUI.NotifySarychUIOptionsChange then
         SarychUI:NotifySarychUIOptionsChange()
     elseif SarychUI and SarychUI.RefreshConfig then
         SarychUI:RefreshConfig()
+    end
+    if forceRebuild and SarychUI and SarychUI.OptionsCore
+        and SarychUI.OptionsCore.ScheduleSmartRefresh then
+        SarychUI.OptionsCore:ScheduleSmartRefresh(true)
     end
 end
 
@@ -215,6 +284,12 @@ local function GetActiveSpamPatterns()
         return _G.sarChat_GetSpamPatterns() or {}
     end
     return {}
+end
+
+local function RemoveSpamValue(list, value)
+    for i = #list, 1, -1 do
+        if list[i] == value then table.remove(list, i) end
+    end
 end
 
 local function AddSpamFilter(text)
@@ -232,12 +307,11 @@ local function AddSpamFilter(text)
 
     local enabledList = GetSetting("spamEnabledList", {})
     local customList = GetSetting("spamCustomList", {})
-    for _, filter in ipairs(enabledList) do
-        if filter == trimmed then
-            print(SarychUI:T("ui.options_fff032acd7") .. trimmed)
-            return false
-        end
-    end
+    local deletedList = GetSetting("spamDeletedList", {})
+    RemoveSpamValue(deletedList, trimmed)
+    RemoveSpamValue(enabledList, trimmed)
+    RemoveSpamValue(customList, trimmed)
+    SarychUI.db.profile.modules[moduleName].spamDeletedList = deletedList
 
     tinsert(enabledList, trimmed)
     tinsert(customList, trimmed)
@@ -249,6 +323,9 @@ end
 
 local function RemoveSpamFilter(pattern)
     if not pattern or pattern == "" then return end
+    local db = SarychUI.db.profile.modules[moduleName]
+    RemoveSpamValue(db.spamCustomList or {}, pattern)
+    RemoveSpamValue(db.spamEnabledList or {}, pattern)
     local deletedList = GetSetting("spamDeletedList", {})
     for _, filter in ipairs(deletedList) do
         if filter == pattern then
@@ -261,55 +338,23 @@ local function RemoveSpamFilter(pattern)
 end
 
 local function BuildSpamFilterListArgs()
-    local args = {
-        addInput = {
-            type = "input",
-            name = "",
-            desc = "ui.message_text_or_part_of_it_to_filter_df921724",
-            order = 1,
-            width = "full",
-            suiSaveButton = SarychUI:T("ui.options_559a87f7cc"),
-            disabled = function() return GetSetting("spamFilterEnabled", 1) ~= 1 end,
-            get = function() return pendingSpamFilterInput end,
-            set = function(_, val)
-                pendingSpamFilterInput = val or ""
-                if AddSpamFilter(pendingSpamFilterInput) then
-                    pendingSpamFilterInput = ""
-                    module:ApplyAllSettings()
-                    RefreshChatOptionsPanel()
-                end
-            end,
+    return {
+        editor = {
+            type = "description", name = "", order = 1, width = "full",
+            suiEditableList = {
+                values = GetActiveSpamPatterns,
+                add = function(value)
+                    if not AddSpamFilter(value) then return false end
+                    module:ApplySpamFilterSettings()
+                    return true
+                end,
+                remove = function(value)
+                    RemoveSpamFilter(value)
+                    module:ApplySpamFilterSettings()
+                end,
+            },
         },
     }
-    local patterns = GetActiveSpamPatterns()
-    for i, pattern in ipairs(patterns) do
-        local captured = pattern
-        args["spamRow_" .. i] = {
-            type = "group",
-            inline = true,
-            name = "",
-            order = 10 + i,
-            suiCompactListRow = true,
-            args = {
-                label = {
-                    type = "description",
-                    name = captured,
-                    order = 1,
-                },
-                removeBtn = {
-                    type = "execute",
-                    name = "ui.delete_be99b136",
-                    order = 2,
-                    func = function()
-                        RemoveSpamFilter(captured)
-                        module:ApplyAllSettings()
-                        RefreshChatOptionsPanel()
-                    end,
-                },
-            },
-        }
-    end
-    return args
 end
 
 local function BuildChatWheelPhraseOptionEntries()
@@ -473,7 +518,7 @@ function module:GetOptions()
                                         args = {
                                             classColorMentionsChat = {
                                                 type = "toggle",
-                                                name = "ui.chat_917bb522",
+                                                name = "ui.chat.in_chat",
                                                 desc = "ui.color_mentioned_player_names_by_class_in_the_cha_104444c3",
                                                 order = 2,
                                                 width = "full",
@@ -524,7 +569,7 @@ function module:GetOptions()
                                             elseif _G.ApplyEmotionSettings then
                                                 _G.ApplyEmotionSettings()
                                             end
-                                            RefreshChatOptionsPanel()
+                                            RefreshChatOptionsPanel(true)
                                         end,
                                     },
                                     emojiDetails = {
@@ -771,6 +816,7 @@ function module:GetOptions()
                                             if SarychUI.modules and SarychUI.modules[moduleName] then
                                                 SarychUI.modules[moduleName]:ApplyChannelShorteningSettings()
                                             end
+                                            RefreshChatOptionsPanel(true)
                                         end,
                                     },
                                     guild_abbrev = {
@@ -1091,7 +1137,9 @@ function module:GetOptions()
                                             SarychUI.db.profile.modules[moduleName].copyOnCtrlClickEnabled = value and 1 or 0
                                             if SarychUI.modules and SarychUI.modules[moduleName] then
                                                 SarychUI.modules[moduleName]:ApplyChatCopyingSettings()
+                                                SarychUI.modules[moduleName]:ApplyUrlCopyingSettings()
                                             end
+                                            RefreshChatOptionsPanel()
                                         end,
                                     },
                                     urlCopyingEnabled = {
@@ -1132,6 +1180,7 @@ function module:GetOptions()
                                             if SarychUI.modules and SarychUI.modules[moduleName] then
                                                 SarychUI.modules[moduleName]:ApplyAllSettings()
                                             end
+                                            RefreshChatOptionsPanel()
                                         end,
                                     },
                                     fastScrollSteps = {
@@ -1182,10 +1231,11 @@ function module:GetOptions()
                                     elseif _G.ApplyDataBarSettings then
                                         _G.ApplyDataBarSettings()
                                     end
-                                    RefreshChatOptionsPanel()
+                                    RefreshChatOptionsPanel(true)
                                 end,
                             },
                             tooltipStyle = DataBarStyleOptions(),
+                            font = DataBarFontOptions(),
                             left = DataBarRegionOptions("left", "ui.chat.data_bar.left", "Memory", 3),
                             middle = DataBarRegionOptions("middle", "ui.chat.data_bar.middle", "MS", 4),
                             right = DataBarRegionOptions("right", "ui.chat.data_bar.right", "FPS", 5),
@@ -1240,6 +1290,25 @@ function module:GetOptions()
                                     },
                                 },
                             },
+                            edgeLayoutBox = {
+                                type = "group", name = "ui.chat.edge_layout", order = 0.5, inline = true,
+                                suiBorderless = true,
+                                args = {
+                                    enabled = {
+                                        type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+                                        get = function() return GetSetting("edgeLayoutEnabled", false) == true end,
+                                        set = function(_, value)
+                                            SarychUI:GetModuleProfile(moduleName).edgeLayoutEnabled = value
+                                            module:ApplyAllSettings()
+                                            RefreshChatOptionsPanel(true)
+                                        end,
+                                    },
+                                    description = {
+                                        type = "description", name = "ui.chat.edge_layout_desc", order = 1,
+                                        suiInformationNote = true, suiNoteColor = "accent",
+                                    },
+                                },
+                            },
                             fadingBox = {
                                 type = "group",
                                 name = "ui.text_fade_out_695d55d7",
@@ -1255,6 +1324,7 @@ function module:GetOptions()
                                         get = function() return GetSetting("visibleSecondsEnabled", 1) == 1 end,
                                         set = function(info, value)
                                             SarychUI.db.profile.modules[moduleName].visibleSecondsEnabled = value and 1 or 0
+                                            if SarychUI.SyncOpenOptionsValues then SarychUI:SyncOpenOptionsValues() end
                                             if SarychUI.modules and SarychUI.modules[moduleName] then
                                                 SarychUI.modules[moduleName]:ApplyAllSettings()
                                             end
@@ -1322,8 +1392,20 @@ function module:GetOptions()
                                         name = "",
                                         order = 2.1,
                                         inline = true,
-                                        hidden = function() return GetSetting("hideChatFrameButtonEnabled", 1) ~= 1 end,
+                                        hidden = function()
+                                            return GetSetting("hideChatFrameButtonEnabled", 1) ~= 1
+                                                and not GetSetting("edgeLayoutEnabled", false)
+                                        end,
                                         args = {
+                                            onInput = {
+                                                type = "toggle", name = "ui.chat.menu_on_input", order = 1,
+                                                width = "full",
+                                                get = function() return GetSetting("chatFrameButtonOnInputEnabled", 1) == 1 end,
+                                                set = function(_, value)
+                                                    SarychUI:GetModuleProfile(moduleName).chatFrameButtonOnInputEnabled = value and 1 or 0
+                                                    if _G.FB_ApplyChatFrameButtonSetting then _G.FB_ApplyChatFrameButtonSetting() end
+                                                end,
+                                            },
                                             altDefault = {
                                                 type = "toggle",
                                                 name = L and (L["Chat_Menu_Button_Alt_Default"] or SarychUI:T("ui.options_44ede853de")) or SarychUI:T("ui.options_44ede853de"),
@@ -1422,6 +1504,7 @@ function module:GetOptions()
                                         end,
                                         set = function(info, value)
                                             SarychUI.db.profile.modules[moduleName].chatAnimationsEnabled = value and 1 or 0
+                                            if SarychUI.SyncOpenOptionsValues then SarychUI:SyncOpenOptionsValues() end
                                             if SarychUI.modules and SarychUI.modules[moduleName] then
                                                 SarychUI.modules[moduleName]:ApplyAllSettings()
                                             end
@@ -1631,37 +1714,7 @@ function module:GetOptions()
                         disabled = function() return GetSetting("spamFilterEnabled", 1) ~= 1 end,
                         args = {}, -- filled below via BuildSpamFilterListArgs()
                     },
-                    resetBox = {
-                        type = "group",
-                        name = " ",
-                        order = 3,
-                        inline = true,
-                        args = {
-                            spam_filter_reset = {
-                                type = "execute",
-                                name = function()
-                                    local enabled = GetSetting("spamFilterEnabled", 1) == 1
-                                    local resetText = L and (L["Reset_Filters"] or SarychUI:T("ui.options_03ead01c5b")) or SarychUI:T("ui.options_03ead01c5b")
-                                    return enabled and "|cFFFFD700" .. resetText .. "|r" or resetText
-                                end,
-                                desc = L and (L["Reset_Filters_Desc"] or SarychUI:T("ui.options_1d7ef1566c")) or SarychUI:T("ui.options_1d7ef1566c"),
-                                order = 1,
-                                width = "full",
-                                disabled = function() return GetSetting("spamFilterEnabled", 1) ~= 1 end,
-                                func = function()
-                                    local defaultList = {}
-                                    for i, pattern in ipairs(SarychUI.ChatSpamDefaults or {}) do
-                                        defaultList[i] = pattern
-                                    end
-                                    SarychUI.db.profile.modules[moduleName].spamEnabledList = defaultList
-                                    SarychUI.db.profile.modules[moduleName].spamCustomList = {}
-                                    SarychUI.db.profile.modules[moduleName].spamDeletedList = {}
-                                    module:ApplyAllSettings()
-                                    RefreshChatOptionsPanel()
-                                end,
-                            },
-                        },
-                    },
+
                 },
             },
 
@@ -1866,12 +1919,327 @@ function module:GetOptions()
         }
     end
 
+    for _, entry in ipairs({
+        { tab = "spam_filter", toggle = "spam_filter_enabled" },
+        { tab = "chat_wheel", toggle = "chat_wheel_enabled" },
+    }) do
+        local tab = baseOptions.args[entry.tab]
+        local box = tab.args.enableBox
+        box.name = tab.name
+        box.suiTitleAccent = true
+        box.suiHeaderToggleKey = entry.toggle
+        box.args[entry.toggle].name = "ui.enable_a54eaf37"
+    end
+    baseOptions.args.spam_filter.args.enableBox.suiHideEmptyPanel = true
+    baseOptions.args.chat_wheel.args.enableBox.args.chat_wheel_enabled.suiHelpIcon = nil
+    baseOptions.args.chat_wheel.args.enableBox.suiHeaderTrailingIcon = SarychUI.DOTA_ALT_HELP_ICON
+
     baseOptions.args.spam_filter.args.listBox.args = BuildSpamFilterListArgs()
 
     local phraseOpts = BuildChatWheelPhraseOptionEntries()
     local cwArgs = baseOptions.args.chat_wheel.args
     for key, option in pairs(phraseOpts) do
         cwArgs[key] = option
+    end
+
+    -- Keep the main chat tabs, but show their settings as section navigation.
+    local function TwoPaneSections(tab, sections)
+        local old = tab.args
+        local pages = {}
+        local order = 0
+        for groupRank, sectionKey in ipairs(sections) do
+            local section = old[sectionKey]
+            if section and section.args then
+                local entries = {}
+                for key, option in pairs(section.args) do
+                    if type(option) == "table" and option.type == "group" then
+                        entries[#entries + 1] = { key = key, option = option,
+                            order = tonumber(option.order) or 100 }
+                    end
+                end
+                table.sort(entries, function(a, b)
+                    if a.order == b.order then return a.key < b.key end
+                    return a.order < b.order
+                end)
+                for index, entry in ipairs(entries) do
+                    local option = entry.option
+                    local name = option.name
+                    option.name = ""
+                    order = order + 1
+                    pages[entry.key] = {
+                        type = "group", name = name, order = order,
+                        icon = option.suiHeaderIcon,
+                        hidden = option.hidden, disabled = option.disabled,
+                        suiListGroup = section.name,
+                        suiListGroupRank = groupRank,
+                        suiListGroupOrder = index,
+                        args = { content = option },
+                    }
+                end
+            end
+        end
+        tab.args = pages
+        tab.suiTwoPane = true
+        tab.suiListSort = "order"
+        tab.suiTitleAccent = true
+        tab.suiShowEnabledState = true
+    end
+
+    local functionality = baseOptions.args.functionality
+    local dataBar = functionality.args.dataBar
+    TwoPaneSections(functionality, { "management", "shortening", "other" })
+    local appearance = baseOptions.args.appearance
+    for _, tab in ipairs({ functionality, appearance }) do
+        tab.suiPageBackground = [[Interface\WorldMap\HrothgarsLanding\HrothgarsLanding12.blp]]
+        tab.suiPageBackgroundWidth = 124
+        tab.suiPageBackgroundHeight = 124
+        tab.suiPageBackgroundAlign = "BOTTOMLEFT"
+        tab.suiPageBackgroundReserve = 0
+        tab.suiPageBackgroundFade = "TOPLEFT"
+        tab.suiPageBackgroundOffsetX = 98
+        tab.suiPageBackgroundOffsetY = -35
+    end
+    local geometry = appearance.args.size_position
+    local positionArgs = geometry.args.position.args
+    local sizeArgs = geometry.args.size.args
+    sizeArgs.width.order, sizeArgs.height.order = 3, 4
+    geometry.args = {
+        geometryBox = {
+            type = "group", name = geometry.name, order = 1, inline = true,
+            suiTwoCol = true,
+            args = { x = positionArgs.x, y = positionArgs.y,
+                width = sizeArgs.width, height = sizeArgs.height },
+        },
+    }
+    TwoPaneSections(appearance, { "chat_window", "size_position" })
+
+    local function HeaderToggle(page, key, disableBody)
+        local content = page.args.content
+        local enabled = content and content.args and content.args[key]
+        if not enabled then return end
+        content.args[key] = nil
+        enabled.name = "ui.enable_a54eaf37"
+        page.args.enabled = enabled
+        if disableBody then
+            page.suiBodyDisabled = function() return not enabled.get() end
+        end
+    end
+    local function FlattenDetails(page, key)
+        local args = page.args.content.args
+        local details = args[key]
+        if not details or not details.args then return end
+        for childKey, child in pairs(details.args) do args[childKey] = child end
+        args[key] = nil
+    end
+
+    local pages = functionality.args
+    HeaderToggle(pages.classMentionsBox, "classColorMentionsEnabled", true)
+    FlattenDetails(pages.classMentionsBox, "classMentionsDestinations")
+    HeaderToggle(pages.emojiBox, "emotionIcons", true)
+    FlattenDetails(pages.emojiBox, "emojiDetails")
+    pages.emojiBox.icon = nil
+    pages.emojiBox.args.content.suiHeaderIcon = nil
+    HeaderToggle(pages.chatBarBox, "chatBarEnabled", true)
+    HeaderToggle(pages.hotkeysBox, "chatHotkeysEnabled", true)
+    FlattenDetails(pages.hotkeysBox, "hotkeysDetails")
+    HeaderToggle(pages.channelsBox, "channelShorteningEnabled", true)
+    pages.channelsBox.args.content.suiHideEmptyPanel = true
+    local function DisablePageContent(page)
+        local bodyDisabled = page.suiBodyDisabled
+        if not bodyDisabled then return end
+        local function Guard(child)
+            if child.type == "group" and child.args then
+                for _, nested in pairs(child.args) do Guard(nested) end
+                return
+            end
+            local previousDisabled = child.disabled
+            child.disabled = function(...)
+                if bodyDisabled() then return true end
+                if type(previousDisabled) == "function" then return previousDisabled(...) end
+                return previousDisabled or false
+            end
+            if page.suiDisableBodyAlpha then child.suiFadeDisabledRow = true end
+            if page.suiSeparateInlineIcons then child.suiSeparateInlineIcons = true end
+        end
+        for _, child in pairs(page.args.content.args) do Guard(child) end
+    end
+    local appearancePages = appearance.args
+    HeaderToggle(appearancePages.edgeLayoutBox, "enabled", true)
+    appearancePages.fontBox.name = "ui.chat.change_font"
+    appearancePages.lookBox.name = "ui.chat.change_buttons"
+    HeaderToggle(appearancePages.fadingBox, "visibleSecondsEnabled", true)
+    HeaderToggle(appearancePages.animBox, "chatAnimationsEnabled", true)
+    FlattenDetails(appearancePages.animBox, "animationTimings")
+    local function AppearanceToggle(page, flag, default, apply)
+        local enabled = {
+            type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+            get = function() return GetSetting(flag, default) == 1 end,
+            set = function(_, value)
+                SarychUI:GetModuleProfile(moduleName)[flag] = value and 1 or 0
+                if SarychUI.SyncOpenOptionsValues then SarychUI:SyncOpenOptionsValues() end
+                if apply then apply() end
+                RefreshChatOptionsPanel()
+            end,
+        }
+        page.args.enabled = enabled
+        page.suiBodyDisabled = function() return not enabled.get() end
+    end
+    AppearanceToggle(appearancePages.fontBox, "chatFontEnabled", 1,
+        function() module:ApplyChatFontSettings() end)
+    AppearanceToggle(appearancePages.lookBox, "chatButtonsAppearanceEnabled", 1,
+        function() module:ApplyAllSettings() end)
+    appearancePages.lookBox.suiSeparateInlineIcons = true
+    AppearanceToggle(appearancePages.geometryBox, "chatGeometryControlsEnabled", 1)
+    for _, page in pairs(appearancePages) do
+        page.suiDisableBodyAlpha = true
+        page.suiLiveBodyDisabled = true
+        page.suiListGroup = nil
+        page.suiListGroupRank = nil
+        page.suiListGroupOrder = nil
+        DisablePageContent(page)
+    end
+    DisablePageContent(pages.emojiBox)
+    DisablePageContent(pages.chatBarBox)
+    DisablePageContent(pages.channelsBox)
+    HeaderToggle(pages.copyBox, "copyOnCtrlClickEnabled", true)
+    pages.copyBox.suiHeaderNote = "ui.chat.copy_shortcut_note"
+    HeaderToggle(pages.scrollBox, "fastScrollEnabled", true)
+    pages.scrollBox.suiHeaderNote = "ui.chat.scroll_shortcut_note"
+
+    local messageEnabled = {
+        type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+        get = function() return GetSetting("messageToolsEnabled", 1) == 1 end,
+        set = function(_, value)
+            SarychUI.db.profile.modules[moduleName].messageToolsEnabled = value and 1 or 0
+            module:ApplyForeignFactionFilterSettings()
+            module:ApplyShiftHistorySettings()
+            RefreshChatOptionsPanel()
+        end,
+    }
+    pages.messaging.args.enabled = messageEnabled
+    pages.messaging.suiBodyDisabled = function() return not messageEnabled.get() end
+
+    local general = pages.generalBox
+    local generalContent = general.args.content
+    local basicOptions = generalContent.args
+    local basicsEnabled = {
+        type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+        get = function() return GetSetting("chatBasicsEnabled", 1) == 1 end,
+        set = function(_, value)
+            SarychUI:GetModuleProfile(moduleName).chatBasicsEnabled = value and 1 or 0
+            module:ApplyChatTabFontSizeMenuSettings()
+            module:ApplyChatCharCountSettings()
+            RefreshChatOptionsPanel()
+        end,
+    }
+    for _, option in pairs(basicOptions) do
+        option.disabled = function() return not basicsEnabled.get() end
+    end
+    basicOptions.enabled = basicsEnabled
+    generalContent.args = {
+        chatBasics = {
+            type = "group", name = "ui.chat.tabs_and_input", order = 2, inline = true,
+            suiHeaderToggleKey = "enabled",
+            args = basicOptions,
+        },
+    }
+    local generalEnabled = {
+        type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+        get = function() return GetSetting("generalToolsEnabled", 1) == 1 end,
+        set = function(_, value)
+            SarychUI:GetModuleProfile(moduleName).generalToolsEnabled = value and 1 or 0
+            module:ApplyAllSettings()
+            RefreshChatOptionsPanel(true)
+        end,
+    }
+    general.args.enabled = generalEnabled
+    general.suiDetailTitleDivider = true
+    general.suiBodyDisabled = function() return not generalEnabled.get() end
+    general.icon = "Interface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates"
+    general.suiListIconTexCoord = { 0, 38 / 256, 45 / 128, 81 / 128 }
+    general.suiListIconOnly = true
+
+    local function MoveIntoGeneral(key, order)
+        local page = pages[key]
+        local content = page.args.content
+        content.name = page.name
+        content.order = order
+        content.suiHeaderNote = page.suiHeaderNote
+        if key == "scrollBox" then content.suiHideEmptyPanel = true end
+        content.args.enabled = page.args.enabled
+        content.suiHeaderToggleKey = "enabled"
+        if page.suiBodyDisabled then
+            local bodyDisabled = page.suiBodyDisabled
+            for childKey, child in pairs(content.args) do
+                if childKey ~= "enabled" then
+                    local previousDisabled = child.disabled
+                    child.disabled = function(...)
+                        if bodyDisabled() then return true end
+                        if type(previousDisabled) == "function" then return previousDisabled(...) end
+                        return previousDisabled or false
+                    end
+                end
+            end
+        end
+        generalContent.args[key] = content
+        pages[key] = nil
+    end
+    MoveIntoGeneral("copyBox", 1)
+    MoveIntoGeneral("classMentionsBox", 3)
+    MoveIntoGeneral("hotkeysBox", 4)
+    MoveIntoGeneral("messaging", 5)
+    MoveIntoGeneral("scrollBox", 6)
+    -- Render the individual blocks directly, without a border around all of them.
+    general.args = generalContent.args
+    general.args.enabled = generalEnabled
+
+    local infoEnabled = dataBar.args.dataBarEnabled
+    infoEnabled.name = "ui.enable_a54eaf37"
+    infoEnabled.disabled = function() return GetSetting("edgeLayoutEnabled", false) == true end
+    local savedInfoEnabled = infoEnabled.get
+    infoEnabled.get = function() return not infoEnabled.disabled() and savedInfoEnabled() end
+    local infoDescription = infoEnabled.desc
+    infoEnabled.desc = function()
+        return infoEnabled.disabled() and "ui.chat.edge_layout_databar" or infoDescription
+    end
+    for _, key in ipairs({ "tooltipStyle", "font", "left", "middle", "right" }) do
+        dataBar.args[key].hidden = nil
+        dataBar.args[key].disabled = nil
+    end
+    pages.dataBar = {
+        type = "group", name = dataBar.name, order = 100,
+        suiListGroup = dataBar.name, suiListGroupRank = 4, suiListGroupOrder = 1,
+        suiHideListGroupHeader = true,
+        suiBodyDisabled = function() return infoEnabled.disabled() or not infoEnabled.get() end,
+        suiHideBodyWhenDisabled = function() return not infoEnabled.disabled() end,
+        suiDisableBodyAlpha = true,
+        suiBorderless = true,
+        args = {
+            enabled = infoEnabled,
+            edgeLayoutNote = {
+                type = "description", name = "ui.chat.edge_layout_databar", order = 0,
+                suiInformationNote = true, suiNoteColor = "accent",
+                hidden = function() return not infoEnabled.disabled() end,
+            },
+            appearance = {
+                type = "group", name = "ui.appearance_c407960b", order = 1,
+                hidden = infoEnabled.disabled,
+                args = { tooltipStyle = dataBar.args.tooltipStyle, font = dataBar.args.font },
+            },
+            settings = {
+                type = "group", name = "ui.settings_985b5e0f", order = 2,
+                hidden = infoEnabled.disabled,
+                args = { left = dataBar.args.left, middle = dataBar.args.middle,
+                    right = dataBar.args.right },
+            },
+        },
+    }
+
+    -- The functionality list is short enough to read without category labels.
+    for _, page in pairs(pages) do
+        page.suiListGroup = nil
+        page.suiListGroupRank = nil
+        page.suiListGroupOrder = nil
     end
 
     return baseOptions

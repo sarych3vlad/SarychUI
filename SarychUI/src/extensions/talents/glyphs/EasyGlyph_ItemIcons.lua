@@ -476,7 +476,7 @@ local function RefreshVisibleFrames()
     end
 end
 
-local function InstallHooks()
+local function InstallHooks(skipRefresh)
     Hook("ContainerFrameItemButton_Update", UpdateContainerItemButton)
     Hook("ContainerFrame_Update", UpdateContainer)
     Hook("BankFrameItemButton_Update", UpdateBankButton)
@@ -497,7 +497,7 @@ local function InstallHooks()
 
     InstallBagnonHook()
     InstallSarychUIBagsHook()
-    if IsEnabled() then
+    if not skipRefresh and IsEnabled() then
         RefreshVisibleFrames()
     end
 end
@@ -524,15 +524,30 @@ loader:RegisterEvent("AUCTION_OWNED_LIST_UPDATE")
 loader:RegisterEvent("AUCTION_BIDDER_LIST_UPDATE")
 loader:RegisterEvent("GUILDBANKBAGSLOTS_CHANGED")
 
-loader:SetScript("OnEvent", function(self, event)
-    if event == "ADDON_LOADED" or event == "PLAYER_LOGIN" then
+local function QueueItemIconRefresh()
+    if not IsEnabled() then return end
+    local scheduler = SarychUI and SarychUI.UpdateScheduler
+    if scheduler and scheduler.Queue then
+        scheduler:Queue(loader, RefreshVisibleFrames, nil, "src/extensions/talents/glyphs/EasyGlyph_ItemIcons.lua")
+    else RefreshVisibleFrames() end
+end
+local itemWindows = {Blizzard_AuctionUI=true, Blizzard_TradeSkillUI=true, Blizzard_GuildBankUI=true,
+    Bagnon=true, Bagnon_Forever=true, SarychUI=true}
+loader:SetScript("OnEvent", function(self, event, addon)
+    if event == "ADDON_LOADED" then
+        -- New APIs may need hooks, but an unrelated LoD window must not scan
+        -- every open bag, merchant and auction row again.
+        InstallHooks(true)
+        if itemWindows[addon] then QueueItemIconRefresh() end
+        return
+    elseif event == "PLAYER_LOGIN" then
         InstallHooks()
         return
     end
 
     InstallBagnonHook()
     InstallSarychUIBagsHook()
-    RefreshVisibleFrames()
+    QueueItemIconRefresh()
 end)
 
 InstallHooks()

@@ -21,6 +21,7 @@ end
 
 function SarychUI:FormatModifierHint(text)
     if type(text) ~= "string" then return text end
+    if not string.find(text, "{SUI_MODIFIER}", 1, true) then return text end
     return (string.gsub(text, "{SUI_MODIFIER}", function() return self:GetModifierHintText() end))
 end
 
@@ -28,6 +29,7 @@ function SarychUI:SetModifierHintLabel(label)
     if type(label) ~= "string" or label == "" or string.find(label, "[|{}\r\n]") then return false end
     if self.ModifierHint.label == label then return true end
     self.ModifierHint.label = label
+    self._tExactCache = nil
     if self.RebuildLocalizedOptions then self:RebuildLocalizedOptions() end
     if self.NotifySarychUIOptionsChange then self:NotifySarychUIOptionsChange() end
     return true
@@ -47,6 +49,7 @@ if not SarychUI._lProxyInstalled then
 			return nil
 		end,
 		__newindex = function(_, key, value)
+			SarychUI._tExactCache = nil
 			SarychUI._localePack = SarychUI._localePack or {}
 			SarychUI._localePack[key] = value
 		end,
@@ -182,6 +185,46 @@ local function DeepCopy(src)
 	return dst
 end
 
+-- Legacy concatenated descriptions need longest-prefix matching. Index only
+-- eligible prefixes once per language; never scan the whole pack for a label.
+local function BuildPrefixIndex(map)
+	local index = {warnings = {}, notes = {}}
+	local function Add(buckets, source)
+		local head = string.sub(source, 1, 8)
+		local bucket = buckets[head]
+		if not bucket then bucket = {}; buckets[head] = bucket end
+		bucket[#bucket + 1] = source
+	end
+	for source in pairs(map) do
+		local n = #source
+		if n >= 40 then Add(index.notes, source) end
+		if n >= 12 and n <= 64
+			and (string.find(source, "Внимание", 1, true) or string.find(source, "Пометка", 1, true))
+			and (string.sub(source, -2) == "|r" or string.sub(source, -3) == "|r ") then
+			Add(index.warnings, source)
+		end
+	end
+	for _, buckets in pairs(index) do
+		for _, bucket in pairs(buckets) do
+			table.sort(bucket, function(a, b) return #a > #b end)
+		end
+	end
+	return index
+end
+
+local function LookupPrefix(map, buckets, text)
+	local bucket = buckets and buckets[string.sub(text, 1, 8)]
+	if bucket then
+		for i = 1, #bucket do
+			local source = bucket[i]
+			local n = #source
+			if n < #text and string.sub(text, 1, n) == source then
+				return map[source], n
+			end
+		end
+	end
+end
+
 function SarychUI:ApplyUILocale(locale)
 	locale = locale or self:GetUILocale()
 	if not SarychUI.IsValidUILocale(locale) then
@@ -191,6 +234,15 @@ function SarychUI:ApplyUILocale(locale)
 	local base = self.Locales and self.Locales.enUS or {}
 	local pack = (self.Locales and self.Locales[locale]) or base
 	local L = DeepCopy(base)
+	if locale == "ruRU" then
+		-- TextKeys already contains the Russian translation. Seed it before
+		-- explicit locale entries so an English fallback cannot mask it.
+		-- Keep both T(key) and the stable L[key] proxy on the same values.
+		local ruMap = self.UIMaps and self.UIMaps.ruRU or {}
+		for key, source in pairs(self.TextKeys or {}) do
+			L[key] = ruMap[source] or source
+		end
+	end
 	if pack ~= base then
 		for k, v in pairs(pack) do
 			L[k] = v
@@ -214,8 +266,16 @@ function SarychUI:ApplyUILocale(locale)
 				map[ru] = tr
 			end
 		end
+		-- Older options can pass already resolved Russian labels. Reuse the
+		-- locale pack for these too, without duplicating every key in UIMaps.
+		for key, source in pairs(self.Locales.ruRU or {}) do
+			if type(source) == "string" and L[key] ~= nil and map[source] == nil then
+				map[source] = L[key]
+			end
+		end
 	end
 	self._uiStringMap = map
+	self._uiPrefixIndex = BuildPrefixIndex(map)
 	self._activeUILocale = locale
 	self._tExactCache = nil
 	if self.Compatibility and self.Compatibility.InvalidateDllStatusCache then
@@ -224,7 +284,7 @@ function SarychUI:ApplyUILocale(locale)
 	return locale
 end
 
-local function LookupMapped(map, text)
+local function LookupMapped(map, text, prefixes)
 	if not map or text == nil or text == "" then
 		return nil
 	end
@@ -235,7 +295,7 @@ local function LookupMapped(map, text)
 	-- Texture markup prefix: |Tpath:size|t Label
 	local tex, rest = string.match(text, "^(|T.-|[tT]%s*)(.*)$")
 	if rest and rest ~= "" then
-		local tr = LookupMapped(map, rest)
+		local tr = LookupMapped(map, rest, prefixes)
 		if tr then
 			return tex .. tr
 		end
@@ -243,7 +303,7 @@ local function LookupMapped(map, text)
 	-- Color prefix: |cAARRGGBB...
 	local color, rest2 = string.match(text, "^(|c%x%x%x%x%x%x%x%x)(.*)$")
 	if rest2 and rest2 ~= "" then
-		local tr = LookupMapped(map, rest2)
+		local tr = LookupMapped(map, rest2, prefixes)
 		if tr then
 			return color .. tr
 		end
@@ -270,18 +330,7 @@ local function LookupMapped(map, text)
 		end
 	end
 	-- Prefix-aware: "Пометка:" / "Внимание:" labels (optionally followed by L[] text).
-	local bestTr, bestLen
-	for ru, tr in pairs(map) do
-		local n = #ru
-		if n >= 12 and n <= 64 and n < #text and string.sub(text, 1, n) == ru then
-			if (string.find(ru, "Внимание", 1, true) or string.find(ru, "Пометка", 1, true))
-				and (string.sub(ru, -2) == "|r" or string.sub(ru, -3) == "|r ") then
-				if not bestLen or n > bestLen then
-					bestTr, bestLen = tr, n
-				end
-			end
-		end
-	end
+	local bestTr, bestLen = LookupPrefix(map, prefixes and prefixes.warnings, text)
 	if bestTr then
 		return bestTr .. string.sub(text, bestLen + 1)
 	end
@@ -306,15 +355,7 @@ local function LookupMapped(map, text)
 		if type(headTr) == "string" then
 			return headTr .. tail
 		end
-		local noteTr, noteLen
-		for ru, tr in pairs(map) do
-			local n = #ru
-			if n >= 40 and n < #text and string.sub(text, 1, n) == ru then
-				if not noteLen or n > noteLen then
-					noteTr, noteLen = tr, n
-				end
-			end
-		end
+		local noteTr, noteLen = LookupPrefix(map, prefixes and prefixes.notes, text)
 		if noteTr then
 			local rest = string.sub(text, noteLen + 1)
 			rest = string.gsub(rest, "Автор: ", map["Автор: "] or "Author: ", 1)
@@ -345,15 +386,7 @@ local function LookupMapped(map, text)
 	end
 	-- Long notes / concatenated addon descriptions: longest mapped prefix.
 	if #text >= 60 then
-		local noteTr, noteLen
-		for ru, tr in pairs(map) do
-			local n = #ru
-			if n >= 40 and n < #text and string.sub(text, 1, n) == ru then
-				if not noteLen or n > noteLen then
-					noteTr, noteLen = tr, n
-				end
-			end
-		end
+		local noteTr, noteLen = LookupPrefix(map, prefixes and prefixes.notes, text)
 		if noteTr then
 			local rest = string.sub(text, noteLen + 1)
 			rest = string.gsub(rest, "Автор: ", map["Автор: "] or "Author: ", 1)
@@ -367,8 +400,19 @@ end
 -- Translate a hardcoded UI string (usually Russian source) into the active UI language.
 -- Extra args are string.format replacements applied after lookup (templates with %s / %d).
 function SarychUI:T(text, ...)
+    local key = text
+    local stable = type(key) == "string" and self.TextKeys and self.TextKeys[key] ~= nil
+    local cached
+    if stable and self._tExactCache then cached = self._tExactCache[key] end
+    if cached ~= nil then
+        if select("#", ...) > 0 then
+            local ok, formatted = pcall(string.format, cached, ...)
+            if ok then return formatted end
+        end
+        return cached
+    end
     text = (self.TextKeys and self.TextKeys[text]) or text
-    if type(text) == "string" then
+    if type(text) == "string" and string.find(text, "|c", 1, true) then
         local rendered = self:GetModifierHintText()
         local escaped = string.gsub(rendered, "(%W)", "%%%1")
         text = string.gsub(text, escaped, "{SUI_MODIFIER}")
@@ -377,11 +421,15 @@ function SarychUI:T(text, ...)
 		return text
 	end
 	local map = self._uiStringMap
-	local translated = LookupMapped(map, text)
+	local pack = self._localePack
+	local localePack = self.Locales and self.Locales[self._activeUILocale]
+	local translated = type(localePack) == "table" and localePack[key] or nil
+	if translated == nil then
+		translated = LookupMapped(map, text, self._uiPrefixIndex)
+	end
 	if not translated then
-		local pack = self._localePack
-		if type(pack) == "table" and pack[text] ~= nil then
-			translated = pack[text]
+		if type(pack) == "table" and (pack[key] ~= nil or pack[text] ~= nil) then
+			translated = pack[key] or pack[text]
 		else
 			translated = text
 		end
@@ -421,6 +469,12 @@ function SarychUI:T(text, ...)
 		end
 	end
 	translated = self:FormatModifierHint(translated)
+    -- Only stable settings keys are retained; player/chat strings cannot grow
+    -- this cache. Locale and modifier changes invalidate the templates.
+    if stable then
+        self._tExactCache = self._tExactCache or {}
+        self._tExactCache[key] = translated
+    end
 	if select("#", ...) > 0 then
 		local ok, formatted = pcall(string.format, translated, ...)
 		if ok then

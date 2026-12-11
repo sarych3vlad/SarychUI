@@ -87,6 +87,43 @@ function DT:LayoutInline(slot)
     end
 end
 
+-- Preserve the original template, size and outline for every panel/tooltip run.
+DT.fontDefaults = setmetatable({}, {__mode="k"})
+function DT:ApplyRegionFont(region, sizeOverride, flagsOverride, pathOverride)
+    local original = self.fontDefaults[region]
+    if not original then
+        original = {region:GetFont()}
+        original.object = region.GetFontObject and region:GetFontObject()
+        if type(original.object)=="string" then original.object=_G[original.object] end
+        self.fontDefaults[region] = original
+    end
+    local previous = SarychUI.Frameworks.GetFontOverride(region)
+    SarychUI.Frameworks.SetFontOverride(region, self.font)
+    if previous and not self.font and original.object and region.SetFontObject then
+        region:SetFontObject(original.object)
+    end
+    local defaultPath = original.object and original.object:GetFont() or original[1]
+    local path, size, flags = region:GetFont()
+    local wanted, height = self.font or pathOverride or defaultPath, sizeOverride or original[2]
+    local outline = flagsOverride or original[3]
+    if wanted and height and (path~=wanted or size~=height or flags~=outline) then
+        region:SetFont(wanted, height, outline)
+    end
+    return original
+end
+
+function DT:ApplyFontSettings(db)
+    db = db or SarychUI.db.profile.modules.chat
+    local enabled = db.dataBarFontEnabled==true or db.dataBarFontEnabled==1
+    self.font = enabled and SarychUI.Media and SarychUI.Media.GetFont(db.dataBarFont or "Expressway") or nil
+    for region in pairs(self.fontDefaults) do self:ApplyRegionFont(region) end
+    for _, slot in ipairs(self.slots) do
+        self:ApplyRegionFont(slot.text)
+        self:RenderSlotText(slot, slot.text:GetText() or "")
+    end
+    self:ApplyTooltipStyle()
+end
+
 function DT:RenderSlotText(slot, text)
     for _, region in ipairs(slot.inlineTextPool or {}) do region:Hide() end
     for _, region in ipairs(slot.inlineIconPool or {}) do region:Hide() end
@@ -119,7 +156,7 @@ function DT:RenderSlotText(slot, text)
             region:SetWordWrap(false)
             slot.inlineTextPool[textCount] = region
         end
-        region:SetFont(font, size, flags)
+        self:ApplyRegionFont(region, size, flags, font)
         region:SetTextColor(1, 1, 1, 1)
         region:SetWidth(0)
         region:SetText(color .. value)
@@ -183,15 +220,9 @@ function DT:ApplyTooltipLineFont(line)
     for _, side in ipairs({"Left", "Right"}) do
         local text = _G[tooltip:GetName() .. "Text" .. side .. line]
         if text then
-            local original = self.tooltipFonts[text]
-            if not original then
-                original = {text:GetFont()}
-                self.tooltipFonts[text] = original
-            end
-            if original[1] then
-                -- Keep the client's font face (including localized glyphs).
-                text:SetFont(original[1], compact and (line == 1 and 13 or 12) or original[2], original[3])
-            end
+            local original = self.fontDefaults[text]
+            local height = compact and (line == 1 and 13 or 12) or (original and original[2])
+            self:ApplyRegionFont(text, height)
         end
     end
 end
@@ -223,7 +254,6 @@ function DT:SetupTooltip(provider)
             background = {self.tooltip:GetBackdropColor()},
             border = {self.tooltip:GetBackdropBorderColor()},
         }
-        self.tooltipFonts = {}
         -- Providers add rows after SetupTooltip; style each row before Show
         -- calculates its bounds. This also covers dynamically allocated rows.
         local function StyleAddedLine(tooltip)
@@ -307,6 +337,7 @@ function DT:Apply(frame, db)
     end
     self:Stop()
     self.slots = frame.slots
+    self:ApplyFontSettings(db)
     self.altConfigured = false
     E:RefreshPlayer()
     local global = SarychUI.db.global
@@ -320,10 +351,11 @@ function DT:Apply(frame, db)
     local wanted = {}
     for _, slot in ipairs(self.slots) do
         local key = "dataBar" .. slot.position:gsub("^%l", string.upper)
-        local name = db[key] or defaults[slot.position]
+        local slotEnabled = db[key .. "Enabled"] ~= false and db[key .. "Enabled"] ~= 0
+        local name = slotEnabled and (db[key] or defaults[slot.position]) or "NONE"
         if name ~= "NONE" and not self.registered[name] then name = defaults[slot.position] end
         slot.baseKind = name
-        slot.altEnabled = db[key .. "AltEnabled"] == true or db[key .. "AltEnabled"] == 1
+        slot.altEnabled = slotEnabled and (db[key .. "AltEnabled"] == true or db[key .. "AltEnabled"] == 1)
         local altName = db[key .. "Alt"]
         if altName ~= "NONE" and not self.registered[altName] then altName = name end
         slot.altKind = altName

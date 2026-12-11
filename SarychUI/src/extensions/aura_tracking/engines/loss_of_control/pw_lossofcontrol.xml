@@ -51,7 +51,7 @@
 							<Scale childKey="RedLineBottom" duration="0.1" scaleX="0.71" scaleY="1" order="3"/>
 							<Scripts>
 								<OnFinished>
-									self:GetParent():GetParent().Cooldown:Show()
+									LossOfControlFrame_OnAnimationFinished(self:GetParent():GetParent())
 								</OnFinished>
 							</Scripts>
 						</AnimationGroup>

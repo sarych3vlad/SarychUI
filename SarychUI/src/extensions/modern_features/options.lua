@@ -1,6 +1,5 @@
 local SUI = SarychUI
 local modern = SUI:RegisterExtension("modern_features", {})
-local modernAddons = { "BNetToast", "LevelUpDisplay", "Cheese" }
 local testActive = {}
 
 local function RefreshTestButtons()
@@ -67,7 +66,7 @@ function modern:GetOptions()
                 controls.test = {
                     type = "execute", order = 1.1,
                     name = function() return testActive[key] and SarychUI:T("ui.options_2aa205e3d3") or SarychUI:T("ui.options_ec1868c5a7") end,
-                    hidden = function() return not modern["Is" .. key .. "Enabled"](modern) end,
+                    disabled = function() return not modern["Is" .. key .. "Enabled"](modern) end,
                     func = function()
                         if not modern["Is" .. key .. "Enabled"](modern) then return end
                         local name = UnitName("player") or SarychUI:T("ui.options_97fb0d0928")
@@ -93,7 +92,7 @@ function modern:GetOptions()
                 controls.test = {
                     type = "execute", order = 1.1,
                     name = function() return testActive[key] and SarychUI:T("ui.options_2aa205e3d3") or SarychUI:T("ui.options_ec1868c5a7") end,
-                    hidden = function() return not modern["Is" .. key .. "Enabled"](modern) end,
+                    disabled = function() return not modern["Is" .. key .. "Enabled"](modern) end,
                     func = function()
                         if not modern["Is" .. key .. "Enabled"](modern) then return end
                         if testActive[key] and LevelUpDisplay then
@@ -114,6 +113,16 @@ function modern:GetOptions()
             end
             args[key] = { type = "group", name = title, order = order,
                 inline = true, suiTwoCol = true, args = controls }
+            if controls.test then
+                local test = controls.test
+                controls.test = nil
+                test.name = ""
+                test.suiTestActive = function() return testActive[key] == true end
+                args[key].suiHeaderAction = test
+                args[key].suiHeaderToggleKey = false
+                enabled.name = "ui.enable_a54eaf37"
+                enabled.suiFullRow = true
+            end
         end
     end
     args.questTracker = SarychUI.modules.modern_features:GetQuestTrackerOptions()

@@ -52,7 +52,7 @@ function LootHistoryFrame_OnEvent(self, event, ...)
   elseif ( event == "LOOT_HISTORY_AUTO_SHOW" ) then
     local rollID, isMasterLoot = ...;
     if not isMasterLoot and not SarychUI_IsManualLootHistoryRoll(rollID) then return end
-    if ( GetInterfaceOptionsVarBool("autoOpenLootHistory") or (isMasterLoot and IsMasterLooter()) ) then
+    if ( GetInterfaceOptionsVarBool("autoOpenLootHistory") ) then
       if ( not self:IsShown() ) then
         LootHistoryFrame_ResetHighlights(self);
         LootHistoryFrame_CollapseAll(self);

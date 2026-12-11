@@ -10,10 +10,13 @@ local function IsEnabled()
 	return InternalCooldownsEnabled ~= false;
 end
 
+local freeProcFrames = {};
 local procOverlays = {}; -- Храним информацию о проках
 local updateFrame = nil;
 local updateInterval = 0.1; -- Обновляем каждые 100мс
 local lastUpdate = 0;
+local auraCheckPending = false;
+local activeAuraSpells = {};
 
 function mod:OnEnable()
     if not IsEnabled() then
@@ -25,6 +28,7 @@ function mod:OnEnable()
         updateFrame = CreateFrame("Frame");
     end
     lastUpdate = 0;
+    updateFrame:Hide();
     updateFrame:SetScript("OnUpdate", function(self, elapsed)
         lastUpdate = lastUpdate + elapsed;
         if lastUpdate >= updateInterval then
@@ -41,6 +45,7 @@ function mod:OnEnable()
 
 	-- Сохраняем на выход
 	self:RegisterEvent("PLAYER_LOGOUT");
+	self:RegisterEvent("UNIT_AURA");
 end;
 
 function mod:OnDisable()
@@ -50,6 +55,8 @@ function mod:OnDisable()
     
     lib.UnregisterCallback(self, "InternalCooldowns_Proc");
 	self:UnregisterEvent("PLAYER_LOGOUT");
+	self:UnregisterEvent("UNIT_AURA");
+    auraCheckPending = false;
     
     -- Очищаем все проки
     for itemID, overlay in pairs(procOverlays) do
@@ -58,8 +65,9 @@ function mod:OnDisable()
 end;
 
 function mod:InternalCooldowns_Proc(callback, itemID, spellID, start, duration, procSource)
-    -- Пропускаем ГКД тринкетов и восстановленные кулдауны
-    if procSource == "TRINKET_GCD" or procSource == "RESTORED" then
+    -- Timer synchronization is not an active proc. EQUIP_GCD/EXPLICIT/SLOT
+    -- notifications have no spell; they must only refresh the normal cooldown.
+    if not spellID or procSource == "TRINKET_GCD" or procSource == "EQUIP_GCD" or procSource == "RESTORED" then
         return;
     end
     
@@ -73,6 +81,7 @@ function mod:InternalCooldowns_Proc(callback, itemID, spellID, start, duration, 
 end;
 
 function mod:CreateProcOverlay(itemID, spellID, start, duration)
+    if not spellID then return end
     -- Удаляем старый оверлей если есть
     self:RemoveProcOverlay(itemID);
     
@@ -88,87 +97,48 @@ function mod:CreateProcOverlay(itemID, spellID, start, duration)
         spellName, _, spellTexture = GetSpellInfo(spellID);
     end
     
-    -- Создаем фрейм оверлея
-    local overlay = CreateFrame("Frame", "ProcOverlay_" .. itemID, UIParent);
-    overlay:SetSize(36, 36); -- Размер как у кнопки действия
-    overlay:SetFrameStrata("TOOLTIP");
-    overlay:SetFrameLevel(1000);
-    
-    -- Создаем текстуру предмета
-    local itemTextureFrame = overlay:CreateTexture(nil, "BACKGROUND");
-    itemTextureFrame:SetAllPoints();
-    itemTextureFrame:SetTexture(itemTexture);
-    
-    -- Создаем текстуру прока
-    local procTextureFrame = overlay:CreateTexture(nil, "ARTWORK");
-    procTextureFrame:SetAllPoints();
-    if spellTexture then
-        procTextureFrame:SetTexture(spellTexture);
-    else
-        procTextureFrame:SetTexture("Interface\\Icons\\Spell_Shadow_ShadowBolt");
+    -- Runtime frames cannot be destroyed by Lua GC. Reuse the complete widget
+    -- bundle across procs instead of creating three new frames on every trigger.
+    local record = table.remove(freeProcFrames);
+    if not record then
+        local overlay = CreateFrame("Frame", nil, UIParent);
+        overlay:SetSize(36, 36);
+        overlay:SetFrameStrata("TOOLTIP");
+        overlay:SetFrameLevel(1000);
+        local itemArt = overlay:CreateTexture(nil, "BACKGROUND"); itemArt:SetAllPoints();
+        local procArt = overlay:CreateTexture(nil, "ARTWORK"); procArt:SetAllPoints();
+        local cooldown = CreateFrame("Cooldown", nil, overlay, "CooldownFrameTemplate");
+        cooldown:SetAllPoints(); cooldown:SetReverse(false);
+        cooldown:SetFrameLevel(overlay:GetFrameLevel() + 1); cooldown:SetDrawEdge(true);
+        local border = overlay:CreateTexture(nil, "OVERLAY");
+        border:SetSize(60, 60); border:SetPoint("CENTER", overlay, "CENTER", 0, 0);
+        border:SetTexture("Interface\\Buttons\\UI-ActionButton-Border");
+        border:SetBlendMode("ADD"); border:SetDrawLayer("OVERLAY", 1); border:SetVertexColor(1, .8, 0);
+        local pulse = CreateFrame("Frame", nil, overlay);
+        pulse:SetAllPoints(overlay); pulse:SetFrameLevel(overlay:GetFrameLevel() + 3);
+        record = {frame=overlay, cooldown=cooldown, border=border, itemArt=itemArt, procArt=procArt, pulse=pulse};
+        pulse:SetScript("OnUpdate", function(_, elapsed)
+            local alpha = record.pulseAlpha + record.pulseDirection * 1.3 * elapsed;
+            if alpha >= 1 then alpha, record.pulseDirection = 1, -1;
+            elseif alpha <= .3 then alpha, record.pulseDirection = .3, 1; end
+            record.pulseAlpha = alpha;
+            border:SetAlpha(alpha);
+        end);
     end
-    
-    -- Создаем кулдаун фрейм в стиле edge как у бафов
-    local cooldownFrame = CreateFrame("Cooldown", nil, overlay, "CooldownFrameTemplate");
-    cooldownFrame:SetAllPoints();
-    cooldownFrame:SetReverse(false); -- Edge стиль идет по краю
-    cooldownFrame:SetFrameLevel(overlay:GetFrameLevel() + 1);
-    cooldownFrame:SetDrawEdge(true); -- Включаем edge стиль
-    
-    -- Создаем золотую окантовку как дочерний элемент ауры
-    local borderTexture = overlay:CreateTexture(nil, "OVERLAY");
-    borderTexture:SetSize(60, 60);
-    borderTexture:SetPoint("CENTER", overlay, "CENTER", 0, 0);
-    borderTexture:SetTexture("Interface\\Buttons\\UI-ActionButton-Border");
-    borderTexture:SetBlendMode("ADD");
-    borderTexture:SetAlpha(0.8);
-    borderTexture:SetDrawLayer("OVERLAY", 1);
-    borderTexture:SetVertexColor(1, 0.8, 0); -- Золотой цвет как в WoW
-    
-    -- Создаем пульсирующую анимацию для окантовки через отдельный фрейм
-    local pulseFrame = CreateFrame("Frame", nil, overlay);
-    pulseFrame:SetAllPoints(overlay);
-    pulseFrame:SetFrameLevel(overlay:GetFrameLevel() + 3);
-    
-    local pulseAlpha = 0.5;
-    local pulseDirection = 1;
-    local pulseSpeed = 1.3;
-    
-    local function UpdatePulse(self, elapsed)
-        -- Обновляем прозрачность
-        pulseAlpha = pulseAlpha + (pulseDirection * pulseSpeed * elapsed);
-        
-        -- Проверяем границы и меняем направление
-        if pulseAlpha >= 1.0 then
-            pulseAlpha = 1.0;
-            pulseDirection = -1;  -- Начинаем уменьшение
-        elseif pulseAlpha <= 0.3 then
-            pulseAlpha = 0.3;
-            pulseDirection = 1;   -- Начинаем увеличение
-        end
-        
-        -- Применяем прозрачность к окантовке
-        borderTexture:SetAlpha(pulseAlpha);
-    end
-    
-    -- Запускаем пульсацию
-    pulseFrame:SetScript("OnUpdate", UpdatePulse);
-    
-    
-    
+    local overlay, cooldownFrame = record.frame, record.cooldown;
+    overlay:SetParent(UIParent);
+    record.itemArt:SetTexture(itemTexture);
+    record.procArt:SetTexture(spellTexture or "Interface\\Icons\\Spell_Shadow_ShadowBolt");
+    record.pulseAlpha, record.pulseDirection = .5, 1;
+    record.border:SetAlpha(.8);
     local currentTime = GetTime();
+    record.startTime, record.duration, record.itemID, record.spellID = currentTime, duration, itemID, spellID;
+    procOverlays[itemID] = record;
+    -- Combat-log delivery can precede UnitAura. Validate on the next update,
+    -- including overlays restored from SavedVariables.
+    auraCheckPending = true;
+    if updateFrame then updateFrame:Show(); end
 
-    -- Храним то же начало, что и у кругового и текстового таймера.
-    procOverlays[itemID] = {
-        frame = overlay,
-        cooldown = cooldownFrame,
-        border = borderTexture,
-        startTime = currentTime,
-        duration = duration,
-        itemID = itemID,
-        spellID = spellID
-    };
-    
     -- Устанавливаем кулдаун в стиле edge как у бафов
     CooldownFrame_SetTimer(cooldownFrame, currentTime, duration, 1);
     if SarychUI_NotifyCooldown then
@@ -223,6 +193,7 @@ function mod:PositionProcOverlay(itemID)
 end;
 
 function mod:UpdateProcOverlays()
+    if auraCheckPending then self:UNIT_AURA(nil, "player"); end
     local currentTime = GetTime();
     
     for itemID, overlay in pairs(procOverlays) do
@@ -240,6 +211,30 @@ function mod:UpdateProcOverlays()
     end
 end;
 
+function mod:UNIT_AURA(event, unit)
+    if unit ~= "player" then return end
+    auraCheckPending = false;
+    if not next(procOverlays) then return end
+
+    -- One aura scan for all overlays, only when buffs change or a proc starts.
+    for spellID in pairs(activeAuraSpells) do activeAuraSpells[spellID] = nil; end
+    local now = GetTime();
+    for i = 1, 40 do
+        local name, _, _, _, _, _, expirationTime, _, _, _, spellID = UnitAura("player", i, "HELPFUL");
+        if not name then break end
+        spellID = tonumber(spellID);
+        expirationTime = tonumber(expirationTime);
+        if spellID and (not expirationTime or expirationTime == 0 or expirationTime > now) then
+            activeAuraSpells[spellID] = true;
+        end
+    end
+    for itemID, overlay in pairs(procOverlays) do
+        if not activeAuraSpells[overlay.spellID] then
+            self:RemoveProcOverlay(itemID);
+        end
+    end
+end;
+
 function mod:FindActionButtonWithItem(itemID)
     local found;
     local addon = LibStub("AceAddon-3.0"):GetAddon("InternalCooldowns", true);
@@ -249,7 +244,11 @@ function mod:FindActionButtonWithItem(itemID)
     addon:ForEachVisibleActionButton(function(button)
         if found then return end
         local slot = button.action;
-        local id = lib:GetActionItemID(slot);
+        local framework = SarychUI and SarychUI.ActionBars;
+        local id;
+        if framework and framework.storedButtons and framework.storedButtons[button] then
+            id = framework:GetButtonItemID(button);
+        else id = lib:GetActionItemID(slot); end
         if id == itemID then
             found = button;
         end
@@ -337,15 +336,17 @@ end;
 function mod:RemoveProcOverlay(itemID)
     local overlay = procOverlays[itemID];
     if overlay and overlay.frame then
-        if overlay.cooldown and SarychUI_ReleaseCooldown then
-            SarychUI_ReleaseCooldown(overlay.cooldown);
-        elseif overlay.cooldown and SarychUI_NotifyCooldown then
+        if overlay.cooldown and SarychUI_NotifyCooldown then
             SarychUI_NotifyCooldown(overlay.cooldown, 0, 0, 0, "internalCooldowns");
+        elseif overlay.cooldown and SarychUI_ReleaseCooldown then
+            SarychUI_ReleaseCooldown(overlay.cooldown);
         end
         overlay.frame:Hide();
-        overlay.frame:SetParent(nil);
-        overlay.frame = nil;
+        overlay.frame:ClearAllPoints();
+        overlay.anchor, overlay.size = nil, nil;
+        freeProcFrames[#freeProcFrames + 1] = overlay;
         procOverlays[itemID] = nil;
+        if updateFrame and not next(procOverlays) then updateFrame:Hide(); end
     end
 
 	-- Удаляем сохранённый прок
@@ -365,6 +366,7 @@ function mod:EnsureDB()
 end
 
 function mod:SaveActiveProc(itemID, spellID, start, duration)
+	if not spellID then return end
 	self:EnsureDB();
 	local now = GetTime();
 	local nowEpoch = time() -- Persist Unix time, never client uptime from a global shim.;
@@ -387,7 +389,7 @@ function mod:RestoreProcs()
 		local expireAt = data and data.expireAt;
 		local duration = data and data.duration;
 		local spellID = data and data.spellID;
-		if expireAt and duration then
+		if spellID and expireAt and duration then
 			local remaining = expireAt - nowEpoch;
 			if remaining and remaining > 0 and remaining <= (duration + 3600) then
 				-- Восстанавливаем оверлей на оставшееся время
@@ -396,6 +398,9 @@ function mod:RestoreProcs()
 				-- Удаляем мусор
 				saved[itemID] = nil;
 			end
+		else
+			-- Older versions persisted equipment-swap timers as active procs.
+			saved[itemID] = nil;
 		end
 	end
 end

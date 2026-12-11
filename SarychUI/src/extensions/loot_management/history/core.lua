@@ -34,6 +34,19 @@ do
     end
     return LootHistoryDB
   end
+  function LootHistory_GetAutoOpen()
+    local value = Settings().autoOpenLootHistory
+    return value == true or value == 1 or value == "1"
+  end
+  function LootHistory_SetAutoOpen(enabled)
+    local value = enabled and "1" or "0"
+    Settings().autoOpenLootHistory = value
+    local control = InterfaceOptionsControlsPanelAutoOpenLootHistory
+    if control then
+      control.value = value
+      control:SetChecked(enabled and true or false)
+    end
+  end
   local f = CreateFrame('Frame')
   f:Hide()
   f:RegisterEvent("VARIABLES_LOADED")
@@ -54,10 +67,7 @@ do
     return Settings()[self.label]
   end
   button.SetValue = function(self, value)
-    local settings = Settings()
-    self.value = value
-    settings[self.label] = value
-    self:SetChecked(value == true or value == 1 or value == "1")
+    LootHistory_SetAutoOpen(value == true or value == 1 or value == "1")
   end
   button:SetScript('OnClick', function(self)
     local value = self:GetChecked() and "1" or "0"
@@ -73,8 +83,7 @@ do
   -- helpful function
   function GetInterfaceOptionsVarBool(control)
     if control == 'autoOpenLootHistory' then
-      local value = InterfaceOptionsControlsPanelAutoOpenLootHistory:GetValue()
-      return value == true or value == 1 or value == "1"
+      return LootHistory_GetAutoOpen()
     end
   end
 end

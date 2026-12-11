@@ -45,7 +45,7 @@ local ALT_ANNOUNCE_CHANNEL_VALUES = {
 local function AltAnnounceAnyEnabled()
 	if not SarychUI:IsAnnouncementsEnabled() then return false end
 	return isOn("enableAltCD") or isOn("enableAltUnitBars")
-		or isOn("enableAltAuras")
+		or isOn("enableAltAuras") or isOn("enableAltPartyAbilities")
 end
 
 local function MakeAltAnnounceChannelSelect(dbKey, name, desc, order, defaultMode)
@@ -131,6 +131,21 @@ altAnnounceBox = {
 									Refresh()
 								end,
 							},
+							enableAltPartyAbilities = {
+								type = "toggle",
+								name = "ui.announcements.party_abilities",
+								desc = "ui.announcements.party_abilities_desc",
+								order = 4,
+								width = "full",
+								suiHelpIcon = SarychUI.DOTA_ALT_HELP_ICON,
+								get = toggleGetter,
+								set = function(_, val)
+									local db = DB(); if not db then return end
+									db.enableAltPartyAbilities = val and 1 or 0
+									module:ApplyAltPartyAbilities()
+									Refresh()
+								end,
+							},
 							altAnnounceChannelHeader = {
 								type = "description",
 								name = "ui.text_97cd3359",
@@ -175,6 +190,7 @@ altAnnounceBox = {
 						},
 					},
 interruptAnnouncementBox = {
+						suiHeaderToggleKey = "enableInterruptAnnouncement",
 						type = "group",
 						name = "ui.text_6bb9579d",
 						order = 2,

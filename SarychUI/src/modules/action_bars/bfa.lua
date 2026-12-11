@@ -11,6 +11,7 @@ local PLAYER_BAR_X = 0
 local Framework = SarychUI.ActionBars
 
 local BFA = {
+	auxiliaryLayout = Framework.AuxiliaryLayouts.bottomRight,
 	active = false,
 	initialized = false,
 	hooksInstalled = false,
@@ -46,9 +47,6 @@ local function SetShown(region, shown)
 	if shown then region:Show() else region:Hide() end
 end
 
-local function IsPlayerInVehicle()
-	return UnitHasVehicleUI and UnitHasVehicleUI("player")
-end
 
 local function CreateArtwork(width, height, texture, drawLayer)
 	if not MainMenuBarArtFrame then return nil end
@@ -138,18 +136,7 @@ local function StyleAllHotkeys()
 end
 
 local function PositionPlayerMicroMenu()
-	if not CharacterMicroButton or not MainMenuBarBackpackButton then return false end
-	if InCombatLockdown() and CharacterMicroButton.IsProtected and CharacterMicroButton:IsProtected() then
-		return false
-	end
-	module:SetAuxiliaryLayoutPoint("micro", CharacterMicroButton,
-		"BOTTOMLEFT", MainMenuBarBackpackButton, "CENTER", -233, -62.9)
-	return true
-end
-
-local function GetRightTrayOffset()
-	local width = GetScreenWidth and GetScreenWidth() or (UIParent and UIParent:GetWidth()) or 1024
-	return (width / 2) - 6
+	return Framework:PositionAuxiliaryMicroMenu(module, BFA.auxiliaryLayout)
 end
 
 local function StyleStatusBars()
@@ -157,7 +144,8 @@ local function StyleStatusBars()
 
 	if MainMenuExpBar then
 		MainMenuExpBar:SetWidth(804)
-		MainMenuExpBar:SetHeight(9)
+		MainMenuExpBar:SetHeight(7)
+		if ExhaustionLevelFillBar then ExhaustionLevelFillBar:SetHeight(7) end
 		MainMenuExpBar:SetFrameStrata("LOW")
 		SetPoint(MainMenuExpBar, "CENTER", MainMenuBar, "CENTER", 0, 22)
 	end
@@ -226,7 +214,7 @@ local function StyleStatusBars()
 
 	local watchedFaction = GetWatchedFactionInfo and GetWatchedFactionInfo()
 	if watchedFaction and ReputationWatchStatusBar and ReputationWatchBar then
-		if UnitLevel("player") < MAX_PLAYER_LEVEL then
+		if UnitLevel("player") < MAX_PLAYER_LEVEL and not (IsXPUserDisabled and IsXPUserDisabled()) then
 			ReputationWatchStatusBar:SetHeight(8)
 			SetPoint(ReputationWatchBar, "BOTTOM", MainMenuBar, "TOP", -1, -3)
 			if ReputationWatchStatusBarText and ReputationWatchBarOverlayFrame then
@@ -241,7 +229,7 @@ local function StyleStatusBars()
 				end
 			end
 		else
-			ReputationWatchStatusBar:SetHeight(13)
+			ReputationWatchStatusBar:SetHeight(7)
 			ReputationWatchStatusBar:SetFrameStrata("LOW")
 			SetPoint(ReputationWatchBar, "TOP", MainMenuBar, "TOP", 0, 0)
 			if ReputationWatchStatusBarText and ReputationWatchBarOverlayFrame then
@@ -273,17 +261,19 @@ function BFA:ApplyAppearance()
 		end
 	end
 
-	local showMainArtwork = not db.hideActionBarBackgrounds
+	local showMainArtwork = not module:ResolveAppearanceSetting("hideActionBarBackgrounds", db.hideActionBarBackgrounds, db)
 	SetShown(self.artwork.left, showMainArtwork)
 	SetShown(self.artwork.middle, showMainArtwork)
 	SetShown(self.artwork.right, showMainArtwork)
 	SetShown(self.artwork.endcap, showMainArtwork)
-	SetShown(self.artwork.tray, not db.hideBagMicroMenuBackground)
+	local classicMicro = module:ResolveAppearanceSetting("microMenuStyle", db.microMenuStyle or "dragonflight", db) == "classic"
+	SetShown(self.artwork.tray, classicMicro
+		and not module:ResolveAppearanceSetting("hideBagMicroMenuBackground", db.hideBagMicroMenuBackground, db))
 
 	for _, texture in ipairs({ BonusActionBarTexture0, BonusActionBarTexture1 }) do
 		if texture then
 			SetTexture(texture, "bonus_action_bar.blp")
-			if db.hideActionBarBackgrounds then texture:Hide() else texture:Show() end
+			if showMainArtwork then texture:Show() else texture:Hide() end
 		end
 	end
 
@@ -295,10 +285,6 @@ function BFA:ApplyAppearance()
 	end
 end
 
-local function IsVehicleLayoutBlocked()
-	return Framework:VehicleLayoutBlocked()
-end
-
 function BFA:UpdatePetPositionValues()
 	Framework:UpdateNativePetPosition(self)
 end
@@ -308,20 +294,7 @@ function BFA:EnablePetVisibility()
 end
 
 function BFA:LayoutBagsAndMicroMenu()
-	if not self.active or InCombatLockdown() or IsVehicleLayoutBlocked() then return end
-	for _, bag in ipairs({ CharacterBag0Slot, CharacterBag1Slot, CharacterBag2Slot, CharacterBag3Slot }) do
-		if bag then bag:SetScale(0.95) end
-	end
-	module:SetAuxiliaryLayoutPoint("bags", MainMenuBarBackpackButton,
-		"BOTTOMRIGHT", MainMenuBar, "BOTTOM", GetRightTrayOffset(), 46)
-	if CharacterBag0Slot and MainMenuBarBackpackButton then
-		SetPoint(CharacterBag0Slot, module:GetBackpackSlotPoint(CharacterBag0Slot, "BOTTOMLEFT", "CENTER", -55.7, -20))
-	end
-	SetPoint(CharacterBag1Slot, "CENTER", CharacterBag0Slot, "CENTER", -33.5, 0)
-	SetPoint(CharacterBag2Slot, "CENTER", CharacterBag0Slot, "CENTER", -67, 0)
-	SetPoint(CharacterBag3Slot, "CENTER", CharacterBag0Slot, "CENTER", -101, 0)
-	PositionPlayerMicroMenu()
-
+	Framework:LayoutAuxiliary(module, self)
 end
 
 function BFA:ApplyPlayerLayout()
@@ -371,6 +344,7 @@ function BFA:ApplyPlayerLayout()
 
 	StyleStatusBars()
 	self:EnablePetVisibility()
+    module:LayoutPresetSidePanels(self)
 	self:UpdatePetPositionValues()
 	if PetActionBarFrame and (self.petDriverRegistered or PetActionBarFrame:IsShown()) and PETACTIONBAR_YPOS
 		and PetActionBarFrame.mode ~= "show" and PetActionBarFrame.mode ~= "hide" then
@@ -417,6 +391,7 @@ end
 
 function BFA:Disable()
 	if InCombatLockdown() then return end
+    module:RestorePresetSidePanels(self)
 	self.active = false
 	Framework:DisablePet(self)
 	if PetActionBar_UpdatePositionValues then PetActionBar_UpdatePositionValues() end

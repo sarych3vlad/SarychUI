@@ -27,9 +27,10 @@ local module = getModule()
 -- a visible child holder for mouse bounds.
 local function SidePanelMouseFrame(frame)
     local style = SarychUI.ActionBars and SarychUI.ActionBars:GetActiveStyle(module)
-    if frame == MultiBarRight and style and style.rightHolder then
+    if frame == MultiBarRight and style and style.rightHolder and style.rightHolder:IsShown() then
         return style.rightHolder
     end
+    if frame == MultiBarLeft and style and style.leftHolder and style.leftHolder:IsShown() then return style.leftHolder end
     return frame
 end
 
@@ -67,6 +68,7 @@ function module:ApplyClassicXpGeometry()
     if not classicXpOriginal then
         classicXpOriginal = {
             bar = SaveGeometry(MainMenuExpBar),
+            reputationHeight = ReputationWatchStatusBar and ReputationWatchStatusBar:GetHeight(),
             textures = {},
             exhaustion = SaveGeometry(ExhaustionLevelFillBar),
         }
@@ -75,8 +77,15 @@ function module:ApplyClassicXpGeometry()
         end
     end
 
-    MainMenuExpBar:SetHeight(11)
-    if ExhaustionLevelFillBar then ExhaustionLevelFillBar:SetHeight(11) end
+    -- Reputation replacing XP uses an inset fill below its border. The separate strip
+    -- above an available XP bar retains Blizzard's compact 8px height.
+    if ReputationWatchStatusBar then
+        local hasXP = UnitLevel("player") < MAX_PLAYER_LEVEL
+            and not (IsXPUserDisabled and IsXPUserDisabled())
+        ReputationWatchStatusBar:SetHeight(hasXP and 8 or 9)
+    end
+    MainMenuExpBar:SetHeight(9)
+    if ExhaustionLevelFillBar then ExhaustionLevelFillBar:SetHeight(9) end
     local offsets = { -384, -128, 128, 384 }
     for index = 0, 3 do
         local texture = _G["MainMenuXPBarTexture" .. index]
@@ -90,6 +99,9 @@ end
 
 function module:RestoreClassicXpGeometry()
     if not classicXpOriginal then return end
+    if ReputationWatchStatusBar and classicXpOriginal.reputationHeight then
+        ReputationWatchStatusBar:SetHeight(classicXpOriginal.reputationHeight)
+    end
     RestoreGeometry(MainMenuExpBar, classicXpOriginal.bar)
     RestoreGeometry(ExhaustionLevelFillBar, classicXpOriginal.exhaustion)
     for index = 0, 3 do
@@ -123,6 +135,7 @@ GetSetting = function(key, default)
     end
     
     local v = currentDb[key]
+    if module.ResolveAppearanceSetting then v = module:ResolveAppearanceSetting(key, v, currentDb) end
     if v == nil then
         return default
     end
@@ -264,6 +277,26 @@ local isUpdatingBarsLayout = false
 local repGainSuppressUntil = 0
 local watchedFactionSnapshot = nil
 
+function module:StopAppearanceSectionAnimation(section)
+    if section == "experience" then
+        if xpBarAnimationFrame then
+            xpBarAnimationFrame:SetScript("OnUpdate", nil)
+            xpBarAnimationFrame:Hide()
+        end
+        isXPBarAnimating, xpBarFadeState, xpBarFadeStartTime, xpBarLastUpdateTime = false, nil, nil, nil
+        self:SetExpBarAlpha(1)
+    elseif section == "reputation" then
+        if repBarAnimationFrame then
+            repBarAnimationFrame:SetScript("OnUpdate", nil)
+            repBarAnimationFrame:Hide()
+        end
+        isRepBarAnimating, isRepBarTemporarilyVisible = false, false
+        repBarFadeState, repBarFadeStartTime, lastRepTriggerTime = nil, nil, 0
+        repGainSuppressUntil = 0
+        self:SetRepBarAlpha(1)
+    end
+end
+
 local function GetWatchedFactionSnapshot()
     local name, standing, min, max, value = GetWatchedFactionInfo()
     if not name then
@@ -388,8 +421,50 @@ function module:ShouldConfigureBlizzardBars()
     return false
 end
 
+-- Native layout can move protected pet/action bars even when only XP/rep
+-- appearance triggered the request. Coalesce requests until combat and the
+-- vehicle slide finish; never replay UIParent layout from an addon combat hook.
+local deferredBarsLayout
+function module:CancelDeferredBarsLayout()
+    if not deferredBarsLayout then return end
+    deferredBarsLayout:Hide()
+    deferredBarsLayout:UnregisterAllEvents()
+end
+
+local function NativeBarsLayoutBlocked()
+    return (InCombatLockdown and InCombatLockdown())
+        or (SarychUI.ActionBars and SarychUI.ActionBars.VehicleLayoutBlocked
+            and SarychUI.ActionBars:VehicleLayoutBlocked())
+end
+
+local function DeferBarsLayoutIfBlocked()
+    if not NativeBarsLayoutBlocked() then
+        module:CancelDeferredBarsLayout()
+        return false
+    end
+    if not deferredBarsLayout then
+        deferredBarsLayout = CreateFrame("Frame")
+        deferredBarsLayout:SetScript("OnEvent", function(self) self:Show() end)
+        local elapsedSinceCheck = 0
+        deferredBarsLayout:SetScript("OnUpdate", function(self, elapsed)
+            if InCombatLockdown and InCombatLockdown() then self:Hide(); return end
+            elapsedSinceCheck = elapsedSinceCheck + elapsed
+            if elapsedSinceCheck < 0.1 then return end
+            elapsedSinceCheck = 0
+            if NativeBarsLayoutBlocked() then return end
+            module:CancelDeferredBarsLayout()
+            if GetSetting("enabled", false) then module:UpdateBarsLayout("deferred native layout") end
+        end)
+    end
+    deferredBarsLayout:RegisterEvent("PLAYER_REGEN_ENABLED")
+    if InCombatLockdown and InCombatLockdown() then deferredBarsLayout:Hide()
+    else deferredBarsLayout:Show() end
+    return true
+end
+
 -- Hide bars per SarychUI settings and reposition without ReputationWatchBar_Update
 function module:ApplyCollapsedBarsLayout(reason)
+    if DeferBarsLayoutIfBlocked() then return end
     BarsDebug("ApplyCollapsedBarsLayout reason:", reason or "unknown")
     LogBarsState("before collapsed layout")
     
@@ -435,6 +510,7 @@ end
 
 -- Re-apply SarychUI hide/alpha after Blizzard repositioned bars
 function module:ApplyBarsVisualStateAfterLayout()
+    if DeferBarsLayoutIfBlocked() then return end
     self:ApplyClassicXpGeometry()
     if isXPBarAnimating then
         return
@@ -489,6 +565,7 @@ end
 
 -- Refresh Blizzard bar anchors and managed frame positions
 function module:UpdateBarsLayout(reason)
+    if DeferBarsLayoutIfBlocked() then return end
     if isUpdatingBarsLayout then
         BarsDebug("UpdateBarsLayout skipped: reentrant", reason or "unknown")
         return
@@ -587,6 +664,13 @@ end
 -- Initialize visual system
 function module:InitializeVisualSystem()
     BarsDebug("module loaded, initializing bar visual system")
+
+    -- A profile change may disable sections while the previous profile is fading.
+    self:StopAppearanceSectionAnimation("experience")
+    self:StopAppearanceSectionAnimation("reputation")
+    self:ResetSidePanelAnimation()
+    if MainMenuBarPageNumber and UIFrameFadeRemoveFrame then UIFrameFadeRemoveFrame(MainMenuBarPageNumber) end
+    if SarychUI.CombatAnimations then SarychUI.CombatAnimations:ResetAnimationFlag("pageNumbers") end
     
     HookBlizzardReputationBarUpdate()
     self:ApplyClassicXpGeometry()
@@ -660,14 +744,6 @@ local function GetBarRegions(bar)
 end
 
 -- Функция для очистки кэша регионов (вызывать при необходимости обновления)
-local function ClearBarRegionsCache(bar)
-    if bar then
-        barRegionsCache[bar] = nil
-    else
-        -- Очистить весь кэш
-        wipe(barRegionsCache)
-    end
-end
 
 -- Apply gryphons settings (from sarMainMenuBar/panelVisual.lua)
 local function ApplyGryphonsSettings()
@@ -916,6 +992,7 @@ local function ApplyButtonBorderAlpha()
         end
     end
     Paint(_G["MainMenuBarBackpackButton"])
+	for _, button in ipairs(SarychUI.ActionBars and SarychUI.ActionBars.extraButtons or {}) do Paint(button) end
 	for i = 0, 3 do Paint(_G["CharacterBag" .. i .. "Slot"]) end
 
     for i = 1, 10 do
@@ -1352,26 +1429,69 @@ ApplyMicroMenuStyle = function()
 		ApplyMicroMenuAlpha()
 	end
 	applyingMicroMenu = false
+    local drag = SarychUI.DragMode
+    if drag and drag.RefreshDragOverlay then
+        drag:RefreshDragOverlay("ActionBarMicroMenu")
+        drag:RefreshDragOverlay("FreePanel_micro")
+    end
 end
 
 -- Apply micro menu alpha
 local microMenuHovered = false
+local microMenuAltVisible = false
 local bagsHovered = false
+local bagsAltVisible = false
+local hoverFades = setmetatable({}, { __mode = "k" })
+local microAlphaOriginal = setmetatable({}, { __mode = "k" })
 
-ApplyMicroMenuAlpha = function()
-    local microMenuAlphaEnabled = GetSetting('microMenuAlphaEnabled', false)
+-- Use the same native fade manager as the minimap; reverse from the current
+-- opacity and keep ordinary texture refreshes from restarting an active fade.
+local function SetHoverAlpha(region, alpha, duration)
+    local fade = hoverFades[region]
+    if duration == nil and fade and fade.target == alpha
+        and UIFrameIsFading and UIFrameIsFading(fade) then return end
+    if fade and UIFrameFadeRemoveFrame then UIFrameFadeRemoveFrame(fade) end
+    hoverFades[region] = nil
+    local from = region:GetAlpha()
+    if duration and duration > 0 and math.abs(from - alpha) > 0.001 and UIFrameFadeIn and UIFrameFadeOut then
+        -- UIFrameFade calls Show() and writes fadeInfo. A proxy prevents it
+        -- from showing hidden button states or writing on protected buttons.
+        fade = { target = alpha, SetAlpha = function(_, value) region:SetAlpha(value) end,
+            Show = function() end }
+        hoverFades[region] = fade
+        if alpha > from then UIFrameFadeIn(fade, duration, from, alpha)
+        else UIFrameFadeOut(fade, duration, from, alpha) end
+    elseif math.abs(from - alpha) > 0.001 then
+        region:SetAlpha(alpha)
+    end
+end
+
+ApplyMicroMenuAlpha = function(animate)
+    local microMenuAlphaEnabled = GetSetting('enabled', false) and GetSetting('microMenuAlphaEnabled', false)
     local microMenuAlpha = GetSetting('microMenuAlpha', 0.95)
-    local a = microMenuHovered and 1 or (microMenuAlphaEnabled and (microMenuAlpha or 0.95) or 1)
+    local hoverEnabled = microMenuAlphaEnabled and GetSetting('microMenuShowOnMouseover', false)
+        and GetSetting('microMenuShown', true) ~= false
+    local altVisible = microMenuAlphaEnabled and GetSetting('microMenuShowOnAlt', false)
+        and GetSetting('microMenuShown', true) ~= false
+        and SarychUI.AltMode and SarychUI.AltMode:IsAltPressed()
+    local a = (altVisible or (hoverEnabled and microMenuHovered)) and 1 or (microMenuAlphaEnabled and (microMenuAlpha or 0.95) or 1)
+    local duration = 0
+    if hoverEnabled then duration = animate == true and math.max(0, math.min(2, tonumber(GetSetting('microMenuHoverFadeTime', 0.2)) or 0.2)) or nil end
+    if altVisible or microMenuAltVisible then duration = 0 end
+    microMenuAltVisible = altVisible
+    local visibility = _G.SarychUI_BarVisibility
+    if visibility and visibility.IsGroupHidden and visibility.IsGroupHidden("micro") then
+        a, duration = 0, 0
+    end
 
     local seen = {}
     local function Paint(button)
         if not button or seen[button] then return end
         seen[button] = true
-        for _, tex in ipairs({button:GetNormalTexture(), button:GetPushedTexture(), button:GetHighlightTexture(), button:GetDisabledTexture()}) do
-            if tex then
-                tex:SetAlpha(a)
-            end
-        end
+        if microAlphaOriginal[button] == nil then microAlphaOriginal[button] = button:GetAlpha() end
+        -- Fade the whole button so the portrait, faction emblem and latency
+        -- indicator inherit it. Native pressed/disabled texture alpha stays intact.
+        SetHoverAlpha(button, a, duration)
     end
 
     for _, entry in ipairs(MICRO_MENU_BUTTONS) do
@@ -1388,6 +1508,13 @@ ApplyMicroMenuAlpha = function()
     end
 end
 
+function module:RestoreMicroMenuAlpha()
+    for button, alpha in pairs(microAlphaOriginal) do
+        SetHoverAlpha(button, alpha, 0)
+        microAlphaOriginal[button] = nil
+    end
+end
+
 local BAG_ALPHA_BUTTONS = {
     "MainMenuBarBackpackButton",
     "CharacterBag0Slot",
@@ -1399,19 +1526,28 @@ local BAG_ALPHA_BUTTONS = {
 
 local bagAlphaHooked
 
-local function ApplyBagAlpha()
+local function ApplyBagAlpha(animate)
     local bagAlphaEnabled = GetSetting("bagAlphaEnabled", false)
     local bagAlpha = GetSetting("bagAlpha", 0.95)
-    local a = bagsHovered and 1 or (bagAlphaEnabled and (bagAlpha or 0.95) or 1)
+    local hoverEnabled = bagAlphaEnabled and GetSetting('bagShowOnMouseover', false)
+        and GetSetting('bagsShown', true) ~= false
+    local altVisible = bagAlphaEnabled and GetSetting('bagShowOnAlt', false)
+        and SarychUI.AltMode and SarychUI.AltMode:IsAltPressed()
+    local a = (altVisible or (hoverEnabled and bagsHovered)) and 1 or (bagAlphaEnabled and (bagAlpha or 0.95) or 1)
+    local duration = 0
+    if hoverEnabled then duration = animate == true and math.max(0, math.min(2, tonumber(GetSetting('bagHoverFadeTime', 0.2)) or 0.2)) or nil end
+    if altVisible or bagsAltVisible then duration = 0 end
+    bagsAltVisible = altVisible
 	local visibility = _G.SarychUI_BarVisibility
 	if visibility and visibility.IsGroupHidden and visibility.IsGroupHidden("bags") then
 		a = 0
+		duration = 0
 	end
 
     for i = 1, #BAG_ALPHA_BUTTONS do
         local button = _G[BAG_ALPHA_BUTTONS[i]]
         if button and button.SetAlpha then
-            button:SetAlpha(a)
+            SetHoverAlpha(button, a, duration)
         end
     end
 
@@ -1429,11 +1565,23 @@ local function CursorOverButton(button, x, y)
     if not button or not button.IsVisible or not button:IsVisible() then
         return false
     end
-    if button.IsMouseOver then
-        return button:IsMouseOver()
+    if button.IsMouseOver and button:IsMouseOver() then return true end
+    -- Some disabled/covered native micro buttons do not report a mouse hit.
+    -- Reveal the group by visible geometry too; this does not enable clicks.
+    local left, bottom, width, height
+    if button.GetRect then
+        left, bottom, width, height = button:GetRect()
+    elseif button.GetLeft and button.GetBottom and button.GetWidth and button.GetHeight then
+        left, bottom = button:GetLeft(), button:GetBottom()
+        width, height = button:GetWidth(), button:GetHeight()
     end
-    if not button.GetRect then return false end
-    local left, bottom, width, height = button:GetRect()
+    -- Cursor coordinates above are in UIParent units; GetRect uses the
+    -- button's own effective scale, which can change after layout/zoning.
+    if left and bottom and width and height and button.GetEffectiveScale then
+        local parentScale = UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or UIParent:GetScale()
+        local ratio = button:GetEffectiveScale() / parentScale
+        left, bottom, width, height = left * ratio, bottom * ratio, width * ratio, height * ratio
+    end
     return left and bottom and width and height
         and x >= left and x <= left + width and y >= bottom and y <= bottom + height
 end
@@ -1485,10 +1633,11 @@ function module:UpdateTransparencyHover()
             end
         end
     end
-    if overMicro ~= microMenuHovered then
-        microMenuHovered = overMicro
-        ApplyMicroMenuAlpha()
-    end
+    local microChanged = overMicro ~= microMenuHovered
+    microMenuHovered = overMicro
+    -- Native enable/disable and other UI refreshes can rewrite alpha while
+    -- the pointer stays still. Reconcile it without restarting an active fade.
+    if watchMicro or microChanged then ApplyMicroMenuAlpha(microChanged and true or nil) end
 
     local overBags = false
     if watchBags then
@@ -1496,16 +1645,21 @@ function module:UpdateTransparencyHover()
             if CursorOverButton(_G[name], x, y) then overBags = true; break end
         end
     end
-    if overBags ~= bagsHovered then
-        bagsHovered = overBags
-        ApplyBagAlpha()
-    end
+    local bagsChanged = overBags ~= bagsHovered
+    bagsHovered = overBags
+    if watchBags or bagsChanged then ApplyBagAlpha(bagsChanged and true or nil) end
 end
 
 function module:StopTransparencyHover()
     if self.transparencyHoverFrame then self.transparencyHoverFrame:Hide() end
     microMenuHovered = false
+    microMenuAltVisible = false
     bagsHovered = false
+    bagsAltVisible = false
+    for region, fade in pairs(hoverFades) do
+        if UIFrameFadeRemoveFrame then UIFrameFadeRemoveFrame(fade) end
+        hoverFades[region] = nil
+    end
 end
 
 -- Apply experience bar settings
@@ -1588,38 +1742,19 @@ end
 
 -- Apply side panels settings
 local function ApplySidePanelsSettings()
-    local hideSidePanels = GetSetting('hideSidePanels', false)
-    
-    if not hideSidePanels then
-        -- Если скрытие отключено - показываем панели
-        if MultiBarRight then
-            MultiBarRight:SetAlpha(1)
-            SidePanelMouseFrame(MultiBarRight):EnableMouse(true)
-        end
-        if MultiBarLeft then
-            MultiBarLeft:SetAlpha(1)
-            MultiBarLeft:EnableMouse(true)
-        end
-    else
-        -- Если скрытие включено - скрываем по умолчанию
-        if MultiBarRight then
-            MultiBarRight:SetAlpha(0)
-        end
-        if MultiBarLeft then
-            MultiBarLeft:SetAlpha(0)
-        end
-    end
+    module:UpdateSidePanels()
 end
 
 -- Show elements on Alt key press
 function module:ShowElementsOnAlt()
     BarsDebug("ALT pressed, showing bar elements")
+    ApplyMicroMenuAlpha(false)
+    ApplyBagAlpha(false)
     
     local showHotkeysOnAlt = GetSetting('showHotkeysOnAlt', false)
     local showPageNumbersOnAlt = GetSetting('showPageNumbersOnAlt', false)
     local showExperienceBarOnAlt = GetSetting('showExperienceBarOnAlt', false)
     local showReputationBarOnAlt = GetSetting('showReputationBarOnAlt', false)
-    local showSidePanelsOnAlt = GetSetting('showSidePanelsOnAlt', false)
     
     -- Hotkey visibility is owned exclusively by the Text panel.
     if showHotkeysOnAlt then
@@ -1656,20 +1791,15 @@ function module:ShowElementsOnAlt()
         end
     end
     
-    -- Show side panels (только вне боя)
-    if showSidePanelsOnAlt then
-        if MultiBarRight then
-            MultiBarRight:SetAlpha(1)
-        end
-        if MultiBarLeft then
-            MultiBarLeft:SetAlpha(1)
-        end
-    end
+    module:UpdateSidePanelVisibility(0, true)
+
 end
 
 -- Hide elements when Alt key is released
 function module:HideElementsOnAltRelease()
     BarsDebug("ALT released, hiding bar elements")
+    ApplyMicroMenuAlpha(false)
+    ApplyBagAlpha(false)
     
     -- Используем функции Hide*, которые содержат правильную логику приоритета боя
     if module.UpdateAllHotkeys then
@@ -1685,44 +1815,7 @@ function module:HideElementsOnAltRelease()
         module:UpdateBarsLayout("ALT release")
     end
     
-    -- Hide side panels (only if mouse is not over them)
-    local hideSidePanels = GetSetting('hideSidePanels', false)
-    if hideSidePanels then
-        -- Check if mouse is over panels - if so, don't hide them
-        local mouseOverPanels = false
-        
-        -- Проверяем позицию мыши в реальном времени
-        local mouseX, mouseY = GetCursorPosition()
-        local uiScale = UIParent:GetScale()
-        mouseX = mouseX / uiScale
-        mouseY = mouseY / uiScale
-        
-        -- Проверяем MultiBarRight
-        if MultiBarRight and MultiBarRight:IsVisible() then
-            local left, bottom, width, height = SidePanelMouseFrame(MultiBarRight):GetRect()
-            if mouseX >= left and mouseX <= left + width and mouseY >= bottom and mouseY <= bottom + height then
-                mouseOverPanels = true
-            end
-        end
-        
-        -- Проверяем MultiBarLeft
-        if MultiBarLeft and MultiBarLeft:IsVisible() then
-            local left, bottom, width, height = MultiBarLeft:GetRect()
-            if mouseX >= left and mouseX <= left + width and mouseY >= bottom and mouseY <= bottom + height then
-                mouseOverPanels = true
-            end
-        end
-        
-        -- Скрываем панели только если мышь не на них
-        if not mouseOverPanels then
-            if MultiBarRight then
-                MultiBarRight:SetAlpha(0)
-            end
-            if MultiBarLeft then
-                MultiBarLeft:SetAlpha(0)
-            end
-        end
-    end
+    module:UpdateSidePanelVisibility(0, true)
 end
 
 -- Page Numbers Functions
@@ -2393,368 +2486,106 @@ function module:UpdateReputationBar()
     end
 end
 
--- Side Panels Functions
-function module:ShowSidePanels()
-    local hideSidePanels = GetSetting('hideSidePanels', false)
-    local showSidePanelsOnAlt = GetSetting('showSidePanelsOnAlt', false)
-    
-    if not hideSidePanels then
-        -- Если скрытие отключено - показываем панели
-        if MultiBarRight then
-            MultiBarRight:SetAlpha(1)
-            SidePanelMouseFrame(MultiBarRight):EnableMouse(true)
-        end
-        if MultiBarLeft then
-            MultiBarLeft:SetAlpha(1)
-            MultiBarLeft:EnableMouse(true)
-        end
-        return
-    end
-    
-    -- Показываем панели только если:
-    -- 1. "Скрыть боковые панели" включено И
-	-- 2. нажат Alt И включена опция "Показывать при нажатии Alt"
-    local isInCombat = UnitAffectingCombat("player")
-    local isAltPressed = SarychUI.AltMode and SarychUI.AltMode:IsAltPressed()
-	if hideSidePanels and isAltPressed and showSidePanelsOnAlt then
-        if MultiBarRight then
-            MultiBarRight:SetAlpha(1)
-        end
-        if MultiBarLeft then
-            MultiBarLeft:SetAlpha(1)
+-- Side-panel hover and Alt share the native bars and the existing timer lifecycle.
+local sidePanelFade = {elapsed=0, active=false, from={}}
+local sidePanelHovered, sidePanelAlt = false, false
+
+local function SidePanelsHovered()
+    local x, y = GetCursorPosition()
+    local left, bottom, top
+    -- One continuous hover area includes the gap between visible columns and
+    -- the strip up to the screen edge. Compare physical cursor coordinates so
+    -- UI and frame scaling cannot introduce gaps; no mouse-catching overlay.
+    for _, bar in pairs({right=MultiBarRight, left=MultiBarLeft}) do
+        local frame = SidePanelMouseFrame(bar)
+        if bar:IsVisible() and frame:IsVisible() then
+            local l, b, width, height = frame:GetRect()
+            local scale = frame:GetEffectiveScale()
+            if l and b and width and height and scale > 0 then
+                local t = (b + height) * scale
+                l, b = l * scale, b * scale
+                left = left and math.min(left, l) or l
+                bottom = bottom and math.min(bottom, b) or b
+                top = top and math.max(top, t) or t
+            end
         end
     end
+    return left ~= nil and x >= left and x <= UIParent:GetRight() * UIParent:GetEffectiveScale()
+        and y >= bottom and y <= top
 end
 
-function module:HideSidePanels()
-    local hideSidePanels = GetSetting('hideSidePanels', false)
-    local showSidePanelsOnAlt = GetSetting('showSidePanelsOnAlt', false)
-    
-    if not hideSidePanels then
-        -- Если скрытие отключено - показываем панели
-        if MultiBarRight then
-            MultiBarRight:SetAlpha(1)
-            SidePanelMouseFrame(MultiBarRight):EnableMouse(true)
+function module:ResetSidePanelAnimation()
+    sidePanelFade = {elapsed=0, active=false, from={}}
+    sidePanelHovered, sidePanelAlt = false, false
+end
+
+function module:UpdateSidePanelVisibility(elapsed, immediate, hovered)
+    local hidden = GetSetting('hideSidePanels', false)
+    local hoverEnabled = GetSetting('sidePanelsShowOnMouseover', true)
+    if hovered == nil then hovered = hidden and hoverEnabled and SidePanelsHovered() end
+    sidePanelHovered = hidden and hoverEnabled and hovered
+    local alt = hidden and GetSetting('showSidePanelsOnAlt', false)
+        and SarychUI.AltMode and SarychUI.AltMode:IsAltPressed()
+    local instant = immediate or alt or sidePanelAlt or not hidden or not hoverEnabled
+    sidePanelAlt = alt
+    local target = (not hidden or sidePanelHovered or alt) and 1 or 0
+    local duration = math.max(0, tonumber(GetSetting('sidePanelsHoverFadeTime', 0.04)) or 0.04)
+    if sidePanelFade.target ~= target or instant then
+        sidePanelFade.target, sidePanelFade.elapsed = target, 0
+        for key, bar in pairs({right=MultiBarRight, left=MultiBarLeft}) do
+            sidePanelFade.from[key] = instant and target or bar:GetAlpha()
         end
-        if MultiBarLeft then
-            MultiBarLeft:SetAlpha(1)
-            MultiBarLeft:EnableMouse(true)
-        end
-        return
     end
-    
-	-- Если нажат Alt и включена опция показа при Alt - не скрываем
-	if SarychUI.AltMode and SarychUI.AltMode:IsAltPressed() and showSidePanelsOnAlt then
-        return
+    sidePanelFade.elapsed = sidePanelFade.elapsed + (elapsed or 0)
+    local progress = (instant or duration == 0) and 1 or math.min(1, sidePanelFade.elapsed / duration)
+    for key, bar in pairs({right=MultiBarRight, left=MultiBarLeft}) do
+        local from = sidePanelFade.from[key] or bar:GetAlpha()
+        bar:SetAlpha(from + (target - from) * progress)
     end
-    
-    -- Скрываем панели
-    if MultiBarRight then
-        MultiBarRight:SetAlpha(0)
-    end
-    if MultiBarLeft then
-        MultiBarLeft:SetAlpha(0)
-    end
+    sidePanelFade.active = progress < 1
 end
 
 function module:UpdateSidePanels()
-    local hideSidePanels = GetSetting('hideSidePanels', false)
-    
-    if not hideSidePanels then
-        -- Если скрытие отключено - показываем панели
-        if MultiBarRight then
-            MultiBarRight:SetAlpha(1)
-            SidePanelMouseFrame(MultiBarRight):EnableMouse(true)
-        end
-        if MultiBarLeft then
-            MultiBarLeft:SetAlpha(1)
-            MultiBarLeft:EnableMouse(true)
-        end
-    else
-        -- Если скрытие включено - скрываем по умолчанию
-        if MultiBarRight then
-            MultiBarRight:SetAlpha(0)
-        end
-        if MultiBarLeft then
-            MultiBarLeft:SetAlpha(0)
-        end
-    end
+    self:ResetSidePanelAnimation()
+    self:UpdateSidePanelVisibility(0, true)
 end
 
--- Variables for mouse and panel control (from original) - EXACT COPY
-local isMouseOverPanels = false -- Флаг для отслеживания наведения мыши на панели
-local mouseLeaveTimer = 0 -- Таймер для задержки скрытия панелей
-local isPanelsFading = false -- Флаг для отслеживания анимации исчезновения панелей
-local panelsFadeTimer = 0 -- Таймер для анимации исчезновения панелей
-local MOUSE_LEAVE_DELAY = 0.04 -- Задержка в секундах перед скрытием
-local PANELS_FADE_DURATION = 0.04 -- Время плавного исчезновения панелей
-local isFadingOutAfterCombat = false -- Флаг для откладывания операций с панелями при выходе из боя
+function module:ShowSidePanels() self:UpdateSidePanelVisibility(0, true) end
+function module:HideSidePanels() self:UpdateSidePanelVisibility(0, true) end
+function module:SetPanelsVisibility(show) self:UpdateSidePanelVisibility(0, true, show) end
+function module:HandleMouseOverPanels(show) self:UpdateSidePanelVisibility(0, false, show) end
 
--- Animation control now handled by SarychUI.CombatAnimations
-
--- Set panels visibility (from original) - EXACT COPY
-function module:SetPanelsVisibility(show)
-    local hideSidePanels = GetSetting('hideSidePanels', false)
-    
-    -- Если скрытие отключено - принудительно показываем панели и сбрасываем флаги мыши
-    if not hideSidePanels then
-        show = true
-        isMouseOverPanels = false
-        mouseLeaveTimer = 0
-        isPanelsFading = false
-        panelsFadeTimer = 0
-    -- Если мышь наведена ИЛИ таймер еще идет - принудительно показываем
-    elseif isMouseOverPanels or mouseLeaveTimer > 0 then
-        show = true
-    end
-    
-    -- Не подавляем конечное состояние debounce'ом: fade короче 0.1 секунды,
-    -- поэтому такой ранний выход оставлял панели на промежуточной alpha.
-
-    -- Оптимизация: откладываем операции с панелями если идет выход из боя
-    if isFadingOutAfterCombat then
-        SuiTimer.After(0.1, function()
-            module:SetPanelsVisibility(show)
-        end)
-        return
-    end
-    
-    -- Управляем видимостью и взаимодействием с панелями
-    if MultiBarRight then
-        if show then
-            MultiBarRight:SetAlpha(1)
-            SidePanelMouseFrame(MultiBarRight):EnableMouse(true)
-            -- Оптимизация: обновляем только видимые кнопки
-            for i = 1, 12 do
-                local button = _G["MultiBarRightButton" .. i]
-                if button and button:IsVisible() then
-                    button:EnableMouse(true)
-                end
-            end
-        else
-            MultiBarRight:SetAlpha(0)
-            -- НЕ отключаем EnableMouse - оставляем возможность взаимодействия
-            -- Оптимизация: обновляем только видимые кнопки
-            for i = 1, 12 do
-                local button = _G["MultiBarRightButton" .. i]
-                if button and button:IsVisible() then
-                    -- НЕ отключаем EnableMouse для кнопок
-                end
-            end
-        end
-    end
-    
-    if MultiBarLeft then
-        if show then
-            MultiBarLeft:SetAlpha(1)
-            MultiBarLeft:EnableMouse(true)
-            -- Оптимизация: обновляем только видимые кнопки
-            for i = 1, 12 do
-                local button = _G["MultiBarLeftButton" .. i]
-                if button and button:IsVisible() then
-                    button:EnableMouse(true)
-                end
-            end
-        else
-            MultiBarLeft:SetAlpha(0)
-            -- НЕ отключаем EnableMouse - оставляем возможность взаимодействия
-            -- Оптимизация: обновляем только видимые кнопки
-            for i = 1, 12 do
-                local button = _G["MultiBarLeftButton" .. i]
-                if button and button:IsVisible() then
-                    -- НЕ отключаем EnableMouse для кнопок
-                end
-            end
-        end
-    end
-end
-
--- Handle mouse over panels (from original) - EXACT COPY
-function module:HandleMouseOverPanels(show)
-    -- Проверяем, включена ли настройка скрытия панелей
-    local hideSidePanels = GetSetting('hideSidePanels', false)
-    
-    -- Если скрытие отключено - панели всегда видимы, не обрабатываем мышь
-    if not hideSidePanels then
-        return
-    end
-    
-    isMouseOverPanels = show
-    
-    if show then
-        -- Сбрасываем таймеры и показываем панели при наведении мыши
-        mouseLeaveTimer = 0
-        isPanelsFading = false
-        panelsFadeTimer = 0
-        module:SetPanelsVisibility(true)
-    else
-        -- Запускаем таймер для задержки скрытия панелей
-        mouseLeaveTimer = MOUSE_LEAVE_DELAY
-    end
-end
-
--- Setup panel mouse handlers (from original) - EXACT COPY
 function module:SetupPanelMouseHandlers()
-    -- Enable() может вызываться повторно: без этой защиты каждый раз создавался
-    -- новый трекер и ещё один повторяющийся таймер на 20 Гц.
-    if module.mouseTrackerTimer or module.__sarMouseTracker then return end
-
-    -- Создаем глобальный трекер мыши для панелей
-    local mouseTracker = CreateFrame("Frame", "PanelMouseTracker", UIParent)
-    module.__sarMouseTracker = mouseTracker
-    local isMouseOverAnyPanel = false
-    local lastMouseCheck = 0
-    
+    if self.mouseTrackerTimer or self.__sarMouseTracker then return end
+    local tracker = CreateFrame("Frame", "PanelMouseTracker", UIParent)
+    self.__sarMouseTracker = tracker
     local function CheckMouseOverPanels()
-        -- Проверяем, включена ли настройка скрытия панелей
-        local hideSidePanels = GetSetting('hideSidePanels', false)
-        if not hideSidePanels then
-            return -- Если скрытие отключено, не проверяем наведение мыши
-        end
-        
-        local mouseX, mouseY = GetCursorPosition()
-        local uiScale = UIParent:GetScale()
-        mouseX = mouseX / uiScale
-        mouseY = mouseY / uiScale
-        
-        local overAnyPanel = false
-        
-        -- Проверяем MultiBarRight
-        if MultiBarRight and MultiBarRight:IsVisible() then
-            local left, bottom, width, height = SidePanelMouseFrame(MultiBarRight):GetRect()
-            if mouseX >= left and mouseX <= left + width and mouseY >= bottom and mouseY <= bottom + height then
-                overAnyPanel = true
-            end
-        end
-        
-        -- Проверяем MultiBarLeft
-        if MultiBarLeft and MultiBarLeft:IsVisible() then
-            local left, bottom, width, height = MultiBarLeft:GetRect()
-            if mouseX >= left and mouseX <= left + width and mouseY >= bottom and mouseY <= bottom + height then
-                overAnyPanel = true
-            end
-        end
-        
-        -- Обновляем состояние только при изменении
-        if overAnyPanel ~= isMouseOverAnyPanel then
-            isMouseOverAnyPanel = overAnyPanel
-            module:HandleMouseOverPanels(overAnyPanel)
-        end
+        if not GetSetting('hideSidePanels', false) or not GetSetting('sidePanelsShowOnMouseover', true) then return end
+        local hovered = SidePanelsHovered()
+        if hovered ~= sidePanelHovered then module:HandleMouseOverPanels(hovered) end
     end
-    
-    -- Используем AceTimer вместо OnUpdate для снижения нагрузки (оптимизация производительности)
-    -- Проверяем каждые 0.05 секунды вместо каждого кадра
     if AceTimer then
-        module.mouseTrackerTimer = AceTimer:ScheduleRepeatingTimer(CheckMouseOverPanels, 0.05)
+        self.mouseTrackerTimer = AceTimer:ScheduleRepeatingTimer(CheckMouseOverPanels, 0.05)
     else
-        -- Fallback на OnUpdate, если AceTimer недоступен
-        mouseTracker:SetScript("OnUpdate", function(self, elapsed)
-            lastMouseCheck = lastMouseCheck + elapsed
-            if lastMouseCheck > 0.05 then
-                lastMouseCheck = 0
-                CheckMouseOverPanels()
-            end
+        local elapsedTotal = 0
+        tracker:SetScript("OnUpdate", function(_, elapsed)
+            elapsedTotal = elapsedTotal + elapsed
+            if elapsedTotal >= 0.05 then elapsedTotal = 0; CheckMouseOverPanels() end
         end)
     end
-    
-    -- Do not SetScript OnEnter/OnLeave on MultiBarLeft/Right buttons.
-    -- Replacing those scripts taints the buttons, and a macro click then
-    -- fails CastSpellByName. CheckMouseOverPanels already watches the bars.
+    -- Native button mouse scripts remain untouched (secure macro execution).
 end
 
--- Setup throttled timer handler for panels (оптимизация производительности)
--- Используем AceTimer вместо OnUpdate для снижения нагрузки
 function module:SetupPanelOnUpdate()
-    if not module.panelUpdateFrame then
-        module.panelUpdateFrame = CreateFrame("Frame")
+    self.panelUpdateFrame = self.panelUpdateFrame or CreateFrame("Frame")
+    local function Advance(elapsed)
+        if sidePanelFade.active then module:UpdateSidePanelVisibility(elapsed, false, sidePanelHovered) end
     end
-    
-    -- Используем AceTimer вместо OnUpdate для снижения нагрузки
     if AceTimer then
-        -- Отменяем предыдущий таймер, если он существует
-        if module.panelUpdateTimer then
-            AceTimer:CancelTimer(module.panelUpdateTimer)
-            module.panelUpdateTimer = nil
-        end
-        
-        -- Создаем throttled таймер (обновление каждые 0.02 секунды для плавной анимации)
-        local updateInterval = 0.02
-        module.panelUpdateTimer = AceTimer:ScheduleRepeatingTimer(function()
-            -- Нечего анимировать - выходим до чтения настроек (тик идёт 50 раз/сек).
-            if mouseLeaveTimer <= 0 and not isPanelsFading then return end
-
-            local hideSidePanels = GetSetting('hideSidePanels', false)
-            
-            -- Обрабатываем таймер скрытия панелей только если настройка включена
-            if hideSidePanels and mouseLeaveTimer > 0 then
-                mouseLeaveTimer = mouseLeaveTimer - updateInterval
-                if mouseLeaveTimer <= 0 then
-                    -- Запускаем плавное исчезновение панелей только если Alt не нажат
-                    if not (SarychUI.AltMode and SarychUI.AltMode:IsAltPressed()) then
-                        isPanelsFading = true
-                        panelsFadeTimer = PANELS_FADE_DURATION
-                    end
-                end
-            end
-            
-            -- Обрабатываем анимацию исчезновения панелей только если настройка включена
-            if hideSidePanels and isPanelsFading then
-                panelsFadeTimer = panelsFadeTimer - updateInterval
-                if panelsFadeTimer <= 0 then
-                    -- Завершаем анимацию и скрываем панели
-                    isPanelsFading = false
-                    module:SetPanelsVisibility(false)
-                else
-                    -- Плавно уменьшаем прозрачность панелей
-                    local alpha = panelsFadeTimer / PANELS_FADE_DURATION
-                    if MultiBarRight then
-                        MultiBarRight:SetAlpha(alpha)
-                    end
-                    if MultiBarLeft then
-                        MultiBarLeft:SetAlpha(alpha)
-                    end
-                end
-            end
-        end, updateInterval)
+        if self.panelUpdateTimer then AceTimer:CancelTimer(self.panelUpdateTimer) end
+        self.panelUpdateTimer = AceTimer:ScheduleRepeatingTimer(function() Advance(0.02) end, 0.02)
     else
-        -- Fallback на OnUpdate, если AceTimer недоступен
-        module.panelUpdateFrame:SetScript("OnUpdate", function(self, elapsed)
-            -- Нечего анимировать - выходим до чтения настроек.
-            if mouseLeaveTimer <= 0 and not isPanelsFading then return end
-
-            local hideSidePanels = GetSetting('hideSidePanels', false)
-            
-            -- Обрабатываем таймер скрытия панелей только если настройка включена
-            if hideSidePanels and mouseLeaveTimer > 0 then
-                mouseLeaveTimer = mouseLeaveTimer - elapsed
-                if mouseLeaveTimer <= 0 then
-                    -- Запускаем плавное исчезновение панелей только если Alt не нажат
-                    if not (SarychUI.AltMode and SarychUI.AltMode:IsAltPressed()) then
-                        isPanelsFading = true
-                        panelsFadeTimer = PANELS_FADE_DURATION
-                    end
-                end
-            end
-            
-            -- Обрабатываем анимацию исчезновения панелей только если настройка включена
-            if hideSidePanels and isPanelsFading then
-                panelsFadeTimer = panelsFadeTimer - elapsed
-                if panelsFadeTimer <= 0 then
-                    -- Завершаем анимацию и скрываем панели
-                    isPanelsFading = false
-                    module:SetPanelsVisibility(false)
-                else
-                    -- Плавно уменьшаем прозрачность панелей
-                    local alpha = panelsFadeTimer / PANELS_FADE_DURATION
-                    if MultiBarRight then
-                        MultiBarRight:SetAlpha(alpha)
-                    end
-                    if MultiBarLeft then
-                        MultiBarLeft:SetAlpha(alpha)
-                    end
-                end
-            end
-        end)
+        self.panelUpdateFrame:SetScript("OnUpdate", function(_, elapsed) Advance(elapsed) end)
     end
 end
 
@@ -2774,6 +2605,7 @@ end
 
 -- Main function to apply all appearance settings
 function module:ApplyAppearanceSettings()
+    if self.CreatedPanels then self.CreatedPanels:RequestLayout() end
     
     -- Apply gryphons
     ApplyGryphonsSettings()

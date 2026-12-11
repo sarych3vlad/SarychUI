@@ -25,3 +25,16 @@ for _, text in ipairs({
 function Announcements:IsStart(text)
     return type(text) == "string" and starts[Normalize(text)] == true
 end
+
+-- Team counters are server-supplied world-state text, not localized Lua globals.
+-- Match only a numbered team/player counter, never the whole world-state frame.
+function Announcements:IsTeamCount(text)
+    if type(text) ~= "string" then return false end
+    text = Normalize(text)
+    if not text:find("%d") then return false end
+    local english = (text:find("gold team", 1, true) or text:find("green team", 1, true))
+        and text:find("player", 1, true)
+    local russian = text:find("команд", 1, true) and text:find("игрок", 1, true)
+        and (text:find("золот", 1, true) or text:find("зелен", 1, true) or text:find("зелён", 1, true))
+    return not not (english or russian)
+end

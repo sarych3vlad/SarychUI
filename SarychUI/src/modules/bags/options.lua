@@ -43,13 +43,6 @@ local function toggleGetter(info)
 	return v == 1 or v == true
 end
 
-local function toggleSetter(info, val)
-	local automation = AutomationDB()
-	if not automation then return end
-	automation[info[#info]] = val and 1 or 0
-	if module.ApplyMode then module:ApplyMode() end
-	if SarychUI.RefreshConfig then SarychUI:RefreshConfig() end
-end
 
 local pendingBagSortPinnedInput = ""
 local pendingCustomCategoryName = ""
@@ -149,11 +142,6 @@ function module:BuildCustomCategoryOptionsArgs()
 	end
 
 	local args = {
-		intro = {
-			type = "description",
-			name = "ui.text_b6c9ee32",
-			order = 1,
-		},
 		newCategory = {
 			type = "input",
 			name = "ui.text_1e01ce34",
@@ -680,9 +668,7 @@ function module:GetOptions()
 										if SarychUI.SetBagsMode then
 											SarychUI:SetBagsMode(previous)
 										end
-										if SarychUI and SarychUI.NotifySarychUIOptionsChange then
-											SarychUI:NotifySarychUIOptionsChange()
-										end
+										RefreshBagsOptionsPanel()
 									end)
 								end,
 							},
@@ -716,6 +702,7 @@ function module:GetOptions()
 							end
 							return SarychUI:T("ui.cffffd700note_r_applying_this_requires_a_ui_relo_a728615e")
 						end,
+						suiWarningCursor = true,
 						order = 3,
 						width = "full",
 					},
@@ -779,7 +766,7 @@ function module:GetOptions()
 									end,
 								},
 							}
-							if isOn("enableBagSortButton") then
+							do
 								local pinned = module:BuildBagSortPinnedOptionsArgs()
 								for key, opt in pairs(pinned) do
 									if type(opt.order) == "number" then
@@ -1608,38 +1595,104 @@ function module:GetOptions()
     itemLevelSize.order = 1
     itemLevelSize.width = "full"
     itemLevelSize.suiFullRow = true
-    blocks.layoutBox.args.dragonflightHeader = blocks.scaleBox.args.dragonflightHeader
-    blocks.layoutBox.args.dragonflightHeader.order = 5
-    blocks.layoutBox.args.dragonflightHeader.width = "full"
-    blocks.layoutBox.args.dragonflightHeader.suiFullRow = true
+    local dragonflightHeader = blocks.scaleBox.args.dragonflightHeader
+    dragonflightHeader.order = 2
+    dragonflightHeader.width = "full"
+    dragonflightHeader.suiFullRow = true
+    dragonflightHeader.hidden = isDefaultMode
+    dragonflightHeader.disabled = function() return not DB().enabled end
     blocks.scaleBox.args.dragonflightHeader = nil
-    blocks.deepSettingsBox = {
-        type = "group", name = "ui.deep_settings", order = 3, inline = true,
-        args = {
-            showAdvanced = {
-                type = "toggle", name = "ui.enable_a54eaf37", order = 1, width = "full",
-                get = function() return module._advancedBagsOptionsShown == true end,
-                set = function(_, value)
-                    module._advancedBagsOptionsShown = value and true or false
-                    if SarychUI.NotifySarychUIOptionsChange then
-                        SarychUI:NotifySarychUIOptionsChange()
-                    end
-                end,
-            },
-        },
-    }
-    for index, key in ipairs({ "scaleBox", "fontBox", "sectionHeaderFontBox", "footerBox",
-        "bagPositionGroup", "bankPositionGroup" }) do
+    local advanced = {}
+    for index, key in ipairs({ "scaleBox", "fontBox", "sectionHeaderFontBox", "footerBox" }) do
         local block = blocks[key]
         if block then
-            block.order = index + 3
-            local originalHidden = block.hidden
-            block.hidden = function(...)
-                if not module._advancedBagsOptionsShown then return true end
-                if type(originalHidden) == "function" then return originalHidden(...) end
-                return originalHidden == true
-            end
+            block.order = index
+            advanced[key] = block
         end
     end
+    local function SectionToggle(flag)
+        return {
+            type = "toggle",
+            get = function()
+                local value = EnsureElvUISettings(DB())[flag]
+                if flag == "positionEnabled" then return value == true end
+                return value ~= false
+            end,
+            set = function(_, value)
+                EnsureElvUISettings(DB())[flag] = value == true
+                module:ApplyBagOptionSections()
+            end,
+        }
+    end
+    local function Page(title, order, enabled, args, hidden)
+        enabled.name, enabled.order = "ui.enable_a54eaf37", 0
+        local setter = enabled.set
+        enabled.set = function(info, value)
+            setter(info, value)
+            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+        end
+        args.enabled = enabled
+        return {
+            type = "group", name = title, order = order, hidden = hidden,
+            disabled = function() return not DB().enabled end,
+            suiBodyDisabled = function() return not enabled.get() end,
+            args = args,
+        }
+    end
+    local general = options.args.general.args
+    general.typeRow.name, general.typeRow.order = "", 3
+    general.typeRow.suiSelectWithButton = nil
+    general.typeRow.args.openSettings = nil
+    general.typeRow.args.dragonflightHeader = dragonflightHeader
+    local mode = general.typeRow.args.mode
+    mode.values = {
+        __order = { "default", "elvui" },
+        default = "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. "|r",
+        elvui = SarychUI:T("ui.sarychui_bag_6f4d87f0"),
+    }
+    local changeMode = mode.set
+    mode.set = function(info, value)
+        changeMode(info, value)
+        RefreshBagsOptionsPanel()
+    end
+    general.modeHint.order = 4
+    local classic = options.args.defaultBags.args
+    local search = classic.bagSearchBox.args.enableBagSearch
+    search.desc = nil
+    local sort = classic.bagSortBox.args.enableBagSortButton
+    sort.get = function() return isOn("enableBagSortButton") end
+    classic.bagSortBox.args.enableBagSortButton = nil
+    local exceptions = classic.bagSortBox.args
+    local exceptionsTitle = exceptions.pinnedHeader.name
+    exceptions.pinnedHeader = nil
+    local layoutTitle = blocks.layoutBox.name
+    blocks.layoutBox.name = ""
+    local categoryTitle = blocks.customCategoriesBox.name
+    blocks.customCategoriesBox.name = ""
+    options.childGroups = "tree"
+    options.suiTwoPane, options.suiTitleAccent, options.suiShowEnabledState = true, true, true
+    options.suiListSort = "order"
+    options.suiPageBackground = [[Interface\TUTORIALFRAME\UI-TutorialFrame-OnUseItem.blp]]
+    options.suiPageBackgroundWidth = 256 * 0.85
+    options.suiPageBackgroundHeight = 128 * 0.85
+    options.args = {
+        enabled = general.enabled,
+        heading = {type = "header", name = "ui.castbar.management", order = 2, suiTitleAccent = true},
+        typeRow = general.typeRow,
+        modeHint = general.modeHint,
+        layout = Page(layoutTitle, 10, SectionToggle("layoutEnabled"), {settings = blocks.layoutBox}, isDefaultMode),
+        position = Page("ui.bags.position_settings", 15, SectionToggle("positionEnabled"), {
+            hint = {type = "description", name = "ui.bags.position_hint", order = 0},
+            bagPositionGroup = blocks.bagPositionGroup,
+            bankPositionGroup = blocks.bankPositionGroup,
+        }, isDefaultMode),
+        categories = Page(categoryTitle, 20, SectionToggle("customCategoriesEnabled"),
+            {settings = blocks.customCategoriesBox}, isDefaultMode),
+        advanced = Page("ui.deep_settings", 30, SectionToggle("advancedEnabled"), advanced, isDefaultMode),
+        search = Page("ui.bags.search", 10, search, {}, isElvUIMode),
+        sorting = Page("ui.bags.sorting", 20, sort, {
+            exceptions = {type = "group", name = exceptionsTitle, order = 1, inline = true, args = exceptions},
+        }, isElvUIMode),
+    }
     return options
 end

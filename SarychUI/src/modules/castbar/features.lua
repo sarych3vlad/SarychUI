@@ -1,4 +1,3 @@
-local module = SarychUI.modules.castbar
 -- Runtime owned by castbar; legacy tools profile keys are preserved.
 local S = {}
 local floor, max, min = math.floor, math.max, math.min
@@ -126,14 +125,17 @@ local function UpdateCastingBar(self, elapsed)
         return
     end
 
+    local formatter = SarychUI.CooldownText
+    local compact = formatter and formatter.CompactMinutes(timeLeft)
+    local maximum = formatter and formatter.CompactMinutes(maxValue)
     if casting then
         if unitType == "player" then
-            self.timer:SetText(format(" %2.1f / %1.1f ", timeLeft, maxValue))
+            self.timer:SetText(format(" %s / %s ", compact or format("%2.1f", timeLeft), maximum or format("%1.1f", maxValue)))
         else
-            self.timer:SetText(format(" %.1f ", timeLeft))
+            self.timer:SetText(compact and (" "..compact.." ") or format(" %.1f ", timeLeft))
         end
     elseif channeling then
-        self.timer:SetText(format(" %.1f ", timeLeft))
+        self.timer:SetText(compact and (" "..compact.." ") or format(" %.1f ", timeLeft))
     else
         self.timer:SetText("")
     end

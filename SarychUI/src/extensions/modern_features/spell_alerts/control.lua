@@ -47,7 +47,7 @@ function owner:GetCheeseOptions()
 		args = {
 			enabled = {
 				type = "toggle",
-				name = "Включить",
+				name = "ui.enable_a54eaf37",
 				desc = "Включить/выключить Cheese",
 				order = 1,
 				get = function()
@@ -59,9 +59,9 @@ function owner:GetCheeseOptions()
 			},
 			showSpellAlerts = {
 				type = "toggle",
-				name = "Показывать оповещения заклинаний",
+				name = "ui.spell_alerts.show",
 				order = 2,
-				hidden = function() return not owner:IsCheeseEnabled() end,
+				disabled = function() return not owner:IsCheeseEnabled() end,
 				get = function()
 					return SarychUI.db.profile.addons.Cheese.showSpellAlerts ~= false
 				end,
@@ -76,11 +76,10 @@ function owner:GetCheeseOptions()
 			},
 			spellAlertOpacity = {
 				type = "range",
-				name = "Прозрачность оповещений",
+				name = "ui.spell_alerts.alpha",
 				min = 0.1, max = 1, step = 0.05,
 				order = 3,
-				hidden = function() return not owner:IsCheeseEnabled() end,
-				disabled = function() return SarychUI.db.profile.addons.Cheese.showSpellAlerts == false end,
+				disabled = function() return not owner:IsCheeseEnabled() or SarychUI.db.profile.addons.Cheese.showSpellAlerts == false end,
 				get = function()
 					return SarychUI.db.profile.addons.Cheese.spellAlertOpacity or 1
 				end,

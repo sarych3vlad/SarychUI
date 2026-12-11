@@ -1,0 +1,6 @@
+Blizzard artwork, Legion 7.3.0 build 24920. Mirror: Gethe/wow-ui-textures
+Commit 1d3b17874d193dc368f02a23d9ce10f9da669e0f, TARGETINGFRAME/Nameplates.PNG and UI-TargetingFrame-BarFill.PNG.
+Converted PNG to uncompressed 32-bit TGA with identical decoded RGBA pixels.
+UI layout: allikitten-wow/wow-ui-source-legion-7.3, commit 4854ea62405ca78b2f2fc7414e3f1a0c52c86241.
+Artwork belongs to Blizzard Entertainment; conversion does not grant a new license.
+CastSpark.tga: CastingBar/UI-CastingBar-Spark.PNG from the same commit, lossless RGBA conversion.

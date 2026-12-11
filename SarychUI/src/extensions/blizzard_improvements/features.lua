@@ -1,4 +1,3 @@
-local module = SarychUI.modules.blizzard_improvements
 -- Runtime owned by blizzard_improvements; legacy tools profile keys are preserved.
 local moduleName = "tools"
 local S = {}
@@ -807,7 +806,8 @@ function SarychUI.modules.blizzard_improvements:EnableShowFlightTimes()
         -- Format time as MM:SS
         local minutes = floor(sec / 60)
         local seconds = floor(sec % 60)
-        S.flightTimesFrame.text:SetText(format(" %d:%02d ", minutes, seconds))
+        local compact = SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(sec)
+        S.flightTimesFrame.text:SetText(compact and (" "..compact.." ") or format(" %d:%02d ", minutes, seconds))
     end
 
     -- Stop flight times
@@ -841,7 +841,8 @@ function SarychUI.modules.blizzard_improvements:EnableShowFlightTimes()
         local seconds = floor(S.flightTimesTracker.duration % 60)
         S.flightTimesFrame.text:SetTextColor(1, 1, 1)
         SyncFlightTimerChrome()
-        S.flightTimesFrame.text:SetText(format(" %d:%02d ", minutes, seconds))
+        local compact = SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(S.flightTimesTracker.duration)
+        S.flightTimesFrame.text:SetText(compact and (" "..compact.." ") or format(" %d:%02d ", minutes, seconds))
     end
 
     -- OnUpdate for flight times
@@ -900,7 +901,8 @@ function SarychUI.modules.blizzard_improvements:EnableShowFlightTimes()
         local seconds = floor(remaining % 60)
 
         -- Always update text (ensure it updates every tick)
-        local timeText = format(" %d:%02d ", minutes, seconds)
+        local compact = SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(remaining)
+        local timeText = compact and (" "..compact.." ") or format(" %d:%02d ", minutes, seconds)
         S.flightTimesFrame.text:SetTextColor(1, 1, 1)
         S.flightTimesFrame.text:SetText(timeText)
 
@@ -1305,34 +1307,35 @@ do
 
         local frames = db.blizzMoveFrames or {}
         local settings = frames[frameName]
+        local targetScale = 1.0
         if settings and settings.point and settings.save then
-            self:ClearAllPoints()
             local relativeTo = settings.relativeTo
             if type(relativeTo) == "string" then
                 relativeTo = _G[relativeTo] or UIParent
             else
                 relativeTo = UIParent
             end
-            self:SetPoint(
-                settings.point,
-                relativeTo,
-                settings.relativePoint,
-                settings.xOfs,
-                settings.yOfs
-            )
-            local scale = settings.scale
-            if scale then
-                self:SetScale(scale)
-            else
-                self:SetScale(1.0)
+            local point, anchor, relativePoint, x, y = self:GetPoint(1)
+            if self:GetNumPoints() ~= 1 or point ~= settings.point or anchor ~= relativeTo
+                or relativePoint ~= settings.relativePoint or x ~= settings.xOfs or y ~= settings.yOfs then
+                self:ClearAllPoints()
+                self:SetPoint(
+                    settings.point,
+                    relativeTo,
+                    settings.relativePoint,
+                    settings.xOfs,
+                    settings.yOfs
+                )
             end
-        else
-            self:SetScale(1.0)
+            targetScale = settings.scale or 1.0
+        end
+        if self:GetScale() ~= targetScale then
+            self:SetScale(targetScale)
         end
     end
 
     -- handlers the frame OnShow event
-    local function OnShow(self, ...)
+    local function OnShowBody(self, ...)
         local db = DB()
         if not db or not SarychUI:IsBlizzardImprovementsEnabled() or db.enableBlizzMove ~= 1 then return end
         if InCombatLockdown and InCombatLockdown() then
@@ -1342,6 +1345,8 @@ do
         S.ApplyBlizzMoveLayout(self)
     end
 
+    local OnShow = OnShowBody
+
     -- handles frames rescaling
     local function OnMouseWheel(self, ...)
         local db = DB()
@@ -1350,6 +1355,7 @@ do
 
         if IsControlKeyDown() then
             local frameToMove = self.frameToMove
+            if not frameToMove then return end
             local scale = frameToMove:GetScale() or 1
             local arg1 = select(1, ...)
             if arg1 == 1 then
@@ -1716,13 +1722,9 @@ local function DisableMoveForAllFrames()
                 -- Clear handlers
                 handler:SetScript("OnDragStart", nil)
                 handler:SetScript("OnDragStop", nil)
-                handler:SetScript("OnMouseUp", nil)
-                handler:SetScript("OnMouseWheel", nil)
-
-                handler._SarychUI_BlizzMoveHooked = nil
-                frame._SarychUI_BlizzMoveOnShowHooked = nil
+                -- HookScript callbacks live with the frame. Keep their markers
+                -- and native scripts; the callbacks check the current profile.
                 frame._SarychUI_LastCtrlRightClickToggle = nil
-                frame._SarychUI_BlizzMoveHookCount = nil
 
                 -- Disable moving
                 if frame.SetMovable then

@@ -27,28 +27,8 @@ local iconByButton = setmetatable({}, { __mode = "k" })
 local colorStateByButton = setmetatable({}, { __mode = "k" })
 
 
-local INDICATION_COLOR_DEFAULTS = {
-    colorCooldownColor = { 0.4, 0.4, 0.4, 0.6 },
-    colorManaColor = { 0.1, 0.1, 1.0, 1.0 },
-    colorRangeColor = { 0.8, 0.2, 0.2, 1.0 },
-    colorUnusableColor = { 0.2, 0.2, 0.2, 1.0 },
-}
-
 local function GetIndicationColor(db, key)
-    local color = db and db[key]
-    local defaults = INDICATION_COLOR_DEFAULTS[key]
-    local r = type(color) == "table" and color[1] or nil
-    local g = type(color) == "table" and color[2] or nil
-    local b = type(color) == "table" and color[3] or nil
-    local a = type(color) == "table" and color[4] or nil
-    if r == nil then r = defaults[1] end
-    if g == nil then g = defaults[2] end
-    if b == nil then b = defaults[3] end
-    if a == nil and key == "colorCooldownColor" and db then
-        a = db.colorCooldownAlpha
-    end
-    if a == nil then a = defaults[4] end
-    return r, g, b, a
+    return SarychUI.ActionBars.GetIndicationColor(db, key)
 end
 
 local function IndicationEnabled()
@@ -125,9 +105,17 @@ function module:UpdateButtonColorIndication(button, force)
         return
     end
     
-    local isUsable, notEnoughMana = IsUsableAction(button.action)
-    local inRange = IsActionInRange(button.action)
-    local start, duration, enable = GetActionCooldown(button.action)
+    local framework = SarychUI.ActionBars
+    local isUsable, notEnoughMana, inRange, start, duration, enable
+    if framework and framework.storedButtons and framework.storedButtons[button] then
+        isUsable, notEnoughMana = framework:GetButtonUsable(button)
+        inRange = framework:GetButtonRange(button)
+        start, duration, enable = framework:GetButtonCooldown(button)
+    else
+        isUsable, notEnoughMana = IsUsableAction(button.action)
+        inRange = IsActionInRange(button.action)
+        start, duration, enable = GetActionCooldown(button.action)
+    end
 
     -- Check settings for each type of indication
     local colorCooldownEnabled = currentDb.colorCooldownEnabled
@@ -199,6 +187,9 @@ function module:UpdateColorIndication()
     end
     
     
+    for _, button in ipairs(SarychUI.ActionBars and SarychUI.ActionBars.extraButtons or {}) do
+        if button:IsVisible() then self:UpdateButtonColorIndication(button, true) end
+    end
     -- Update all action buttons with color indication
     for i = 1, 12 do
         local buttons = {

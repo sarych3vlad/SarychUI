@@ -28,7 +28,8 @@ end
 
 function style:GetOptions()
 	local menu = SUI.modules and SUI.modules.mainmenubar
-	return {
+	local function HideDarkSettings() return style:GetAppearance() ~= "dark" end
+	local options = {
 		type = "group",
 		name = "ui.text_afb43adf",
 		suiBodyDisabled = function()
@@ -42,6 +43,7 @@ function style:GetOptions()
 			end),
 			background = {
 				type = "group", name = "ui.interface_style.background", order = 5, inline = true,
+				hidden = HideDarkSettings,
 				args = {
 					color = {
 						type = "color", name = "ui.interface_style.background_color", order = 1,
@@ -82,18 +84,38 @@ function style:GetOptions()
 					if not db or db.enabled == (value == true) then return end
 					local previous = db.enabled
 					db.enabled = value == true
-					ReloadAfterChange(function() db.enabled = previous end)
+					if style:GetAppearance() == "dark" then
+						ReloadAfterChange(function() db.enabled = previous end)
+					else
+						style:Apply()
+						SUI:NotifySarychUIOptionsChange()
+						RefreshDisabledBody()
+					end
 				end,
 			},
-			textures = {
-				type = "select", name = "ui.text_0d7f9c9f", order = 2,
-				width = "full",
-				values = { black = "ui.options_d8a98a2cd2" },
-				get = function() return style:GetTextureMode() end,
-				set = function() end,
+			appearanceType = {
+				type = "group", name = "ui.action_bars.appearance_type", order = 2, inline = true,
+				args = {
+					style = {
+						type = "select", name = "ui.action_bars.appearance_type", order = 1, width = "full",
+						values = function() return {
+							blizzard = "|cffffd700" .. SUI:T("ui.action_bars.blizzard_interface") .. "|r",
+							dark = SUI:T("ui.interface_style.dark"),
+						} end,
+						get = function() return style:GetAppearance() end,
+						set = function(_, value)
+							local db = style:GetDB()
+							if not db or style:GetAppearance() == value then return end
+							local previous = db.appearance
+							db.appearance = value
+							ReloadAfterChange(function() db.appearance = previous end)
+						end,
+					},
+				},
 			},
 			appearance = {
 				type = "group", name = "", order = 3, inline = true,
+				hidden = HideDarkSettings,
 				args = {
 					styleColor = {
 						type = "color", name = "ui.texture_color_26df450e", order = 1,
@@ -133,6 +155,7 @@ function style:GetOptions()
 			},
 			icons = {
 				type = "group", name = "ui.icons_f52d3f2f", order = 3.5, inline = true,
+				hidden = HideDarkSettings,
 				args = {
 					cropIcons = {
 						type = "toggle", name = "ui.interface_style.crop_icons", order = 1,
@@ -167,4 +190,79 @@ function style:GetOptions()
 			},
 		},
 	}
+	if options.args.borderBox then
+		local wasHidden = options.args.borderBox.hidden
+		options.args.borderBox.hidden = function()
+			return HideDarkSettings() or (wasHidden and wasHidden())
+		end
+	end
+	local function MediaGroup(name, order, enabledKey, valueKey, default, values, selectionName)
+		local function Unavailable() return not style:IsNativeMediaEnabled() end
+		local function IsOff()
+			local db = style:GetDB()
+			return Unavailable() or not (db and db.enabled and db[enabledKey] == true)
+		end
+		local function Changed(key, value)
+			if Unavailable() then return end
+			local db = style:GetDB()
+			if not db then return end
+			local previous = db[key]
+			db[key] = value
+			if not style:ApplySystemMedia() then db[key] = previous end
+			SUI:NotifySarychUIOptionsChange()
+			RefreshDisabledBody()
+		end
+		local dragon = "|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates:20:20:0:0:256:128:0:38:45:81|t "
+		local function Heading() return dragon .. SUI:T(name) end
+		local page = {
+			type = "group", name = Heading, order = 1,
+			suiDetailTitleHighlight = true, suiClientModeNote = true, suiTitleAccent = true,
+			suiLiveBodyDisabled = true, suiMuted = Unavailable, suiBodyDisabled = IsOff,
+			args = {
+				enabled = {
+					type = "toggle", name = "ui.enable_a54eaf37", order = 1, width = "full",
+					disabled = Unavailable,
+					get = function() return style:GetDB()[enabledKey] == true end,
+					set = function(_, value) Changed(enabledKey, value == true) end,
+				},
+				selection = {
+					type = "select", name = selectionName or "ui.font_23997845",
+                    order = 2, width = "full", values = values,
+					disabled = IsOff,
+					get = function()
+						if valueKey == "systemFont" then return style:GetNativeFontSelection() end
+						return style:GetDB()[valueKey] or default
+					end,
+					set = function(_, value) Changed(valueKey, value) end,
+				},
+			},
+		}
+		page.suiTabBarExtra = {
+			type = "execute", name = "ui.common.reset",
+			suiButtonStyle = {fitTextWidth = true, paddingX = 8, compact = true}, disabled = IsOff,
+			func = function()
+				if IsOff() or not SUI.ShowReloadPopup then return end
+				local db, backend = style:GetDB(), _G.SarychNativeStyle
+				local message = string.format(SUI:T("ui.nameplates.flexible.reset_confirm"), SUI:T(name))
+				SUI:ShowReloadPopup(message, nil, function()
+					if IsOff() or style:GetDB() ~= db or _G.SarychNativeStyle ~= backend then return end
+					local defaults = SUI.defaults and SUI.defaults.profile and SUI.defaults.profile.modules
+					defaults = defaults and defaults.interface_style
+					Changed(valueKey, defaults and defaults[valueKey] or default)
+				end)
+			end,
+		}
+		return {type = "group", name = Heading, order = order,
+			suiTwoPane = true, suiSingleDetail = true, suiMuted = Unavailable, args = {settings = page}}
+	end
+	options.args.systemFont = MediaGroup("ui.interface_style.system_font", 6,
+		"systemFontEnabled", "systemFont", "Expressway", function()
+			return style:GetNativeFontValues()
+		end)
+	options.args.barTextures = MediaGroup("ui.interface_style.bar_textures", 7,
+		"barTexturesEnabled", "barTexture", "smooth", function() return {
+			blizzard = "|cffffd700" .. SUI:T("ui.action_bars.blizzard_interface") .. "|r",
+			smooth = SUI:T("ui.interface_style.smooth"),
+		} end, "ui.text_0d7f9c9f")
+	return options
 end

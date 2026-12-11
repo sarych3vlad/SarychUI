@@ -27,7 +27,6 @@ local L = SarychUI.L
 
 -- Local variables
 local defaultPositions = {}
-local customPositions = {}
 
 -- Font settings
 local percentFontSize = 10.5
@@ -109,6 +108,54 @@ end
 local function SettingOn(key, default)
     local v = GetSetting(key, default)
     return v == 1 or v == true
+end
+
+function module:IsFrameLayoutEnabled(frameId)
+    return SettingOn(frameId .. "LayoutEnabled", 1)
+end
+
+function module:IsCombatSectionEnabled(section)
+    if section == "focusCombo" then return SettingOn("enableFocusComboPoints", 0) end
+    local flags = GetSetting("combatIndicatorSections", {})
+    return flags[section] ~= false and flags[section] ~= 0
+end
+
+function module:IsTextSectionEnabled(section)
+    local flags = GetSetting("textIndicatorSections", {})
+    if section == "visibility" and flags[section] == nil then
+        -- Legacy SarychUI profiles keep their hover/Alt/combat behavior;
+        -- new and existing Blizzard profiles retain native CVar visibility.
+        return GetSetting("textIndicatorMode", "show") == "hide"
+    end
+    return flags[section] ~= false and flags[section] ~= 0
+end
+
+function module:IsAppearanceSectionEnabled(section)
+    local flags = GetSetting("appearanceSections", {})
+    return flags[section] ~= false
+end
+
+function module:IsFramePositionEnabled(frameId, ignorePage)
+    if not ignorePage and frameId == "petFrame" and self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode() then return false end
+    if not ignorePage and not self:IsFrameLayoutEnabled(frameId) then return false end
+    if frameId == "petFrame" then return SettingOn("changePetPosition", 0) end
+    -- Old profiles retain their shared preference until a frame is toggled.
+    return SettingOn(frameId .. "PositionEnabled", GetSetting("changePositions", 0))
+end
+
+function module:IsFrameScaleEnabled(frameId, ignorePage)
+    if not ignorePage and frameId == "petFrame" and self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode() then return false end
+    if not ignorePage and not self:IsFrameLayoutEnabled(frameId) then return false end
+    if frameId == "petFrame" then return SettingOn("changePetScale", 0) end
+    local legacy = (frameId == "playerFrame" or frameId == "targetFrame" or frameId == "focusFrame")
+        and GetSetting("changeScale", 0) or 0
+    return SettingOn(frameId .. "ScaleEnabled", legacy)
+end
+
+function module:GetFrameScaleValue(frameId)
+    local legacy = (frameId == "playerFrame" or frameId == "targetFrame" or frameId == "focusFrame")
+        and GetSetting("frameScale", 1) or 1
+    return math.max(0.5, math.min(2, tonumber(GetSetting(frameId .. "Scale", legacy)) or 1))
 end
 
 local function GetPVPTimerElement()
@@ -274,11 +321,88 @@ local function want_visible(s)
     return s.alt or s.hover or s.combat
 end
 
--- Show mode delegates visibility to Blizzard's per-unit CVars. Hide mode
--- retains SUI's hover, modifier and combat exceptions.
+-- Visibility is an optional section of the standard Blizzard style.
+-- "hide" remains a backwards-compatible alias for old SarychUI profiles.
 local function IsBarTextControlEnabled()
-    local mode = GetSetting("textIndicatorMode", "hide")
-    return mode ~= "show" and mode ~= "bfa"
+    local mode = GetSetting("textIndicatorMode", "show")
+    return mode ~= "bfa" and module:IsTextSectionEnabled("visibility")
+end
+
+local function IsNativeVehicleStatusBar(bar)
+    local native = module.IsNativePlayerVehicleMode and module:IsNativePlayerVehicleMode()
+    -- UFL can refresh before this module's Initialize. Consult the same saved
+    -- request/availability until the UI generation's mode has been latched.
+    if not native and module._nativeVehicleModeLatched == nil then
+        local db = SarychUI.GetModuleProfile and SarychUI:GetModuleProfile(moduleName) or module.db
+        native = db and db.playerVehicleBlizzard == true and module.IsNativePlayerVehicleAllowed
+            and module:IsNativePlayerVehicleAllowed()
+    end
+    return native and (bar == PlayerFrameHealthBar or bar == PlayerFrameManaBar
+        or bar == PetFrameHealthBar or bar == PetFrameManaBar) or false
+end
+
+function module:IsNativeVehicleStatusBar(bar)
+    return IsNativeVehicleStatusBar(bar)
+end
+
+-- Stock PetFrame_Update can reach the formatter inside the shared vehicle
+-- animation callback. Never write its lockShow/isZero/prefix inputs from an
+-- addon refresh: draw text on the FontString and keep our visibility in st.
+function module:RenderNativeStatusBarText(bar)
+    if not IsNativeVehicleStatusBar(bar) then return false end
+    local text = GetBarText(bar)
+    if not text then return true end
+    local value = bar:GetValue()
+    local _, maximum = bar:GetMinMaxValues()
+    if bar.pauseUpdates or value == nil or not maximum or maximum <= 0 then
+        text:SetText("")
+        text:Hide()
+        return true
+    end
+    local zero = value == 0 and bar.zeroText
+    local formatted
+    if zero then
+        formatted = zero
+    elseif (GetCVarBool("statusTextPercentage") or bar.showPercentage) and not bar.showNumeric then
+        formatted = math.ceil(value / maximum * 100) .. "%"
+    else
+        local current, limit = value, maximum
+        if bar.capNumericDisplay then
+            current = TextStatusBar_CapDisplayOfNumericValue(current)
+            limit = TextStatusBar_CapDisplayOfNumericValue(limit)
+        end
+        formatted = current .. " / " .. limit
+    end
+    local nativeVisible = bar.cvar and GetCVar(bar.cvar) == "1" and bar.textLockable
+    if not zero and bar.prefix and (bar.alwaysPrefix or not nativeVisible) then
+        formatted = bar.prefix .. " " .. formatted
+    end
+    text:SetText(formatted)
+    local controls = self.db and self.db.enabled and IsBarTextControlEnabled() and st[bar] ~= nil
+    -- While SUI owns visibility, alpha/fades are driven by apply(). Show the
+    -- formatted string even when the native CVar is off, without a hover lock.
+    if controls or zero or nativeVisible or bar.forceShow
+        or ((bar.lockShow or 0) > 0 and not bar.forceHideText) then text:Show()
+    else text:Hide() end
+    return true
+end
+
+function module:RefreshStatusBarText(bar)
+    if self:RenderNativeStatusBarText(bar) then
+        if self.UpdateStatusTextBarVisual then self:UpdateStatusTextBarVisual(bar, true) end
+    elseif TextStatusBar_UpdateTextString then
+        TextStatusBar_UpdateTextString(bar)
+    end
+end
+
+local function ShowBarText(bar)
+    if IsNativeVehicleStatusBar(bar) then module:RefreshStatusBarText(bar)
+    else ShowTextStatusBarText(bar) end
+end
+
+local function HideBarText(bar)
+    if IsNativeVehicleStatusBar(bar) then module:RefreshStatusBarText(bar)
+    else HideTextStatusBarText(bar) end
 end
 
 -- One inventory for native text styling and SUI's visibility adapter.
@@ -338,9 +462,9 @@ local function apply(bar, useAnimation)
     -- Если не хотим показать и показано - скрываем
     -- Это нужно, чтобы синхронизировать состояние при релоаде, когда CVars могут показывать текст
     if want and not s.shown then
-        ShowTextStatusBarText(bar)
+        ShowBarText(bar)
         if TextStatusBar_UpdateTextString then
-            TextStatusBar_UpdateTextString(bar)
+            module:RefreshStatusBarText(bar)
         end
         
         -- Плавное появление текста
@@ -363,9 +487,9 @@ local function apply(bar, useAnimation)
         -- Если не хотим показать, всегда скрываем (даже если s.shown уже false)
         -- Это нужно для синхронизации при релоаде, когда CVars могут показывать текст
         if s.shown then
-            HideTextStatusBarText(bar)
+            HideBarText(bar)
             if TextStatusBar_UpdateTextString then
-                TextStatusBar_UpdateTextString(bar)
+                module:RefreshStatusBarText(bar)
             end
         else
             -- Если текст уже скрыт в нашем состоянии, но виден из-за CVars, скрываем его явно
@@ -374,9 +498,9 @@ local function apply(bar, useAnimation)
                 local currentAlpha = textElement:GetAlpha() or 1
                 if currentAlpha > 0 then
                     -- Текст виден из-за CVars, скрываем его
-                    HideTextStatusBarText(bar)
+                    HideBarText(bar)
                     if TextStatusBar_UpdateTextString then
-                        TextStatusBar_UpdateTextString(bar)
+                        module:RefreshStatusBarText(bar)
                     end
                     if textElement.SetAlpha then
                         textElement:SetAlpha(0)
@@ -384,9 +508,9 @@ local function apply(bar, useAnimation)
                 end
             else
                 -- Если нет текстового элемента, просто скрываем через API
-                HideTextStatusBarText(bar)
+                HideBarText(bar)
                 if TextStatusBar_UpdateTextString then
-                    TextStatusBar_UpdateTextString(bar)
+                    module:RefreshStatusBarText(bar)
                 end
             end
         end
@@ -476,6 +600,21 @@ local function WireBarHover(bar)
     if original.managed then return end
 
     bar:EnableMouse(true)
+    if IsNativeVehicleStatusBar(bar) then
+        -- Preserve the original script security identity, including on release.
+        -- Its genuine hardware hover may update native lockShow securely.
+        if not original.nativeHoverHooked then
+            original.nativeHoverHooked = true
+            bar:HookScript("OnEnter", function(self)
+                if savedBars[self] and savedBars[self].managed then set_hover(self, true) end
+            end)
+            bar:HookScript("OnLeave", function(self)
+                if savedBars[self] and savedBars[self].managed then set_hover(self, false) end
+            end)
+        end
+        original.managed = true
+        return
+    end
     bar:SetScript("OnEnter", function(self)
         set_hover(self, true)
         local unitFrame = FindUnitFrame(self)
@@ -506,8 +645,10 @@ local function ReleaseBarToBlizzard(bar)
     local original = savedBars[bar]
     if not original or not original.managed then return end
 
-    bar:SetScript("OnEnter", original.OnEnter)
-    bar:SetScript("OnLeave", original.OnLeave)
+    if not IsNativeVehicleStatusBar(bar) then
+        bar:SetScript("OnEnter", original.OnEnter)
+        bar:SetScript("OnLeave", original.OnLeave)
+    end
     if original.mouseEnabled ~= nil then
         bar:EnableMouse(original.mouseEnabled)
     end
@@ -527,7 +668,10 @@ local function ReleaseBarToBlizzard(bar)
     -- Clear SUI's lockShow and immediately let Blizzard resolve visibility
     -- from the bar CVar. Preserve the standard hover state during a live
     -- settings change so the text does not flicker under the cursor.
-    if HideTextStatusBarText then
+    if IsNativeVehicleStatusBar(bar) then
+        module:RefreshStatusBarText(bar)
+        return
+    elseif HideTextStatusBarText then
         HideTextStatusBarText(bar)
     else
         bar.lockShow = 0
@@ -554,25 +698,46 @@ end
 
 -- Initialize module
 function module:Initialize()
+    self.db = SarychUI.GetModuleProfile and SarychUI:GetModuleProfile(moduleName)
+        or (SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName])
+    if not self.db or not self.db.enabled then return end
+
+    if self.InitializePlayerVehicleMode then self:InitializePlayerVehicleMode() end
+    -- SavedVariables are ready at ADDON_LOADED. Place the native frames here,
+    -- before PLAYER_LOGIN: PlayerStatusTexture/PlayerRestGlow already exist
+    -- and inherit the player's position. Do not move or animate them separately.
+    self:SaveDefaultPositions()
+    if SarychUI.DragMode then self:RegisterPositionFrames() end
+    self:ApplyFrameScale()
+    self:ApplyFramePositions()
+    self:EnsurePlayerRestStateHooks()
+    self:ApplyPlayerRestState()
 end
 
 -- Enable module
 function module:Enable()
-    self.db = SarychUI.GetModuleProfile and SarychUI:GetModuleProfile(moduleName)
-        or (SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName])
+    -- Also covers enabling the module later and the writable profile selected
+    -- at login. Reuse the same layout path as early initialization.
+    self:Initialize()
     if not self.db or not self.db.enabled then return end
-	if SarychUI.UnitFrameLayers then SarychUI.UnitFrameLayers:SetUnitFrameColorsEnabled(true) end
+	if SarychUI.UnitFrameLayers then
+        SarychUI.UnitFrameLayers:SetUnitFrameColorsEnabled(true)
+        SarychUI.UnitFrameLayers._unitFrameEffectsDisabled = nil
+        SarychUI.UnitFrameLayers:RefreshCharacterEffects()
+    end
 	self:ApplyFrameVisibilitySettings()
 
-    -- Unregister vehicle events from PlayerFrame immediately
-    -- This makes vehicle behave like pet, so PlayerFrame won't change position
-    self:UnregisterVehicleEvents()
+    -- Keep both native frames in the same stationary player/pet mode.
+    if not (self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode()) then
+        self:SetStationaryVehicleMode(true)
+    end
     
     -- Hook RegisterEvent to prevent Blizzard from re-registering vehicle events
-    if PlayerFrame and not self:IsHooked(PlayerFrame, "RegisterEvent") then
+    if PlayerFrame and not (self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode())
+        and not self:IsHooked(PlayerFrame, "RegisterEvent") then
         self:SecureHook(PlayerFrame, "RegisterEvent", function(frame, event)
-            if event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_ENTERING_VEHICLE" or 
-               event == "UNIT_EXITING_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
+            if self._petVehicleEvents and (event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_ENTERING_VEHICLE" or
+               event == "UNIT_EXITING_VEHICLE" or event == "UNIT_EXITED_VEHICLE") then
                 frame:UnregisterEvent(event)
             end
         end)
@@ -585,10 +750,11 @@ function module:Enable()
     self:RegisterEvent("PLAYER_ALIVE", "OnEvent")
     self:RegisterEvent("PLAYER_LOGIN", "OnEvent")
     self:RegisterEvent("UNIT_PORTRAIT_UPDATE", "OnEvent")
-    self:RegisterEvent("UNIT_MODEL_CHANGED", "OnEvent")
     self:RegisterEvent("UNIT_PET", "OnEvent")
+    self:RegisterEvent("PET_UI_UPDATE", "OnEvent")
     self:RegisterEvent("PLAYER_REGEN_DISABLED", "OnEvent")
     self:RegisterEvent("PLAYER_REGEN_ENABLED", "OnEvent")
+    self:RegisterEvent("PLAYER_UPDATE_RESTING", "OnEvent")
     self:RegisterEvent("UNIT_ENTERED_VEHICLE", "OnEvent")
     self:RegisterEvent("UNIT_EXITED_VEHICLE", "OnEvent")
     self:RegisterEvent("PLAYER_TARGET_CHANGED", "OnEvent")
@@ -625,14 +791,7 @@ function module:Enable()
     -- Create text indicators first
     self:CreateTextIndicators()
     
-    -- Регистрируем фреймы позиционирования для редактирования (если доступна утилита)
-    if SarychUI.DragMode then
-        self:RegisterPositionFrames()
-    end
-    
     -- Apply all frame modifications
-    self:ApplyFrameScale()
-    self:ApplyFramePositions()
     self:ApplyTextIndicators()
     self:ApplyVisualSettings()
     self:ApplyCombatIndicator()
@@ -668,8 +827,13 @@ end
 
 -- Disable module
 function module:Disable()
+	if self.DisableThreatText then self:DisableThreatText() end
 	if self.ResetStatusTextStyle then self:ResetStatusTextStyle() end
-	if SarychUI.UnitFrameLayers then SarychUI.UnitFrameLayers:SetUnitFrameColorsEnabled(false) end
+	if SarychUI.UnitFrameLayers then
+        SarychUI.UnitFrameLayers:SetUnitFrameColorsEnabled(false)
+        SarychUI.UnitFrameLayers._unitFrameEffectsDisabled = true
+        SarychUI.UnitFrameLayers:RefreshCharacterEffects()
+    end
 	self:DisableFrameVisibility()
     self._pvpHooksInstalled = false
     self._levelHooksInstalled = false
@@ -687,7 +851,11 @@ function module:Disable()
     
     -- Unhook all hooks (AceHook handles this automatically)
     self:UnhookAll()
-    self:RestoreVehicleEvents()
+    if self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode() then
+        self:DisableNativePlayerVehiclePosition()
+    else
+        self:SetStationaryVehicleMode(false)
+    end
     
     -- Reset all frame modifications
     self:ResetFramePositions()
@@ -865,8 +1033,7 @@ end
 -- Event handler
 function module:OnEvent(event, ...)
     if event == "PLAYER_ENTERING_WORLD" then
-        -- Сохраняем стандартные позиции при входе в мир
-        self:SaveDefaultPositions()
+        self:RefreshVehiclePet()
         self:ApplyFrameScale()
         self:ApplyFramePositions()
         -- Инициализируем текстовые индикаторы
@@ -899,8 +1066,9 @@ function module:OnEvent(event, ...)
         self:ApplyFramePositions()
     elseif event == "UNIT_PET" then
         local unit = ...
-        if unit == "player" and (GetSetting('changePetPosition', 0) == 1
-            or GetSetting('changePetScale', 0) == 1) then
+        if unit == "player" then self:RefreshVehiclePet() end
+        if unit == "player" and (self:IsFramePositionEnabled("petFrame")
+            or self:IsFrameScaleEnabled("petFrame")) then
             -- Let FrameXML finish updating the pet before restoring its saved anchor.
             SuiTimer.After(0, function()
                 if self.db and self.db.enabled then
@@ -909,25 +1077,14 @@ function module:OnEvent(event, ...)
                 end
             end)
         end
-    elseif event == "UNIT_PORTRAIT_UPDATE" or event == "UNIT_MODEL_CHANGED" then
-        local unit = ...
-        if self.Update3DPortraits then
-            if unit == "player" or unit == "target" or unit == "focus" then
-                self:Update3DPortraits(true, unit)
-            elseif unit and UnitIsUnit(unit, "player") then
-                self:Update3DPortraits(true, "player")
-            elseif unit and UnitExists("target") and UnitIsUnit(unit, "target") then
-                self:Update3DPortraits(true, "target")
-            elseif unit and UnitExists("focus") and UnitIsUnit(unit, "focus") then
-                self:Update3DPortraits(true, "focus")
-            end
-        end
-        -- Legacy: also re-apply frame positions on portrait update (was bundled before).
-        if event == "UNIT_PORTRAIT_UPDATE" then
-            self:ApplyFramePositions()
-        end
+    elseif event == "PET_UI_UPDATE" then
+        self:RefreshVehiclePet()
+    elseif event == "UNIT_PORTRAIT_UPDATE" then
+        -- Portrait/model changes are already handled by portraits.lua for all
+        -- registered slots. Do not force a second model reload for this event.
+        self:ApplyFramePositions()
     elseif event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
-        self:HandleVehicleEvents()
+        self:HandleVehicleEvents(event, ...)
     elseif event == "PLAYER_TARGET_CHANGED" then
         self:OnTargetChanged()
     elseif event == "PLAYER_FOCUS_CHANGED" then
@@ -939,6 +1096,8 @@ function module:OnEvent(event, ...)
         if self.UpdateFocusComboPoints then
             self:UpdateFocusComboPoints()
         end
+    elseif event == "PLAYER_UPDATE_RESTING" then
+        self:RefreshCombatIndicatorState()
     elseif event == "UNIT_FACTION" or event == "PLAYER_FLAGS_CHANGED" then
         self:HidePVPIcons()
         self:HidePVPTimer()
@@ -952,9 +1111,11 @@ function module:OnEvent(event, ...)
     elseif event == "PLAYER_REGEN_DISABLED" then
         -- Вход в бой - показываем текстовые индикаторы
         self:OnEnterCombat()
+        self:RefreshCombatIndicatorState()
     elseif event == "PLAYER_REGEN_ENABLED" then
         -- Выход из боя - скрываем текстовые индикаторы
         self:OnLeaveCombat()
+        self:RefreshCombatIndicatorState()
         if self._pendingFrameScale then
             self:ApplyFrameScale()
         end
@@ -1002,11 +1163,73 @@ end
 
 
 -- Vehicle event handlers
-function module:HandleVehicleEvents()
-    -- Just keep vehicle events unregistered
-    -- Vehicle events are unregistered at module initialization
-    -- This makes vehicle behave like pet, so PlayerFrame won't change position
+function module:HandleVehicleEvents(event, unit)
+    if not self._petVehicleEvents then return end
     self:UnregisterVehicleEvents()
+    if unit == "player" then self:RefreshVehiclePet() end
+end
+
+function module:RefreshVehiclePet()
+    if not self._petVehicleEvents then return end
+    -- PetFrame_Update is also the native art/debuff/name refresh. In combat
+    -- call only its already-visible branch: root Show/Hide belongs to UnitWatch.
+    -- Never call UnitFrame_SetUnit from a pet/vehicle event.
+    if not InCombatLockdown() or (PetFrame:IsShown() and UnitIsVisible("pet")) then
+        PetFrame_Update(PetFrame)
+    end
+end
+
+local petVehicleEvents = { "UNIT_PET", "PET_UI_UPDATE" }
+function module:SetStationaryVehicleMode(enabled)
+    self._stationaryVehicleModeWanted = enabled
+    -- A module/profile toggle can happen in combat. Defer the whole ownership
+    -- change, not an individual vehicle exit. This listener survives Disable's
+    -- UnregisterAllEvents and always applies the latest requested mode.
+    if InCombatLockdown() then
+        if not self._vehicleModeDeferred then
+            self._vehicleModeDeferred = CreateFrame("Frame")
+            self._vehicleModeDeferred:SetScript("OnEvent", function()
+                self:SetStationaryVehicleMode(self._stationaryVehicleModeWanted)
+            end)
+        end
+        self._vehicleModeDeferred:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    if self._vehicleModeDeferred then self._vehicleModeDeferred:UnregisterAllEvents() end
+    if not PlayerFrame or not PetFrame then return end
+
+    if enabled then
+        self:UnregisterVehicleEvents()
+        if not self._petVehicleEvents then
+            self._petVehicleEvents = {}
+            -- Stock PetFrame selects "player" on these two events while in a
+            -- vehicle. That conflicts with our stationary PlayerFrame and can
+            -- leave a duplicate after exit when its finalizer is disabled.
+            for _, event in ipairs(petVehicleEvents) do
+                if PetFrame:IsEventRegistered(event) then self._petVehicleEvents[event] = true end
+                PetFrame:UnregisterEvent(event)
+            end
+            if PetFrame.unit ~= "pet" or PetFrame:GetAttribute("unit") ~= "pet"
+                or PetFrameHealthBar.unit ~= "pet" or PetFrameManaBar.unit ~= "pet" then
+                UnitFrame_SetUnit(PetFrame, "pet", PetFrameHealthBar, PetFrameManaBar)
+            end
+            -- In this client "pet" addresses the controlled vehicle too. Keep
+            -- that unit fixed; the stock secure driver handles combat visibility.
+            self._petVehicleOwnsWatch = not UnitWatchRegistered(PetFrame)
+            if self._petVehicleOwnsWatch then RegisterUnitWatch(PetFrame) end
+        end
+        self:RefreshVehiclePet()
+    else
+        if self._petVehicleEvents then
+            if self._petVehicleOwnsWatch then UnregisterUnitWatch(PetFrame) end
+            for event in pairs(self._petVehicleEvents) do PetFrame:RegisterEvent(event) end
+            self._petVehicleEvents = nil
+            self._petVehicleOwnsWatch = nil
+            -- Return unit selection/visibility to FrameXML on module shutdown.
+            PetFrame_OnEvent(PetFrame, "PET_UI_UPDATE")
+        end
+        self:RestoreVehicleEvents()
+    end
 end
 
 local vehicleEvents = { "UNIT_ENTERED_VEHICLE", "UNIT_ENTERING_VEHICLE", "UNIT_EXITING_VEHICLE", "UNIT_EXITED_VEHICLE" }
@@ -1049,20 +1272,19 @@ function module:InitializePetPosition()
 end
 
 function module:SaveDefaultPositions()
-    if PlayerFrame and TargetFrame and FocusFrame and PetFrame then
-        defaultPositions.PlayerFrame = { PlayerFrame:GetPoint() }
-        defaultPositions.TargetFrame = { TargetFrame:GetPoint() }
-        defaultPositions.FocusFrame = { FocusFrame:GetPoint() }
-        defaultPositions.PetFrame = { PetFrame:GetPoint() }
-        defaultPositions.PetFrameRelative = { PetFrame:GetPoint() }
+    -- Capture before the first custom placement, never after entering the world
+    -- (by then GetPoint returns our saved coordinates, not FrameXML's defaults).
+    for _, name in ipairs({ "PlayerFrame", "TargetFrame", "FocusFrame", "PetFrame" }) do
+        local frame = _G[name]
+        if frame and not defaultPositions[name] then
+            defaultPositions[name] = { frame:GetPoint() }
+        end
     end
+    defaultPositions.PetFrameRelative = defaultPositions.PetFrameRelative or defaultPositions.PetFrame
 end
 
 function module:ApplyFramePositions()
     if self.ApplySecondaryFramePositions then self:ApplySecondaryFramePositions() end
-    if GetSetting('changePositions', 0) == 0 and GetSetting('changePetPosition', 0) == 0 then
-        return
-    end
     if InCombatLockdown and InCombatLockdown() then
         self._pendingFramePositions = true
         return
@@ -1076,20 +1298,28 @@ function module:ApplyFramePositions()
     end
 
     local function ApplyOne(frame, frameId, xKey, yKey, defX, defY)
-        if not frame or IsDragBusy(frameId) then return end
+        if not frame or not self:IsFramePositionEnabled(frameId) or IsDragBusy(frameId) then return end
+        local x, y = GetSetting(xKey, defX), GetSetting(yKey, defY)
+        local point, relativeTo, relativePoint, oldX, oldY = frame:GetPoint(1)
+        if frame:GetNumPoints() == 1 and point == "CENTER" and relativeTo == UIParent
+            and relativePoint == "CENTER" and oldX == x and oldY == y then return end
         -- Prefer raw SetPoint: DragMode may intercept and re-apply getPoint().
         local data = SarychUI.DragMode and SarychUI.DragMode:GetFrameData(frameId)
         local setPoint = (data and data.originalSetPoint) or frame.SetPoint
         frame:ClearAllPoints()
-        setPoint(frame, "CENTER", UIParent, "CENTER", GetSetting(xKey, defX), GetSetting(yKey, defY))
+        setPoint(frame, "CENTER", UIParent, "CENTER", x, y)
     end
 
-    if GetSetting('changePositions', 0) == 1 then
+    if self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode() then
+        if not IsDragBusy("playerFrame") then
+            self:ApplyNativePlayerVehiclePosition(GetSetting("playerFrameX", -514), GetSetting("playerFrameY", 200))
+        end
+    else
         ApplyOne(PlayerFrame, "playerFrame", "playerFrameX", "playerFrameY", -514, 200)
-        ApplyOne(TargetFrame, "targetFrame", "targetFrameX", "targetFrameY", -240, 200)
-        ApplyOne(FocusFrame, "focusFrame", "focusFrameX", "focusFrameY", 350, -150)
     end
-    if GetSetting('changePetPosition', 0) == 1 then
+    ApplyOne(TargetFrame, "targetFrame", "targetFrameX", "targetFrameY", -240, 200)
+    ApplyOne(FocusFrame, "focusFrame", "focusFrameX", "focusFrameY", 350, -150)
+    if not (self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode()) and self:IsFramePositionEnabled("petFrame") then
         self:InitializePetPosition()
         ApplyOne(PetFrame, "petFrame", "petFrameX", "petFrameY", -514, 100)
     end
@@ -1098,7 +1328,9 @@ end
 function module:ResetFramePositions()
     if self.ApplySecondaryFramePositions then self:ApplySecondaryFramePositions(true) end
     -- FrameXML defaults: PlayerFrame.xml / TargetFrame.xml / FocusFrame.xml
-    if PlayerFrame then
+    if self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode() then
+        self:DisableNativePlayerVehiclePosition()
+    elseif PlayerFrame then
         PlayerFrame:ClearAllPoints()
         PlayerFrame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -19, -4)
     end
@@ -1116,7 +1348,9 @@ end
 
 -- Restore default frame positions (same as ResetFramePositions but with different name for clarity)
 function module:RestoreDefaultFramePositions()
-    if PlayerFrame and defaultPositions.PlayerFrame then
+    if self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode() then
+        self:DisableNativePlayerVehiclePosition()
+    elseif PlayerFrame and defaultPositions.PlayerFrame then
         PlayerFrame:ClearAllPoints()
         PlayerFrame:SetPoint(unpack(defaultPositions.PlayerFrame))
     end
@@ -1135,7 +1369,9 @@ end
 -- Restore Blizzard default frame positions (hardcoded default positions)
 function module:RestoreBlizzardDefaultPositions()
     -- FrameXML defaults: PlayerFrame.xml / TargetFrame.xml / FocusFrame.xml
-    if PlayerFrame then
+    if self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode() then
+        self:DisableNativePlayerVehiclePosition()
+    elseif PlayerFrame then
         PlayerFrame:ClearAllPoints()
         PlayerFrame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -19, -4)
     end
@@ -1171,8 +1407,8 @@ function module:ApplyFrameScale(preservePetPosition)
         return
     end
     self._pendingFrameScale = false
-    local petScaleEnabled = GetSetting('changePetScale', 0) == 1
-    local petPositionEnabled = GetSetting('changePetPosition', 0) == 1
+    local petScaleEnabled = self:IsFrameScaleEnabled("petFrame")
+    local petPositionEnabled = self:IsFramePositionEnabled("petFrame")
     local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
         and SarychUI.db.profile.modules.frame
     -- With positioning disabled, keep the pet centred at a fixed visible
@@ -1202,21 +1438,18 @@ function module:ApplyFrameScale(preservePetPosition)
             point, relativeTo, relativePoint, offsetX, offsetY = PetFrame:GetPoint(1)
         end
     end
-    local playerScale = 1.0
-    if GetSetting('changeScale', 0) == 0 then
-        if PlayerFrame and PlayerFrame:GetScale() ~= 1.0 then PlayerFrame:SetScale(1.0) end
-        if TargetFrame and TargetFrame:GetScale() ~= 1.0 then TargetFrame:SetScale(1.0) end
-        if FocusFrame and FocusFrame:GetScale() ~= 1.0 then FocusFrame:SetScale(1.0) end
-    else
-        local legacyScale = GetSetting('frameScale', 1.0)
-        playerScale = GetSetting('playerFrameScale', legacyScale)
-        local targetScale = GetSetting('targetFrameScale', legacyScale)
-        local focusScale = GetSetting('focusFrameScale', legacyScale)
-        if PlayerFrame and PlayerFrame:GetScale() ~= playerScale then PlayerFrame:SetScale(playerScale) end
-        if TargetFrame and TargetFrame:GetScale() ~= targetScale then TargetFrame:SetScale(targetScale) end
-        if FocusFrame and FocusFrame:GetScale() ~= focusScale then FocusFrame:SetScale(focusScale) end
+    local playerScale = self:IsFrameScaleEnabled("playerFrame") and self:GetFrameScaleValue("playerFrame") or 1
+    for _, entry in ipairs({ {"playerFrame", PlayerFrame}, {"targetFrame", TargetFrame}, {"focusFrame", FocusFrame} }) do
+        local id, frame = unpack(entry)
+        local nativeScale = id == "focusFrame" and frame and frame.smallSize and 0.75 or 1
+        local scale = self:IsFrameScaleEnabled(id) and self:GetFrameScaleValue(id) or nativeScale
+        if frame and frame:GetScale() ~= scale then frame:SetScale(scale) end
     end
-    local petScale = petScaleEnabled and GetSetting('petFrameScale', 1.0) or nil
+    if self.ApplySecondaryFrameScale then self:ApplySecondaryFrameScale() end
+    -- In native mode the smaller frame inherits its original parent scale and
+    -- anchor. No addon SetPoint/SetScale/method assignment reaches PetFrame.
+    if self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode() then return end
+    local petScale = petScaleEnabled and self:GetFrameScaleValue("petFrame") or nil
     ApplyPetFrameScale(playerScale, petScale)
     if PetFrame and not petPositionEnabled then
         if petScaleEnabled and db and db.petScaleRelativeX and db.petScaleRelativeY and PlayerFrame then
@@ -1246,7 +1479,7 @@ function module:ApplyFrameScale(preservePetPosition)
                 offsetX, offsetY = (offsetX or 0) + dx, (offsetY or 0) + dy
                 PetFrame:ClearAllPoints()
                 setPoint(PetFrame, point, relativeTo or UIParent, relativePoint or point, offsetX, offsetY)
-                if GetSetting('changePetPosition', 0) == 1
+                if self:IsFramePositionEnabled("petFrame")
                     and point == "CENTER" and (relativeTo == UIParent or relativeTo == nil)
                     and (relativePoint == "CENTER" or relativePoint == nil) then
                     if db then
@@ -1266,7 +1499,8 @@ function module:ResetFrameScale()
     if PlayerFrame then PlayerFrame:SetScale(1.0) end
     if TargetFrame then TargetFrame:SetScale(1.0) end
     if FocusFrame then FocusFrame:SetScale(1.0) end
-    ApplyPetFrameScale(1.0)
+    if not (self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode()) then ApplyPetFrameScale(1.0) end
+    if self.ApplySecondaryFrameScale then self:ApplySecondaryFrameScale(true) end
 end
 
 -- Text indicators functions
@@ -1328,6 +1562,7 @@ function module:CreateFocusFrameTexts()
 end
 
 function module:ApplyTextIndicators()
+    if self.ApplyThreatText then self:ApplyThreatText() end
     -- Update fonts if LibSharedMedia is available
     self:UpdateTextIndicatorFonts()
     local controlsVisibility = self:UpdateBarTextControl()
@@ -1364,7 +1599,7 @@ function module:UpdateTextIndicatorFonts()
 end
 
 function module:UpdateTextIndicators()
-    if GetSetting("textIndicatorMode", "hide") == "bfa" then
+    if GetSetting("textIndicatorMode", "show") == "bfa" or not self:IsTextSectionEnabled("percentages") then
         self:HideTextIndicators()
         self:HidePVPTimer()
         return
@@ -1420,12 +1655,13 @@ local function GetPlayerClass()
 end
 
 -- Функция для проверки, должен ли чернокнижник всегда показывать проценты
-function module:ShouldWarlockAlwaysShowPercent()
+function module:ShouldWarlockAlwaysShowPercent(samplePercent)
+	if not self:IsTextSectionEnabled("classRules") then return false end
 	local playerClass = GetPlayerClass()
 	if playerClass == "WARLOCK" then
 		local warlockAlways = GetSetting('warlockAlways', 0) == 1
 		if warlockAlways then
-			local targetHealthPercent = self:GetTargetHealthPercent()
+			local targetHealthPercent = samplePercent or self:GetTargetHealthPercent()
 			local warlockThreshold = GetSetting('warlockThreshold', 25) or 25
 			return targetHealthPercent <= warlockThreshold and targetHealthPercent >= 0.1
 		end
@@ -1442,7 +1678,7 @@ end
 -- Функция для принудительного обновления отображения процентов цели
 function module:ForceUpdateTargetPercentDisplay()
     if not TargetFrameHealthBarPercent then return end
-    if GetSetting("textIndicatorMode", "hide") == "bfa" then
+    if GetSetting("textIndicatorMode", "show") == "bfa" or not self:IsTextSectionEnabled("percentages") then
         TargetFrameHealthBarPercent:Hide()
         return
     end
@@ -1468,7 +1704,7 @@ function module:ForceUpdateTargetPercentDisplay()
 end
 
 function module:UpdateHealthBarPercent(frame, unit)
-    if GetSetting("textIndicatorMode", "hide") == "bfa" then
+    if GetSetting("textIndicatorMode", "show") == "bfa" or not self:IsTextSectionEnabled("percentages") then
         if frame then frame:Hide() end
         return
     end
@@ -1694,7 +1930,7 @@ function module:HidePVPIcons()
         local entry = icons[i]
         local tex = entry.tex
         if tex then
-            if SettingOn(entry.hideKey, 0) then
+            if self:IsAppearanceSectionEnabled("pvpIcons") and SettingOn(entry.hideKey, 0) then
                 tex:SetAlpha(0)
             else
                 tex:SetAlpha(1)
@@ -1706,7 +1942,7 @@ end
 function module:HidePVPTimer()
     local pvpTimerElement = GetPVPTimerElement()
     if not pvpTimerElement then return end
-    if not SettingOn("hidePVPTimer", 1) then
+    if not self:IsAppearanceSectionEnabled("pvpIcons") or not SettingOn("hidePVPTimer", 1) then
         pvpTimerElement:SetAlpha(1)
         return
     end
@@ -1883,7 +2119,7 @@ function module:HideFrameLevels(fromBlizzard)
     local hide = SettingOn("hideFrameLevel", 0)
     -- Imported/saved profiles may still contain both options. Replacement
     -- icons need the original level borders, including after Blizzard updates.
-    if hide and SettingOn("classIconEnabled", 0) and GetSetting("classIconStyle", "class") == "replace" then
+    if hide and self:IsAppearanceSectionEnabled("portraits") and SettingOn("classIconEnabled", 0) and GetSetting("classIconStyle", "class") == "replace" then
         local db = SarychUI.GetModuleProfile and SarychUI:GetModuleProfile(moduleName)
             or (SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName])
         if db then db.hideFrameLevel = 0 end
@@ -2020,14 +2256,15 @@ function module:ResetFrameLevels()
 end
 
 function module:DisableHitIndicators()
-    if GetSetting('hidePlayerHitIndicator', 0) == 1 and PlayerHitIndicator then
+    local enabled = self:IsAppearanceSectionEnabled("combatText")
+    if enabled and GetSetting('hidePlayerHitIndicator', 0) == 1 and PlayerHitIndicator then
         PlayerHitIndicator:Hide()
         PlayerHitIndicator.Show = function() end
     elseif PlayerHitIndicator then
         PlayerHitIndicator.Show = nil
     end
 
-    if GetSetting('hidePetHitIndicator', 0) == 1 and PetHitIndicator then
+    if enabled and GetSetting('hidePetHitIndicator', 0) == 1 and PetHitIndicator then
         PetHitIndicator:Hide()
         PetHitIndicator.Show = function() end
     elseif PetHitIndicator then
@@ -2085,6 +2322,7 @@ function module:ApplyCombatIndicator()
     
     -- Update positions with forceUpdate=true to apply changes in real-time
     self:UpdateCombatIndicatorPositions(true)
+    self:RefreshCombatIndicatorState()
 end
 
 -- Helper function to get combat icon offset with classification logic
@@ -2100,12 +2338,13 @@ local function GetCombatIconOffset(unit)
         local classification = UnitClassification(unit)
 
         -- Смещение для всех элитных и редких мобов
-        if classification == "elite" or classification == "rare" or classification == "rareelite" or classification == "worldboss" then
+        if module:IsCombatSectionEnabled("elite") and (classification == "elite" or classification == "rare"
+            or classification == "rareelite" or classification == "worldboss") then
             posX = posX + GetSetting('combatIndicatorEliteOffset', 30)
         end
 
         -- Дополнительное смещение, если игрок разбойник и цель обычный моб
-        if isRogue and classification == "normal" then
+        if isRogue and classification == "normal" and module:IsCombatSectionEnabled("rogue") then
             posX = posX + GetSetting('combatIndicatorRogueOffset', 10)
         end
     end
@@ -2241,18 +2480,26 @@ local function UpdateIconPosition(frame, unit)
     elseif unit == "focus" then
         posY = GetSetting('combatIndicatorFocusY', 0)
     end
+    -- A fallback for native autoattack/vehicle state is not a resting state.
+    -- Outside rest areas, respect mode always uses Blizzard's original spot.
+    local nativeAnchor = unit == "player" and GetSetting('combatIndicatorPlayerRespectResting', 1) ~= 0
+        and not IsResting() and PlayerAttackIcon or nil
+    if nativeAnchor then xOffset, posY = 0, 0 end
     
     -- Check if position actually changed
     local lastPos = lastCombatIndicatorPositions[unit]
-    if lastPos and lastPos.x == xOffset and lastPos.y == posY then
+    if lastPos and lastPos.x == xOffset and lastPos.y == posY
+        and lastPos.nativeAnchor == nativeAnchor and lastPos.frame == frame then
         return -- Position hasn't changed, skip update
     end
     
     -- Update cached position
-    lastCombatIndicatorPositions[unit] = { x = xOffset, y = posY }
+    lastCombatIndicatorPositions[unit] = { x = xOffset, y = posY, nativeAnchor = nativeAnchor, frame = frame }
     
     frame:ClearAllPoints()
-    if unit == "target" then
+    if nativeAnchor then
+        frame:SetPoint("CENTER", nativeAnchor, "CENTER", 0, 0)
+    elseif unit == "target" then
         frame:SetPoint("CENTER", TargetFramePortrait or TargetFrame, "CENTER", xOffset, posY)
     elseif unit == "focus" then
         frame:SetPoint("CENTER", FocusFramePortrait or FocusFrame, "CENTER", xOffset, posY)
@@ -2294,11 +2541,13 @@ function module:UpdateCombatIndicatorPositions(forceUpdate)
 end
 
 local function SetIndicatorShown(frame, shouldShow)
+    -- Parent visibility is separate from the child's own shown flag. Clear
+    -- hidden children too, before a different target makes their parent show.
     if shouldShow then
-        if not frame:IsVisible() then
+        if not frame:IsShown() then
             frame:Show()
         end
-    elseif frame:IsVisible() then
+    elseif frame:IsShown() then
         frame:Hide()
     end
 end
@@ -2310,10 +2559,12 @@ end
 local COMBAT_INDICATOR_INTERVAL = 0.05
 
 local playerCombatIconSuppressed = false
+local playerCombatRegions = { "PlayerAttackIcon", "PlayerAttackGlow", "PlayerAttackBackground" }
 local function HideDefaultPlayerCombatIcon()
     if not playerCombatIconSuppressed then return end
-    for _, name in ipairs({ "PlayerAttackIcon", "PlayerAttackGlow", "PlayerAttackBackground" }) do
-        if _G[name] then _G[name]:Hide() end
+    for i = 1, #playerCombatRegions do
+        local region = _G[playerCombatRegions[i]]
+        if region and region:IsShown() then region:Hide() end
     end
 end
 
@@ -2341,16 +2592,34 @@ local function UpdateCombatIndicators(self, dt)
     local enabled = GetSetting('enableCombatIndicator', 0) == 1
 
     if CTT then
-        SetIndicatorShown(CTT, enabled and UnitAffectingCombat("target") and true or false)
+        SetIndicatorShown(CTT, enabled and module:IsCombatSectionEnabled("target") and UnitAffectingCombat("target") and true or false)
     end
     if CFT then
-        SetIndicatorShown(CFT, enabled and UnitAffectingCombat("focus") and true or false)
+        SetIndicatorShown(CFT, enabled and module:IsCombatSectionEnabled("focus") and UnitAffectingCombat("focus") and true or false)
     end
     local ignoreResting = GetSetting('combatIndicatorPlayerRespectResting', 1) == 0
-    SetDefaultPlayerCombatIconSuppressed(enabled and ignoreResting and CTP ~= nil)
+    local playerEnabled = enabled and module:IsCombatSectionEnabled("player")
+    local inVehicle = (UnitHasVehicleUI and UnitHasVehicleUI("player"))
+        or (UnitInVehicle and UnitInVehicle("player"))
+    local playerInCombat = playerEnabled and (UnitAffectingCombat("player")
+        or (InCombatLockdown and InCombatLockdown())
+        or (inVehicle and UnitAffectingCombat("vehicle")))
+    -- Blizzard hides its swords in vehicles. On exit its cached inCombat flag
+    -- can also lag behind the real state; keep our indicator until it catches up.
+    local needsPlayerIndicator = ignoreResting or IsResting() or inVehicle
+        or (playerInCombat and not (PlayerFrame and PlayerFrame.inCombat))
+    -- FrameXML's inCombat flag tracks autoattack, not the player's combat
+    -- state. Do not hand stale native swords/glow back after combat ends.
+    SetDefaultPlayerCombatIconSuppressed(playerEnabled and CTP ~= nil
+        and (not playerInCombat or ignoreResting or needsPlayerIndicator) and true or false)
     if CTP then
-        SetIndicatorShown(CTP, enabled and UnitAffectingCombat("player") and (ignoreResting or IsResting()) and true or false)
+        if playerEnabled then UpdateIconPosition(CTP, "player") end
+        SetIndicatorShown(CTP, playerInCombat and needsPlayerIndicator and true or false)
     end
+end
+
+function module:RefreshCombatIndicatorState()
+    UpdateCombatIndicators(combatIndicatorDriver, COMBAT_INDICATOR_INTERVAL)
 end
 
 function module:StartCombatIndicatorDriver()
@@ -2380,8 +2649,8 @@ function module:OnTargetChanged()
     if CTT and GetSetting('enableCombatIndicator', 0) == 1 then
         UpdateIconPosition(CTT, "target")
     end
-    -- Обновляем видимость индикаторов боя (проверяет UnitAffectingCombat для новой цели)
-    -- OnUpdate скрипт автоматически обновит видимость
+    -- Reconcile in this event, before a stale icon can reach the next frame.
+    self:RefreshCombatIndicatorState()
     self:UpdateHealthBarPercent(TargetFrameHealthBarPercent, "target")
     self:ForceUpdateTargetPercentDisplay()
     if self.Update3DPortraits then
@@ -2408,8 +2677,7 @@ function module:OnFocusChanged()
     if CFT and GetSetting('enableCombatIndicator', 0) == 1 then
         UpdateIconPosition(CFT, "focus")
     end
-    -- Обновляем видимость индикаторов боя (проверяет UnitAffectingCombat для нового фокуса)
-    -- OnUpdate скрипт автоматически обновит видимость
+    self:RefreshCombatIndicatorState()
     self:UpdateHealthBarPercent(FocusFrameHealthBarPercent, "focus")
     if self.Update3DPortraits then
         self:Update3DPortraits(true, "focus")
@@ -2429,12 +2697,12 @@ function module:ForceResetAllElements()
     
     -- Force update all text status bars
     if TextStatusBar_UpdateTextString then
-        if PlayerFrameHealthBar then TextStatusBar_UpdateTextString(PlayerFrameHealthBar) end
-        if PlayerFrameManaBar then TextStatusBar_UpdateTextString(PlayerFrameManaBar) end
-        if TargetFrameHealthBar then TextStatusBar_UpdateTextString(TargetFrameHealthBar) end
-        if TargetFrameManaBar then TextStatusBar_UpdateTextString(TargetFrameManaBar) end
-        if PetFrameHealthBar then TextStatusBar_UpdateTextString(PetFrameHealthBar) end
-        if PetFrameManaBar then TextStatusBar_UpdateTextString(PetFrameManaBar) end
+        if PlayerFrameHealthBar then self:RefreshStatusBarText(PlayerFrameHealthBar) end
+        if PlayerFrameManaBar then self:RefreshStatusBarText(PlayerFrameManaBar) end
+        if TargetFrameHealthBar then self:RefreshStatusBarText(TargetFrameHealthBar) end
+        if TargetFrameManaBar then self:RefreshStatusBarText(TargetFrameManaBar) end
+        if PetFrameHealthBar then self:RefreshStatusBarText(PetFrameHealthBar) end
+        if PetFrameManaBar then self:RefreshStatusBarText(PetFrameManaBar) end
     end
     
     
@@ -2479,6 +2747,9 @@ function module:RegisterPositionFrames()
     end
 
     local function FrameOnPositionChanged(frameId, xKey, yKey, point, relativePoint, xOfs, yOfs)
+        if frameId == "playerFrame" and self.RequestNativePlayerVehiclePosition then
+            self:RequestNativePlayerVehiclePosition(xOfs, yOfs)
+        end
         local panel = SarychUI and (SarychUI.PositionDragPanel or SarychUI.CombatTextDragPanel)
         if panel and panel.IsOpen and panel:IsOpen() and panel.OnDragPosition then
             if panel:OnDragPosition(frameId, xOfs, yOfs, point, relativePoint) then
@@ -2497,11 +2768,12 @@ function module:RegisterPositionFrames()
 
     -- Register PlayerFrame
     if PlayerFrame then
-        SarychUI.DragMode:RegisterFrame("playerFrame", PlayerFrame, {
+        SarychUI.DragMode:RegisterFrame("playerFrame", self.GetPlayerPositionFrame and self:GetPlayerPositionFrame() or PlayerFrame, {
             dragText = "Игрок",
             dragInsetLeft = 22,
             interceptSetPoint = false,
             getPoint = FrameGetPoint("playerFrame", "playerFrameX", "playerFrameY", -514, 200),
+            onDragUpdate = function() if self.SubmitPlayerVehicleGuide then self:SubmitPlayerVehicleGuide() end end,
             onPositionChanged = function(point, relativePoint, xOfs, yOfs)
                 FrameOnPositionChanged("playerFrame", "playerFrameX", "playerFrameY", point, relativePoint, xOfs, yOfs)
             end
@@ -2533,7 +2805,7 @@ function module:RegisterPositionFrames()
             end
         })
     end
-    if PetFrame then
+    if PetFrame and not (self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode()) then
         SarychUI.DragMode:RegisterFrame("petFrame", PetFrame, {
             dragText = "Питомец",
             interceptSetPoint = false,
@@ -2549,44 +2821,24 @@ end
 function module:ApplyPositionDragMode()
     if not SarychUI.DragMode then return end
     local showGrid = false
-    -- Проверяем, включено ли изменение позиций
-    if GetSetting('changePositions', 0) == 0 then
-        -- Do not overwrite DB from GetPoint here - after free-move anchors can
-        -- disagree with slider CENTER offsets and would desync /sui.
-        if PlayerFrame then
-            SarychUI.DragMode:EnableEditMode("playerFrame", false, false, false)
-        end
-        if TargetFrame then
-            SarychUI.DragMode:EnableEditMode("targetFrame", false, false, false)
-        end
-        if FocusFrame then
-            SarychUI.DragMode:EnableEditMode("focusFrame", false, false, false)
-        end
-    else
-        local showPlayer = GetSetting('showPlayerDragFrame', 0) == 1
-            or GetSetting('showPositionDragFrame', 0) == 1
-        local showTarget = GetSetting('showTargetDragFrame', 0) == 1
-            or GetSetting('showPositionDragFrame', 0) == 1
-        local showFocus = GetSetting('showFocusDragFrame', 0) == 1
-            or GetSetting('showPositionDragFrame', 0) == 1
-        showGrid = GetSetting('showPositionGrid', 0) == 1
-            or showPlayer or showTarget or showFocus
-
-        if PlayerFrame then
-            SarychUI.DragMode:EnableEditMode("playerFrame", true, showPlayer, showGrid)
-        end
-        if TargetFrame then
-            SarychUI.DragMode:EnableEditMode("targetFrame", true, showTarget, showGrid)
-        end
-        if FocusFrame then
-            SarychUI.DragMode:EnableEditMode("focusFrame", true, showFocus, showGrid)
-        end
+    for _, entry in ipairs({
+        {"playerFrame", PlayerFrame, "showPlayerDragFrame"},
+        {"targetFrame", TargetFrame, "showTargetDragFrame"},
+        {"focusFrame", FocusFrame, "showFocusDragFrame"},
+    }) do
+        local id, frame, flag = unpack(entry)
+        local enabled = self:IsFramePositionEnabled(id)
+        local show = enabled and (SettingOn(flag, 0) or SettingOn("showPositionDragFrame", 0))
+        local grid = enabled and (show or SettingOn("showPositionGrid", 0))
+        if frame then SarychUI.DragMode:EnableEditMode(id, enabled, show, grid) end
+        showGrid = showGrid or grid
     end
 
-    local petEnabled = GetSetting('changePetPosition', 0) == 1
+    local petEnabled = self:IsFramePositionEnabled("petFrame")
     local showPet = petEnabled and GetSetting('showPetDragFrame', 0) == 1
     local petData = SarychUI.DragMode:GetFrameData("petFrame")
-    if PetFrame and (petEnabled or (petData and petData._suiWasEnabled)) then
+    if PetFrame and not (self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode())
+        and (petEnabled or (petData and petData._suiWasEnabled)) then
         SarychUI.DragMode:EnableEditMode("petFrame", petEnabled, showPet, showPet)
         if petData then petData._suiWasEnabled = petEnabled end
     end

@@ -34,10 +34,6 @@ local function Spell()
 	local db = DB()
 	return db and db.spells and selectedSpell and db.spells[selectedSpell]
 end
-local function GlowEnabled()
-	local spell = Spell()
-	return spell and spell.highlight ~= nil and spell.highlight ~= false and spell.highlight ~= 0
-end
 local function GlowKind()
 	local spell = Spell()
 	return spell and (spell.glowType or "border") or "border"
@@ -138,6 +134,10 @@ function extension:GetOptions(forGroupFrames)
 						group = ContextToggle("group", "PA_Party", 2),
 						raid = ContextToggle("raid", "PA_Raid", 3),
 					} },
+                trinketsInsideFrame = { type = "toggle", name = "ui.party_abilities.trinkets_inside_frame", order = 3.1,
+                    width = "full", suiFullRow = true,
+                    get = function() return DB().trinketsInsideFrame == true end,
+                    set = function(_, value) DB().trinketsInsideFrame = value and true or false; Refresh() end },
 				showPlayer = { type = "toggle", name = function() return L["PA_ShowPlayer"] end, order = 3,
 					get = function() return DB().showPlayer ~= false end,
 					set = function(_, value) DB().showPlayer = value; Refresh() end },
@@ -243,22 +243,20 @@ function extension:GetOptions(forGroupFrames)
 				glowType = { type = "select", name = function() return L["PA_GlowType"] end, order = 2,
 					values = { border = L["PA_Border"], Pixel = L["PA_Pixel"], ACShine = L["PA_AutoCast"],
 						buttonOverlay = L["PA_ButtonGlow"], proc = SUI:T("ui.cooldowns.proc_glow"), __order = { "border", "Pixel", "ACShine", "buttonOverlay", "proc" } },
-					hidden = function() return not GlowEnabled() end,
 					get = function() return GlowKind() end,
 					set = function(_, value) Spell().glowType = value; Refresh() end },
 				glowWhen = { type = "select", name = function() return L["PA_GlowWhen"] end, order = 3,
 					values = { always = L["PA_Always"], cooldown = L["PA_OnlyCooldown"], ready = L["PA_OnlyReady"],
 						active = L["PA_WhileActive"],
 						__order = { "always", "cooldown", "ready", "active" } },
-					hidden = function() return not GlowEnabled() end,
 					get = function() return Spell() and (Spell().glowWhen or "cooldown") end,
 					set = function(_, value) Spell().glowWhen = value; ApplySpell() end },
 				useGlowColor = { type = "toggle", name = function() return L["PA_UseGlowColor"] end, order = 4,
-					hidden = function() return not GlowEnabled() or GlowKind() == "border" end,
+					hidden = function() return GlowKind() == "border" end,
 					get = function() return Spell() and Spell().useGlowColor and true or false end,
 					set = function(_, value) Spell().useGlowColor = value and true or false; Refresh() end },
 				glowColor = { type = "color", name = function() return L["PA_GlowColor"] end, order = 5,
-					hasAlpha = true, hidden = function() return not GlowEnabled() end,
+					hasAlpha = true,
 					disabled = function()
 						if GlowKind() == "border" then return false end
 						return not (Spell() and Spell().useGlowColor)
@@ -273,14 +271,14 @@ function extension:GetOptions(forGroupFrames)
 					end },
 				glowDuration = { type = "range", name = function() return SUI:T("ui.cooldowns.glow_cycle_duration") end,
                     order = 5.5, min = 0.1, max = 5, step = 0.1,
-                    hidden = function() return not GlowEnabled() or GlowKind() ~= "proc" end,
+                    hidden = function() return GlowKind() ~= "proc" end,
                     get = function() return tonumber(Spell() and Spell().glowDuration) or 1 end,
                     set = function(_, value) Spell().glowDuration = value; ApplySpell() end },
 				glowLines = { type = "range", name = function() return L["PA_GlowLines"] end, order = 6,
 					min = 1, max = 30, step = 1,
 					hidden = function()
 						local kind = GlowKind()
-						return not GlowEnabled() or kind == "border" or kind == "buttonOverlay" or kind == "proc"
+						return kind == "border" or kind == "buttonOverlay" or kind == "proc"
 					end,
 					get = function() return Spell() and (tonumber(Spell().glowLines) or 8) or 8 end,
 					set = function(_, value) Spell().glowLines = value; ApplySpell() end },
@@ -288,25 +286,25 @@ function extension:GetOptions(forGroupFrames)
 					min = -2, max = 2, step = 0.05,
 					hidden = function()
 						local kind = GlowKind()
-						return not GlowEnabled() or kind == "border" or kind == "buttonOverlay" or kind == "proc"
+						return kind == "border" or kind == "buttonOverlay" or kind == "proc"
 					end,
 					get = function() return Spell() and (tonumber(Spell().glowFrequency) or 0.25) or 0.25 end,
 					set = function(_, value) Spell().glowFrequency = value; ApplySpell() end },
 				glowLength = { type = "range", name = function() return L["PA_GlowLength"] end, order = 8,
 					min = 1, max = 20, step = 0.05,
-					hidden = function() return not GlowEnabled() or GlowKind() ~= "Pixel" end,
+					hidden = function() return GlowKind() ~= "Pixel" end,
 					get = function() return Spell() and (tonumber(Spell().glowLength) or 10) or 10 end,
 					set = function(_, value) Spell().glowLength = value; ApplySpell() end },
 				glowThickness = { type = "range", name = function() return L["PA_GlowThickness"] end, order = 9,
 					min = 0.05, max = 20, step = 0.05,
-					hidden = function() return not GlowEnabled() or GlowKind() ~= "Pixel" end,
+					hidden = function() return GlowKind() ~= "Pixel" end,
 					get = function() return Spell() and (tonumber(Spell().glowThickness) or 1) or 1 end,
 					set = function(_, value) Spell().glowThickness = value; ApplySpell() end },
 				glowX = { type = "range", name = function() return L["PA_GlowOffsetX"] end, order = 10,
 					min = -100, max = 100, step = 0.5,
 					hidden = function()
 						local kind = GlowKind()
-						return not GlowEnabled() or kind == "border" or kind == "buttonOverlay" or kind == "proc"
+						return kind == "border" or kind == "buttonOverlay" or kind == "proc"
 					end,
 					get = function() return Spell() and (tonumber(Spell().glowXOffset) or 0) or 0 end,
 					set = function(_, value) Spell().glowXOffset = value; ApplySpell() end },
@@ -314,17 +312,17 @@ function extension:GetOptions(forGroupFrames)
 					min = -100, max = 100, step = 0.5,
 					hidden = function()
 						local kind = GlowKind()
-						return not GlowEnabled() or kind == "border" or kind == "buttonOverlay" or kind == "proc"
+						return kind == "border" or kind == "buttonOverlay" or kind == "proc"
 					end,
 					get = function() return Spell() and (tonumber(Spell().glowYOffset) or 0) or 0 end,
 					set = function(_, value) Spell().glowYOffset = value; ApplySpell() end },
 				glowScale = { type = "range", name = function() return L["PA_GlowScale"] end, order = 12,
 					min = 0.05, max = 10, step = 0.05,
-					hidden = function() return not GlowEnabled() or GlowKind() ~= "ACShine" end,
+					hidden = function() return GlowKind() ~= "ACShine" end,
 					get = function() return Spell() and (tonumber(Spell().glowScale) or 1) or 1 end,
 					set = function(_, value) Spell().glowScale = value; ApplySpell() end },
 				glowBorder = { type = "toggle", name = function() return L["PA_GlowBorder"] end, order = 13,
-					hidden = function() return not GlowEnabled() or GlowKind() ~= "Pixel" end,
+					hidden = function() return GlowKind() ~= "Pixel" end,
 					get = function() return Spell() and Spell().glowBorder and true or false end,
 					set = function(_, value) Spell().glowBorder = value and true or false; ApplySpell() end },
 				} },

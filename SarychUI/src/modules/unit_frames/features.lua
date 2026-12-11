@@ -1,4 +1,3 @@
-local module = SarychUI.modules.frame
 -- Pet name display: keep the legacy setting (0: full, 1: shorten, 2: hide).
 local S = {}
 local FRAME_MODULE = "frame"
@@ -16,6 +15,7 @@ local MAX_NAME_LENGTH = 26
 local function ShortenPetName(frame)
     local db = FrameDB()
     if not db or not db.enabled then return end
+    if db.appearanceSections and db.appearanceSections.petNames == false then return end
 
     if not S.petNameShorteningEnabled then return end
     local mode = db.enablePetNameShortening
@@ -36,7 +36,7 @@ end
 
 function SarychUI.modules.frame:ApplyPetNameShortening()
     local db = FrameDB()
-    if not db or not db.enabled then
+    if not db or not db.enabled or (db.appearanceSections and db.appearanceSections.petNames == false) then
         if S.petNameShorteningEnabled then
             SarychUI.modules.frame:DisablePetNameShortening()
         end

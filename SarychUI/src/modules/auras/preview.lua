@@ -8,13 +8,6 @@ local tonumber = tonumber
 
 SarychUI = SarychUI or {}
 
-local function Tr(s)
-	if type(s) ~= "string" or s == "" then return s end
-	if SarychUI.T then return SarychUI:T(s) end
-	return s
-end
-
-
 local function MakeBucket(name)
 	SarychUI[name] = SarychUI[name] or {}
 	local bucket = SarychUI[name]
@@ -92,16 +85,7 @@ local BUFF_OFFSET_X = 3
 local DEBUFF_OFFSET_X = 4
 local TOT_DEBUFF_SIZE = 12
 
-local PORTRAITS = {
-	"Interface\\CharacterFrame\\TemporaryPortrait-Male-Human",
-	"Interface\\CharacterFrame\\TemporaryPortrait-Female-Human",
-	"Interface\\CharacterFrame\\TemporaryPortrait-Male-Orc",
-	"Interface\\CharacterFrame\\TemporaryPortrait-Female-Orc",
-	"Interface\\CharacterFrame\\TemporaryPortrait-Male-NightElf",
-	"Interface\\CharacterFrame\\TemporaryPortrait-Female-NightElf",
-	"Interface\\CharacterFrame\\TemporaryPortrait-Male-Tauren",
-	"Interface\\CharacterFrame\\TemporaryPortrait-Female-BloodElf",
-}
+
 
 local BUFF_ICONS = {
 	"Interface\\Icons\\Spell_Holy_FlashHeal",
@@ -143,6 +127,8 @@ local function Live(key, fallback)
 end
 
 local function LiveFlag(key, fallback)
+	if (key == "hideTargetAuras" or key == "hideFocusAuras" or key == "hideTargetOfTargetAuras")
+		and AurasDB().frameAuraHidingEnabled == false then return false end
 	local v = Live(key, fallback)
 	return v == 1 or v == true
 end
@@ -438,121 +424,16 @@ local function MakeToTDebuffs(parent)
 	return row
 end
 
--- TargetFrame-style: portrait RIGHT, bars LEFT (UI-TargetingFrame).
-local function MakeTargetLike(parent, label, hp, mana, portraitPath)
-	local f = CreateFrame("Frame", nil, parent, nil, "auras.preview:5")
-	f:SetSize(232, 100)
-
-	local bg = f:CreateTexture(nil, "BACKGROUND")
-	bg:SetSize(119, 41)
-	bg:SetPoint("TOPRIGHT", -106, -22)
-	bg:SetTexture("Interface\\Buttons\\WHITE8X8")
-	bg:SetVertexColor(0, 0, 0, 0.5)
-
-	local portrait = f:CreateTexture(nil, "ARTWORK")
-	portrait:SetSize(64, 64)
-	portrait:SetPoint("TOPRIGHT", -42, -12)
-	portrait:SetTexture(portraitPath or PORTRAITS[1])
-	f.portrait = portrait
-
-	local nameFs = f:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-	nameFs:SetSize(100, 12)
-	nameFs:SetPoint("CENTER", -50, 19)
-	nameFs:SetText(label)
-
-	local health = CreateFrame("StatusBar", nil, f, nil, "auras.preview:6")
-	health:SetSize(119, 12)
-	health:SetPoint("TOPRIGHT", -106, -41)
-	health:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-	health:SetMinMaxValues(0, 1)
-	health:SetValue(hp or 0.7)
-	health:SetStatusBarColor(0, 1, 0)
-	health:SetFrameLevel(f:GetFrameLevel() + 1)
-
-	local power = CreateFrame("StatusBar", nil, f, nil, "auras.preview:7")
-	power:SetSize(119, 12)
-	power:SetPoint("TOPRIGHT", -106, -52)
-	power:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-	power:SetMinMaxValues(0, 1)
-	power:SetValue(mana or 0.5)
-	power:SetStatusBarColor(0, 0, 1)
-	power:SetFrameLevel(f:GetFrameLevel() + 1)
-
-	local borderFrame = CreateFrame("Frame", nil, f, nil, "auras.preview:8")
-	borderFrame:SetAllPoints()
-	borderFrame:SetFrameLevel(f:GetFrameLevel() + 3)
-	local border = borderFrame:CreateTexture(nil, "ARTWORK")
-	border:SetAllPoints()
-	border:SetTexture("Interface\\TargetingFrame\\UI-TargetingFrame")
-	border:SetTexCoord(0.09375, 1.0, 0, 0.78125)
-
-	return f
-end
-
--- TargetofTargetFrameTemplate: 93x45, BOTTOMRIGHT of Target -35,-10.
--- Visual chrome matches UI-TargetofTargetFrame (same family as small targeting frame).
-local function MakeToTPreview(parent, label, portraitPath)
-	local f = CreateFrame("Frame", nil, parent, nil, "auras.preview:9")
-	f:SetSize(93, 45)
-
-	local portrait = f:CreateTexture(nil, "BACKGROUND")
-	portrait:SetSize(35, 35)
-	portrait:SetPoint("TOPLEFT", 6, -5)
-	portrait:SetTexture(portraitPath or PORTRAITS[3])
-	f.portrait = portrait
-
-	local nameFs = f:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
-	nameFs:SetPoint("BOTTOMLEFT", 42, 2)
-	nameFs:SetText(label)
-
-	local health = CreateFrame("StatusBar", nil, f, nil, "auras.preview:10")
-	health:SetSize(46, 7)
-	health:SetPoint("TOPRIGHT", -2, -15)
-	health:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-	health:SetMinMaxValues(0, 1)
-	health:SetValue(0.65)
-	health:SetStatusBarColor(0, 1, 0)
-	health:SetFrameLevel(f:GetFrameLevel() + 1)
-
-	local mana = CreateFrame("StatusBar", nil, f, nil, "auras.preview:11")
-	mana:SetSize(46, 7)
-	mana:SetPoint("TOPRIGHT", -2, -23)
-	mana:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
-	mana:SetMinMaxValues(0, 1)
-	mana:SetValue(0.4)
-	mana:SetStatusBarColor(0, 0, 1)
-	mana:SetFrameLevel(f:GetFrameLevel() + 1)
-
-	local borderFrame = CreateFrame("Frame", nil, f, nil, "auras.preview:12")
-	borderFrame:SetAllPoints()
-	borderFrame:SetFrameLevel(f:GetFrameLevel() + 3)
-	local border = borderFrame:CreateTexture(nil, "ARTWORK")
-	border:SetSize(93, 45)
-	border:SetPoint("TOPLEFT", 0, 0)
-	border:SetTexture("Interface\\TargetingFrame\\UI-TargetofTargetFrame")
-	border:SetTexCoord(0.015625, 0.7265625, 0, 0.703125)
-
-	return f
-end
-
-local FRAME_SCALE = 0.85
+local FRAME_SCALE = SarychUI.UnitFramePreview.SCALE
 local FRAME_W = 232
 local FRAME_H = 100
 local FRAME_GAP = 12
 local PREVIEW_H = 158
-local GROW_UP_PAD = 80
 
 function Preview:Create(parent)
 	self:ClearStickyHosts()
 
-	local host = CreateFrame("Frame", nil, parent, nil, "auras.preview:13")
-	host:SetHeight(PREVIEW_H)
-	host.spacer = host
-	SarychUI.OptionsPreviews:Style(host)
-
-	local stage = CreateFrame("Frame", nil, host, nil, "auras.preview:14")
-	stage:SetPoint("TOPLEFT", 6, -6)
-	stage:SetPoint("BOTTOMRIGHT", -6, 6)
+	local host, stage = SarychUI.UnitFramePreview:CreateHost(parent, PREVIEW_H)
 
 	-- Same two-frame row as Frames preview: target left, focus right.
 	local wrap = CreateFrame("Frame", nil, stage, nil, "auras.preview:15")
@@ -560,18 +441,18 @@ function Preview:Create(parent)
 	wrap:SetScale(FRAME_SCALE)
 	wrap:SetPoint("TOP", stage, "TOP", 0, -2)
 
-	local target = MakeTargetLike(wrap, Tr(SarychUI:T("ui.target_1d6ae787")), 0.72, 0.55, PORTRAITS[1])
+	local target = SarychUI.UnitFramePreview:Create(wrap, "target", { label = "ui.target_1d6ae787" })
 	target:SetPoint("TOPLEFT", wrap, "TOPLEFT", 0, 0)
 	AttachAuras(target, false)
 
-	local tot = MakeToTPreview(wrap, Tr(SarychUI:T("ui.options_aceb0a24a3")), PORTRAITS[5])
+	local tot = SarychUI.UnitFramePreview:Create(wrap, "targettarget", { label = "ui.options_aceb0a24a3" })
 	tot:SetPoint("BOTTOMRIGHT", target, "BOTTOMRIGHT", -35, -10)
 	tot:SetFrameLevel((target:GetFrameLevel() or 1) + 6)
 
 	local totAuras = MakeToTDebuffs(tot)
 	totAuras:SetPoint("TOPLEFT", tot, "TOPRIGHT", 4, -10)
 
-	local focus = MakeTargetLike(wrap, Tr(SarychUI:T("ui.focus_1913a1d2")), 0.58, 0.8, PORTRAITS[8])
+	local focus = SarychUI.UnitFramePreview:Create(wrap, "focus", { label = "ui.focus_1913a1d2" })
 	focus:SetPoint("TOPRIGHT", wrap, "TOPRIGHT", 0, 0)
 	AttachAuras(focus, false)
 
@@ -581,19 +462,15 @@ function Preview:Create(parent)
 	host._tot = tot
 
 	local function Layout()
+		SarychUI.UnitFramePreview:Refresh(target)
+		SarychUI.UnitFramePreview:Refresh(focus)
+		SarychUI.UnitFramePreview:Refresh(tot)
 		local hideFocus = LiveFlag("hideFocusAuras", true)
 		local hideTarget = LiveFlag("hideTargetAuras", false)
 		local hideToT = LiveFlag("hideTargetOfTargetAuras", true)
 		local showDispel = LiveFlag("enableDispelHighlight", true)
 		local growUp = LiveFlag("frameAurasGrowUp", false)
 		local startY = tonumber(Live("frameAurasGrowUpY", -17)) or -17
-		local topPad = growUp and math.max(GROW_UP_PAD, 48 + startY) or 0
-
-		wrap:SetHeight(FRAME_H + (growUp and (topPad + 12) or 72))
-		target:ClearAllPoints()
-		focus:ClearAllPoints()
-		target:SetPoint("TOPLEFT", wrap, "TOPLEFT", 0, -topPad)
-		focus:SetPoint("TOPRIGHT", wrap, "TOPRIGHT", 0, -topPad)
 
 		if hideToT then
 			totAuras:Hide()
@@ -617,10 +494,33 @@ function Preview:Create(parent)
 			SetUnitAurasShown(focus, true)
 			SetStealableVisible(focus, showDispel)
 		end
+
+		-- Fit the whole sample, including the ToT frame, inside the fixed preview.
+		-- Use a conservative row envelope: a row cannot exceed the largest icon
+		-- plus the doubled spacing used for the player's own auras.
+		local small, large = AuraPreviewSizes()
+		local rows = math.max(hideTarget and 0 or target.auraRows or 0,
+			hideFocus and 0 or focus.auraRows or 0)
+		local auraHeight = rows * (math.max(small, large) + 2 * AURA_OFFSET_Y)
+		local topPad = growUp and rows > 0 and math.max(0, startY + auraHeight) or 0
+		local bottom = FRAME_H + 10 -- ToT extends below its parent by ten units.
+		if not growUp and rows > 0 then bottom = math.max(bottom, FRAME_H - AURA_START_Y + auraHeight) end
+		local height = topPad + bottom
+		wrap:SetHeight(height)
+		local width = host:GetWidth()
+		if not width or width <= 0 then width = parent:GetWidth() end
+		if not width or width <= 0 then width = wrap:GetWidth() * FRAME_SCALE + 12 end
+		wrap:SetScale(math.min(FRAME_SCALE, math.max(1, width - 12) / wrap:GetWidth(),
+			math.max(1, host:GetHeight() - 16) / height))
+		target:ClearAllPoints()
+		focus:ClearAllPoints()
+		target:SetPoint("TOPLEFT", wrap, "TOPLEFT", 0, -topPad)
+		focus:SetPoint("TOPRIGHT", wrap, "TOPRIGHT", 0, -topPad)
 	end
 
 	host.Refresh = Layout
 	host:SetScript("OnShow", Layout)
+	host:SetScript("OnSizeChanged", Layout)
 	Layout()
 	if SarychUI.OptionsPool then SarychUI.OptionsPool:TrackPreview(self, host) else tinsert(self._instances, host) end
 	return host

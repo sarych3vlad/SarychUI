@@ -1,5 +1,5 @@
 -- Glyph spell icons from the WoW client for Talented and Blizzard's glyph UI.
--- Embedded into SarychUI: Tools → Utilities.
+-- Shared by the Talents extension and Blizzard glyph sockets.
 
 local GAME_ICON_PATH = "Interface\\Icons\\"
 local MAJOR_GLYPH_ICON_SIZE = 60
@@ -27,20 +27,6 @@ function EG.IsItemIconsEnabled()
 	local db = mods and mods.talents
 	return not (db and (db.easyGlyphSkipItems == 1 or db.easyGlyphSkipItems == true))
 end
-
-local SOCKET_ICON_MAJOR_SCALE = 1.60
-local SOCKET_ICON_MINOR_SCALE = 1.16
-local SOCKET_ICON_DEFAULT_SCALE = 1.20
-local SOCKET_MAJOR_RING_SCALE = 1.90
-
-local SOCKET_OFFSET_X = 0
-local SOCKET_OFFSET_Y = 0
-local SOCKET_OVERLAY_DRAW_LAYER = "ARTWORK"
-local SOCKET_RING_DRAW_LAYER = "OVERLAY"
-local SOCKET_OVERLAY_SUBLEVEL = 3
-local SOCKET_RING_SUBLEVEL = 12
-local SOCKET_OVERLAY_FRAMELEVEL_BONUS = 20
-local SOCKET_RING_FRAMELEVEL_BONUS = 40
 
 -- Match glyph names to their corresponding icons in the WoW client.
 local glyphIconMap = {
@@ -579,119 +565,10 @@ local function SetFullIconTexture(textureObject, texturePath)
     end
 end
 
-local function HideTexture(textureObject)
-    if textureObject and type(textureObject.Hide) == "function" then
-        textureObject:Hide()
-    end
-end
-
 local function ShowTexture(textureObject)
     if textureObject and type(textureObject.Show) == "function" then
         textureObject:Show()
     end
-end
-
-local function SetTextureLayer(textureObject, drawLayer, subLevel)
-    if textureObject and type(textureObject.SetDrawLayer) == "function" then
-        textureObject:SetDrawLayer(drawLayer, subLevel)
-    end
-end
-
-local function HideSocketOverlay(slotFrame)
-    if slotFrame then
-        HideTexture(slotFrame._EasyGlyphOverlay)
-    end
-end
-
-local function HideSocketRing(slotFrame)
-    if slotFrame then
-        HideTexture(slotFrame._EasyGlyphMajorRing)
-    end
-end
-
-local function CreateHolder(slotFrame, key, frameLevelBonus)
-    if not slotFrame or type(CreateFrame) ~= "function" then
-        return nil
-    end
-
-    if slotFrame[key] then
-        return slotFrame[key]
-    end
-
-    local holder = CreateFrame("Frame", nil, slotFrame)
-    if not holder then
-        return nil
-    end
-
-    if type(holder.SetAllPoints) == "function" then
-        holder:SetAllPoints(slotFrame)
-    end
-
-    if type(holder.SetFrameStrata) == "function" and type(slotFrame.GetFrameStrata) == "function" then
-        holder:SetFrameStrata(slotFrame:GetFrameStrata())
-    end
-
-    if type(holder.SetFrameLevel) == "function" and type(slotFrame.GetFrameLevel) == "function" then
-        holder:SetFrameLevel((slotFrame:GetFrameLevel() or 0) + frameLevelBonus)
-    end
-
-    slotFrame[key] = holder
-    return holder
-end
-
-local function RefreshHolderLevel(slotFrame, key, frameLevelBonus)
-    local holder = slotFrame and slotFrame[key]
-    if holder and type(holder.SetFrameLevel) == "function" and type(slotFrame.GetFrameLevel) == "function" then
-        holder:SetFrameLevel((slotFrame:GetFrameLevel() or 0) + frameLevelBonus)
-    end
-end
-
-local function CreateSlotTexture(slotFrame, textureKey, holderKey, frameLevelBonus, drawLayer, subLevel)
-    if not slotFrame then
-        return nil
-    end
-
-    if slotFrame[textureKey] then
-        return slotFrame[textureKey]
-    end
-
-    local holder = CreateHolder(slotFrame, holderKey, frameLevelBonus) or slotFrame
-    if type(holder.CreateTexture) ~= "function" then
-        return nil
-    end
-
-    local textureObject = holder:CreateTexture(nil, drawLayer)
-    if not textureObject then
-        return nil
-    end
-
-    SetTextureLayer(textureObject, drawLayer, subLevel)
-    HideTexture(textureObject)
-
-    slotFrame[textureKey] = textureObject
-    return textureObject
-end
-
-local function GetOrCreateSocketOverlay(slotFrame)
-    return CreateSlotTexture(
-        slotFrame,
-        "_EasyGlyphOverlay",
-        "_EasyGlyphOverlayHolder",
-        SOCKET_OVERLAY_FRAMELEVEL_BONUS,
-        SOCKET_OVERLAY_DRAW_LAYER,
-        SOCKET_OVERLAY_SUBLEVEL
-    )
-end
-
-local function GetOrCreateSocketRing(slotFrame)
-    return CreateSlotTexture(
-        slotFrame,
-        "_EasyGlyphMajorRing",
-        "_EasyGlyphRingHolder",
-        SOCKET_RING_FRAMELEVEL_BONUS,
-        SOCKET_RING_DRAW_LAYER,
-        SOCKET_RING_SUBLEVEL
-    )
 end
 
 local function SaveSocketTextureLayout(slotFrame)
@@ -761,93 +638,6 @@ local function RestoreSocketTextureLayout(slotFrame)
             end
         end
     end
-end
-
-local function GetSocketBaseSize(slotFrame)
-    SaveSocketTextureLayout(slotFrame)
-
-    local layout = slotFrame and slotFrame._EasyGlyphSocketLayout or nil
-    local width = layout and layout.width
-    local height = layout and layout.height
-
-    if (not width or width <= 0) and slotFrame and slotFrame.glyph and type(slotFrame.glyph.GetWidth) == "function" then
-        width = slotFrame.glyph:GetWidth()
-    end
-
-    if (not height or height <= 0) and slotFrame and slotFrame.glyph and type(slotFrame.glyph.GetHeight) == "function" then
-        height = slotFrame.glyph:GetHeight()
-    end
-
-    return width or 64, height or 64
-end
-
-local function GetSocketIconScale(glyphType)
-    if glyphType == 1 then
-        return SOCKET_ICON_MAJOR_SCALE
-    end
-
-    if glyphType == 2 then
-        return SOCKET_ICON_MINOR_SCALE
-    end
-
-    return SOCKET_ICON_DEFAULT_SCALE
-end
-
-local function LayoutCenteredTexture(textureObject, slotFrame, width, height, scale, drawLayer, subLevel)
-    if not textureObject or not slotFrame then
-        return
-    end
-
-    if type(textureObject.ClearAllPoints) == "function" then
-        textureObject:ClearAllPoints()
-    end
-
-    if type(textureObject.SetPoint) == "function" then
-        textureObject:SetPoint("CENTER", slotFrame, "CENTER", SOCKET_OFFSET_X, SOCKET_OFFSET_Y)
-    end
-
-    if type(textureObject.SetWidth) == "function" then
-        textureObject:SetWidth(width * scale)
-    end
-
-    if type(textureObject.SetHeight) == "function" then
-        textureObject:SetHeight(height * scale)
-    end
-
-    SetTextureLayer(textureObject, drawLayer, subLevel)
-end
-
-local function ApplySocketOverlayLayout(slotFrame, glyphType)
-    local overlay = GetOrCreateSocketOverlay(slotFrame)
-    if not overlay then
-        return nil
-    end
-
-    RefreshHolderLevel(slotFrame, "_EasyGlyphOverlayHolder", SOCKET_OVERLAY_FRAMELEVEL_BONUS)
-
-    local width, height = GetSocketBaseSize(slotFrame)
-    LayoutCenteredTexture(overlay, slotFrame, width, height, GetSocketIconScale(glyphType), SOCKET_OVERLAY_DRAW_LAYER, SOCKET_OVERLAY_SUBLEVEL)
-
-    return overlay
-end
-
-local function ApplySocketRingLayout(slotFrame, glyphType)
-    if glyphType ~= 1 then
-        HideSocketRing(slotFrame)
-        return nil
-    end
-
-    local ring = GetOrCreateSocketRing(slotFrame)
-    if not ring then
-        return nil
-    end
-
-    RefreshHolderLevel(slotFrame, "_EasyGlyphRingHolder", SOCKET_RING_FRAMELEVEL_BONUS)
-
-    local width, height = GetSocketBaseSize(slotFrame)
-    LayoutCenteredTexture(ring, slotFrame, width, height, SOCKET_MAJOR_RING_SCALE, SOCKET_RING_DRAW_LAYER, SOCKET_RING_SUBLEVEL)
-
-    return ring
 end
 
 local function GetSlotTalentGroup(slotFrame)
@@ -928,8 +718,6 @@ local function ApplySocketedGlyphIcon(slotFrame, slotID)
 
     if not EG.IsEnabled() then
         HideCircularGlyph(slotFrame)
-        HideSocketOverlay(slotFrame)
-        HideSocketRing(slotFrame)
         RestoreSocketTextureLayout(slotFrame)
         return
     end
@@ -937,8 +725,6 @@ local function ApplySocketedGlyphIcon(slotFrame, slotID)
     local iconStem, glyphType = GetSocketIconStemAndType(slotID, slotFrame)
     if not slotFrame.glyph then
         HideCircularGlyph(slotFrame)
-        HideSocketOverlay(slotFrame)
-        HideSocketRing(slotFrame)
         return
     end
 
@@ -948,8 +734,6 @@ local function ApplySocketedGlyphIcon(slotFrame, slotID)
     -- resurrect the previous glyph when its Update hook runs after removal.
     if isTalentedSlot and (not iconStem or not slotFrame.glyph:IsShown()) then
         HideCircularGlyph(slotFrame)
-        HideSocketOverlay(slotFrame)
-        HideSocketRing(slotFrame)
         return
     end
     if not isTalentedSlot then
@@ -958,13 +742,8 @@ local function ApplySocketedGlyphIcon(slotFrame, slotID)
     end
     if not iconStem then
         HideCircularGlyph(slotFrame)
-        HideSocketOverlay(slotFrame)
-        HideSocketRing(slotFrame)
         return
     end
-
-    HideSocketOverlay(slotFrame)
-    HideSocketRing(slotFrame)
     SetFullIconTexture(slotFrame.glyph, BuildTexturePath(iconStem))
     ShowTexture(slotFrame.glyph)
     local iconSize = glyphType == 2 and MINOR_GLYPH_ICON_SIZE or MAJOR_GLYPH_ICON_SIZE
@@ -1203,8 +982,6 @@ local function RestoreTalentedGlyphs()
 
     for _, glyph in ipairs(frame.glyphs) do
         HideCircularGlyph(glyph)
-        HideSocketOverlay(glyph)
-        HideSocketRing(glyph)
         RestoreSocketTextureLayout(glyph)
     end
 
@@ -1279,8 +1056,6 @@ local function RestoreAllGlyphs()
     for i = 1, numSlots do
         local slotFrame = _G["GlyphFrameGlyph" .. i]
         HideCircularGlyph(slotFrame)
-        HideSocketOverlay(slotFrame)
-        HideSocketRing(slotFrame)
         RestoreSocketTextureLayout(slotFrame)
     end
 
@@ -1446,8 +1221,6 @@ function EG.RestoreTalentedSocketArt(slotFrame)
         SizeCenteredTexture(slotFrame.glyph, slotFrame, 53, 0)
         slotFrame.glyph:SetTexCoord(0, 1, 0, 1)
     end
-    HideSocketOverlay(slotFrame)
-    HideSocketRing(slotFrame)
 end
 
 function EG.ApplyTalentedSocketArt(slotFrame, glyphType)
@@ -1459,8 +1232,6 @@ function EG.ApplyTalentedSocketArt(slotFrame, glyphType)
     local path = slotFrame.glyph and slotFrame.glyph.GetTexture and slotFrame.glyph:GetTexture()
     DrawCircularGlyph(slotFrame, path,
         glyphType == 2 and MINOR_GLYPH_ICON_SIZE or MAJOR_GLYPH_ICON_SIZE)
-    HideSocketOverlay(slotFrame)
-    HideSocketRing(slotFrame)
 end
 
 function EG.Apply()

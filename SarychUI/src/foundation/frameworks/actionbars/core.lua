@@ -1,6 +1,18 @@
 -- Shared lifecycle for action-bar layouts. Styles own geometry and artwork.
 local Framework = {}
 SarychUI.ActionBars = Framework
+-- Additional action buttons participate in the existing text/skin passes.
+Framework.extraButtons = {}
+function Framework:RegisterActionButton(button)
+    self.extraButtons[#self.extraButtons + 1] = button
+    for _, callback in pairs(self.buttonObservers or {}) do callback(button) end
+end
+
+function Framework:ObserveActionButtons(key, callback)
+    self.buttonObservers = self.buttonObservers or {}
+    self.buttonObservers[key] = callback
+    for _, button in ipairs(self.extraButtons) do callback(button) end
+end
 local Runtime = {}
 Runtime.__index = Runtime
 local runtimes, hooks = {}, {}
@@ -73,6 +85,8 @@ function Runtime:CanLayout()
 end
 
 function Runtime:FinishLayout()
+    local module = SarychUI.modules and SarychUI.modules.mainmenubar
+    if module and module.CreatedPanels then module.CreatedPanels:RequestLayout() end
     self.style.layoutPending, self.style.layoutDelay = false, 0
     self.style.controller:Hide()
 end
@@ -82,6 +96,7 @@ function Runtime:OnEvent(event, unit, ...)
     if not style.active then return end
     if event == "CVAR_UPDATE" then
         if BAR_CVARS[type(unit) == "string" and unit:lower() or ""] then self:RequestLayout() end
+        if options.onCVarUpdate then options.onCVarUpdate(style, unit, ...) end
         return
     end
     if event == "UNIT_ENTERING_VEHICLE" then
@@ -119,6 +134,8 @@ local function Dispatch(name, ...)
                 if not skinName then
                     if options.positionMicroMenu then options.positionMicroMenu(style) end
                     runtime:RequestLayout(VEHICLE_DELAY)
+                elseif options.positionVehicleMicroMenu then
+                    options.positionVehicleMicroMenu(style)
                 end
             elseif name == "VehicleMenuBar_UpdateActionBars" then
                 if options.refreshVehicleHotkeys then options.refreshVehicleHotkeys(style) end

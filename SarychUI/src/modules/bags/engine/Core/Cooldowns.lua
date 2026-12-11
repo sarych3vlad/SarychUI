@@ -52,7 +52,11 @@ function E:Cooldown_OnUpdate(elapsed)
 				self.nextUpdate = nextUpdate
 
 				local style = E.TimeFormats[id]
-				if style then
+				local compact = SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(self.endTime - now)
+				if compact then
+					self.text:SetText(compact)
+					self.nextUpdate = 1
+				elseif style then
 					local which = (self.textColors and 2 or 1) + (self.showSeconds and 0 or 2)
 					if self.textColors then
 						self.text:SetFormattedText(style[which], value, self.textColors[id], remainder)

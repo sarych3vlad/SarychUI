@@ -37,7 +37,16 @@ local function GetDisplayAlphaScale()
 	local profile = mod and mod.GetActiveDisplayProfile and mod:GetActiveDisplayProfile()
 	local alpha = (profile and profile.display and profile.display.alpha) or 1
 	local scale = (profile and profile.display and profile.display.scale) or 1
+	if SarychUI.GetNameplateMode and SarychUI:GetNameplateMode()=="legion" then
+		local hi=SarychUI:GetModule("health_indicators",true)
+		if hi and hi.GetLegionAuraScale then scale=scale*hi:GetLegionAuraScale() end
+	end
 	return alpha, scale
+end
+
+local function AnchorLegion(plate,container,slot,x,y)
+    local hi=SarychUI and SarychUI.GetModule and SarychUI:GetModule("health_indicators",true)
+    return hi and hi.AnchorLegionAuras and hi:AnchorLegionAuras(plate,container,slot,x,y)
 end
 
 local function ApplyNamePlateLayout(namePlate, layout)
@@ -46,7 +55,7 @@ local function ApplyNamePlateLayout(namePlate, layout)
 	local alpha, scale = GetDisplayAlphaScale()
 
 	if namePlate.centerContainer then
-		namePlate.centerContainer:SetSize(layout.ICON_SIZE_CONTROL + layout.ICON_SIZE_CAST + 4, layout.ICON_SIZE_CONTROL)
+		namePlate.centerContainer:SetSize(layout.ICON_SIZE_CONTROL + layout.ICON_SIZE_CAST + 4, math.max(layout.ICON_SIZE_CONTROL, layout.ICON_SIZE_CAST))
 		namePlate.centerContainer:SetAlpha(alpha)
 		-- Scale applied below via UpdatePlateResponsiveScale (ElvUI) or fallback SetScale.
 	end
@@ -89,7 +98,7 @@ local function ApplyNamePlateLayout(namePlate, layout)
 		if layout.PLAYER_ALT_RIGHT then
 			namePlate.playerFrame:SetSize(2 * layout.ICON_SIZE_PLAYER + (layout.PLAYER_ICON_SPACING or 2), layout.ICON_SIZE_PLAYER)
 		else
-			namePlate.playerFrame:SetSize(layout.ICON_SIZE_PLAYER * layout.MAX_PLAYER_AURAS, layout.ICON_SIZE_PLAYER * 0.67)
+			namePlate.playerFrame:SetSize(layout.ICON_SIZE_PLAYER * layout.MAX_PLAYER_AURAS, layout.ICON_SIZE_PLAYER * (layout.PLAYER_STANDARD_ICONS and 1 or 0.67))
 		end
 		namePlate.playerFrame:SetAlpha(alpha)
 		-- Do not raw SetScale here: ElvUI responsive scale owns player/center scale.
@@ -107,10 +116,8 @@ local function ApplyNamePlateLayout(namePlate, layout)
 					else
 						auraFrame:SetSize(layout.ICON_SIZE_PLAYER, layout.ICON_SIZE_PLAYER * 0.67)
 						if auraFrame.icon then
-							auraFrame.icon:SetSize(layout.ICON_SIZE_PLAYER_WIDTH, layout.ICON_SIZE_PLAYER_HEIGHT)
-                            local crop = (1.17 - 1) / (2 * 1.17)
-                            local top = (layout.ICON_SIZE_PLAYER - layout.ICON_SIZE_PLAYER_HEIGHT) / (2 * layout.ICON_SIZE_PLAYER)
-                            auraFrame.icon:SetTexCoord(crop, 1 - crop, top + crop, 1 - top - crop)
+	                        SarychUI.Frameworks.ApplyAuraIconGeometry(auraFrame.icon,
+                            layout.ICON_SIZE_PLAYER, layout.ICON_SIZE_PLAYER, layout.ICON_SIZE_PLAYER * 0.67)
 						end
 					end
 					if auraFrame.UpdateBorderSize then auraFrame.UpdateBorderSize() end
@@ -200,28 +207,7 @@ end
 -- Упрощенная функция для создания иконки ауры (для тестирования)
 local function CreateAuraIcon(frame, size, width, height, noBorder)
     local icon = frame:CreateTexture(nil, "BACKGROUND")
-    if width and height then
-        -- Для прямоугольных иконок сохраняем пропорции через обрезку
-        icon:SetSize(width, height)
-        -- Увеличиваем изображение на 17% (показываем меньшую центральную часть)
-        local imageScale = 1.17
-        local cropAmount = (imageScale - 1) / (2 * imageScale)  -- (1.17-1)/(2*1.17) = 0.073
-        
-        -- Простая обрезка: от 30x30 к 30x20 = отрезаем по 5px сверху и снизу
-        local cropTop = (size - height) / (2 * size)  -- 5/60 = 0.083
-        local cropBottom = 1 - cropTop  -- 0.917
-        
-        -- Применяем увеличение изображения
-        local finalCropTop = cropTop + cropAmount
-        local finalCropBottom = cropBottom - cropAmount
-        local finalCropLeft = cropAmount
-        local finalCropRight = 1 - cropAmount
-        
-        icon:SetTexCoord(finalCropLeft, finalCropRight, finalCropTop, finalCropBottom)
-    else
-        icon:SetSize(size, size)
-        icon:SetTexCoord(0, 1, 0, 1) -- Полная иконка для квадратных
-    end
+    SarychUI.Frameworks.ApplyAuraIconGeometry(icon, size, width, height)
     icon:SetPoint("CENTER", frame, "CENTER")
 
     if not frame.cooldownText then
@@ -287,7 +273,10 @@ local function UpdateTestCooldownText(frame, expirationTime, duration, stackCoun
             return
         end
         
-        if remaining < 60 then
+        local compact = SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(remaining)
+        if compact then
+            frame.cooldownText:SetText(compact)
+        elseif remaining < 60 then
             frame.cooldownText:SetText(string.format("%.1f", remaining))
         else
             frame.cooldownText:SetText(string.format("%.0f", remaining))
@@ -321,7 +310,8 @@ function TestMod.UpdateCenterFramesPosition(namePlate)
         end
     end
 
-    local yOffset = hasVisibleIcons and layout.CentrY or (layout.CentrY - 30)
+    local extraLift = hasVisibleIcons and SarychUI.Frameworks.AuraPlayerRowLift(layout.ICON_SIZE_PLAYER, layout.PLAYER_STANDARD_ICONS) or 0
+    local yOffset = hasVisibleIcons and (layout.CentrY + extraLift) or (layout.CentrY - 30)
     
     -- Позиционируем контейнер
     if namePlate.centerContainer then
@@ -331,7 +321,7 @@ function TestMod.UpdateCenterFramesPosition(namePlate)
             layoutMod.UpdateElvUIAuraAnchor(namePlate, {
                 hasVisiblePlayerIcons = hasVisibleIcons,
             })
-        else
+        elseif not AnchorLegion(namePlate,namePlate.centerContainer,"center",0,yOffset) then
             namePlate.centerContainer:SetPoint("CENTER", namePlate, "TOP", 0, yOffset)
         end
     end
@@ -392,7 +382,8 @@ function TestMod.UpdateMobilityFramesPosition(namePlate)
         local layoutMod = SarychUI and SarychUI.PlatesAurasElvUI
         if layoutMod and layoutMod.IsActive and layoutMod.IsActive() and namePlate.UnitFrame and layoutMod.ApplySlotAnchor then
             layoutMod.ApplySlotAnchor(namePlate.mobilityContainer, namePlate, "right")
-        elseif not (layoutMod and layoutMod.AnchorRightToIcon and layoutMod.AnchorRightToIcon(namePlate.mobilityContainer, namePlate)) then
+        elseif not AnchorLegion(namePlate,namePlate.mobilityContainer,"right",layout.RightX,layout.RightY)
+            and not (layoutMod and layoutMod.AnchorRightToIcon and layoutMod.AnchorRightToIcon(namePlate.mobilityContainer, namePlate)) then
             namePlate.mobilityContainer:SetPoint("LEFT", namePlate, "RIGHT", layout.RightX, layout.RightY)
         end
     end
@@ -610,10 +601,10 @@ function TestMod.DisplayTestAuras(namePlate)
         for i = 1, layout.MAX_PLAYER_AURAS do
             local auraFrame = CreateFrame("Frame", nil, namePlate.playerFrame)
             local frameWidth = layout.ICON_SIZE_PLAYER
-            local frameHeight = layout.ICON_SIZE_PLAYER * 0.67
+            local frameHeight = layout.ICON_SIZE_PLAYER * (layout.PLAYER_STANDARD_ICONS and 1 or 0.67)
             auraFrame:SetSize(frameWidth, frameHeight)
 
-            local icon = CreateAuraIcon(auraFrame, layout.ICON_SIZE_PLAYER, not layout.PLAYER_STANDARD_ICONS and layout.ICON_SIZE_PLAYER_WIDTH or nil, not layout.PLAYER_STANDARD_ICONS and layout.ICON_SIZE_PLAYER_HEIGHT or nil, false)
+            local icon = CreateAuraIcon(auraFrame, layout.ICON_SIZE_PLAYER, not layout.PLAYER_STANDARD_ICONS and layout.ICON_SIZE_PLAYER or nil, not layout.PLAYER_STANDARD_ICONS and layout.ICON_SIZE_PLAYER * 0.67 or nil, false)
             auraFrame.icon = icon
 
             table.insert(namePlate.playerFrame.auraIcons, auraFrame)
@@ -785,7 +776,7 @@ end
 local function GetAllNamePlates()
     -- Use C_NamePlate if available
     if SarychUI.Compatibility:IsAwesomeWotlkEnabled() then
-        return C_NamePlate.GetNamePlates()
+        return SarychUI.NameplateProvider:GetNamePlates()
     end
     
     -- Alternative: scan WorldFrame for nameplates

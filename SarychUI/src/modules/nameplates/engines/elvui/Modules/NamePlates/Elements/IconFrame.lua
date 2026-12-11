@@ -39,7 +39,14 @@ function NP:Configure_IconFrame(frame, triggered)
 	if not db then return end
 
 	if db.enable or (frame.IconOnlyChanged or frame.IconChanged) then
-		frame.IconFrame:SetSize(db.size, db.size)
+		local owner = SarychUI.modules.health_indicators
+		local iconScale = 1
+		if frame._suiTotemTexture and owner.GetTotemIconScale then
+			iconScale = owner:GetTotemIconScale()
+		elseif frame._suiPetIconTexture and owner.GetPetIconScale then
+			iconScale = owner:GetPetIconScale()
+		end
+		frame.IconFrame:SetSize(db.size * iconScale, db.size * iconScale)
 		frame.IconFrame:ClearAllPoints()
 
 		if frame._suiPetIconTexture then

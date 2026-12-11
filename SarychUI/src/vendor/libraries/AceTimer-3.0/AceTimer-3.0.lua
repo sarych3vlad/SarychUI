@@ -16,7 +16,7 @@
 -- @name AceTimer-3.0
 -- @release $Id$
 
-local MAJOR, MINOR = "AceTimer-3.0", 1017 -- Bump minor on changes
+local MAJOR, MINOR = "AceTimer-3.0", 1019 -- Bump minor on changes
 local AceTimer, oldminor = LibStub:NewLibrary(MAJOR, MINOR)
 
 if not AceTimer then return end -- No upgrade needed
@@ -91,6 +91,7 @@ local function new(self, loop, func, delay, ...)
 	}
 
 	activeTimers[timer] = timer
+	AceTimer.frame:Show()
 
 	return timer
 end
@@ -171,6 +172,7 @@ function AceTimer:CancelTimer(id)
 	else
 		timer.cancelled = true
 		activeTimers[id] = nil
+		if not next(activeTimers) then AceTimer.frame:Hide() end
 		return true
 	end
 end
@@ -301,12 +303,15 @@ AceTimer.frame:SetScript("OnUpdate", function(self, elapsed)
 			if timer.timeleft > elapsed then
 				timer.timeleft = timer.timeleft - elapsed
 			else
-				if type(timer.func) == "string" then
+				local isMethod = type(timer.func) == "string"
+				local callback = timer.func
+				if isMethod then callback = timer.object[callback] end
+				if isMethod then
 					-- We manually set the unpack count to prevent issues with an arg set that contains nil and ends with nil
 					-- e.g. local t = {1, 2, nil, 3, nil} print(#t) will result in 2, instead of 5. This fixes said issue.
-					safecall(timer.object[timer.func], timer.object, unpack(timer, 1, timer.argsCount))
+					safecall(callback, timer.object, unpack(timer, 1, timer.argsCount))
 				else
-					safecall(timer.func, unpack(timer, 1, timer.argsCount))
+					safecall(callback, unpack(timer, 1, timer.argsCount))
 				end
 
 				if timer.looping and not timer.cancelled then
@@ -324,4 +329,6 @@ AceTimer.frame:SetScript("OnUpdate", function(self, elapsed)
 			end
 		end
 	end
+	if not next(activeTimers) then self:Hide() end
 end)
+if not next(activeTimers) then AceTimer.frame:Hide() end

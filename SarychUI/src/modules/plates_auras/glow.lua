@@ -137,11 +137,71 @@ local VALID_FRAME_STRATA = {
 }
 
 local function GlowFrameStrata(frame)
-	if IsSideAuraHost(frame) then
-		return "HIGH"
-	end
 	local strata = frame and frame.GetFrameStrata and frame:GetFrameStrata()
 	return VALID_FRAME_STRATA[strata] and strata or "MEDIUM"
+end
+
+local function GlowFrameLevel(frame, offset)
+	-- Nameplate highlights stay immediately above their own artwork, within
+	-- the same plate stack. Other cooldown views retain their existing offset.
+	if frame.auraIcon or IsSideAuraHost(frame) then offset = 1 end
+	return (frame:GetFrameLevel() or 0) + (offset or 8)
+end
+
+-- Animation frames own timing/geometry only. Nameplate pixels belong to the
+-- exact same native frame and texture layer as their artwork, for all styles.
+local function BindGlowTexture(texture, animation, defaultLayer)
+ local host = animation:GetParent()
+ local artwork = host and host.auraIcon
+ if artwork then
+  local layer, sublevel = artwork:GetDrawLayer()
+  texture:SetParent(artwork:GetParent())
+  texture:SetDrawLayer(layer or "BACKGROUND", math.min((sublevel or 0) + 1, 7))
+ else
+  texture:SetParent(animation)
+  texture:SetDrawLayer(defaultLayer or "ARTWORK")
+ end
+ texture._suiGlowGeometry = animation
+end
+
+local function FitBorderLayer(frame)
+	local layer = frame._sarychBorderLayer
+	if not layer then return end
+	layer:SetFrameStrata(GlowFrameStrata(frame))
+	layer:SetFrameLevel(GlowFrameLevel(frame))
+end
+
+local function EnsureBorderLayer(frame)
+	-- A nameplate icon is a texture (normally BACKGROUND), not a separate
+	-- frame. Even a +1 child or an OVERLAY texture can escape its occlusion.
+	-- Keep the border in the artwork's own frame and draw layer instead.
+	local artwork = frame.auraIcon
+	if artwork then
+		local layer, sublevel = artwork:GetDrawLayer()
+		frame.border:SetParent(artwork:GetParent())
+		frame.border:SetDrawLayer(layer or "BACKGROUND", math.min((sublevel or 0) + 1, 7))
+		return
+	end
+	if not frame._sarychBorderLayer then
+		local pool = SarychUI and SarychUI.OptionsPool
+		local layer
+		if pool and pool.records[frame] then
+			layer = pool.CreateFrame("Frame", nil, frame, nil, "options.auraBorderGlow")
+			pool:OnRelease(frame, function(owner)
+				-- The texture belongs to the owner's region pool. Restore its
+				-- parent before the overlay frame is released for another slot.
+				if owner.border then owner.border:SetParent(owner) end
+			end)
+		else
+			layer = CreateFrame("Frame", nil, frame)
+		end
+		layer:SetAllPoints(frame)
+		frame._sarychBorderLayer = layer
+	end
+	-- Native debuff artwork is OVERLAY on the aura host. A child frame,
+	-- like the animated glows, keeps this glow above it regardless of creation order.
+	FitBorderLayer(frame)
+	frame.border:SetParent(frame._sarychBorderLayer)
 end
 
 function Glow.GetConfig(spellData)
@@ -154,10 +214,6 @@ end
 
 local GlowParent = UIParent
 
-local function TexResetter(_, tex)
-	tex:Hide()
-	tex:ClearAllPoints()
-end
 
 local GlowTexPool
 local freeGlowTextures = {}
@@ -183,6 +239,7 @@ local function ReleaseTex(tex)
 		GlowTexPool:Release(tex)
 	else
 		tex:Hide()
+        tex._suiGlowGeometry = nil
 		tex:ClearAllPoints()
 		tex:SetParent(GlowParent)
 		tinsert(freeGlowTextures, tex)
@@ -251,13 +308,9 @@ local function addFrameAndTex(r, color, name, key, N, xOffset, yOffset, texture,
 
 	local f = r[slot]
 	if f.SetFrameStrata then
-		-- Side rows overlap vertically. Their next aura host has exactly the same
-		-- frame level as this animated child at the default +8 offset, so it paints
-		-- over most of the glow. A separate strata keeps the overlay intact while
-		-- its points and scale still come exclusively from the aura icon host.
 		f:SetFrameStrata(GlowFrameStrata(r))
 	end
-	f:SetFrameLevel((r:GetFrameLevel() or 0) + frameLevel)
+	f:SetFrameLevel(GlowFrameLevel(r, frameLevel))
 	f:ClearAllPoints()
 	f:SetPoint("TOPLEFT", r, "TOPLEFT", -(xOffset or 0), yOffset or 0)
 	f:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", xOffset or 0, -(yOffset or 0))
@@ -266,9 +319,8 @@ local function addFrameAndTex(r, color, name, key, N, xOffset, yOffset, texture,
 	for i = 1, N do
 		if not f.textures[i] then
 			f.textures[i] = AcquireTex(f)
-		else
-			f.textures[i]:SetParent(f)
 		end
+		BindGlowTexture(f.textures[i], f)
 		if f.textures[i]._sarTexturePath ~= texture
 			or (f.textures[i].GetTexture and not f.textures[i]:GetTexture()) then
 			f.textures[i]:SetTexture(texture)
@@ -298,14 +350,14 @@ local pPoint = {
 
 local function pWidth(position, width, length, thickness, line1, line2, point)
 	line1:ClearAllPoints()
-	line1:SetPoint(pPoint[point], point == "BOTTOMLEFT" and -position or position, 0)
+	line1:SetPoint(pPoint[point], line1._suiGlowGeometry or line1:GetParent(), pPoint[point], point == "BOTTOMLEFT" and -position or position, 0)
 	position = width - position
 	if position > length then
 		SetWH(line1, length, thickness)
 		line2:Hide()
 	else
 		line2:ClearAllPoints()
-		line2:SetPoint(point)
+		line2:SetPoint(point, line2._suiGlowGeometry or line2:GetParent(), point)
 		line2:Show()
 		SetWH(line1, position, thickness)
 		SetWH(line2, thickness, length - position)
@@ -314,14 +366,14 @@ end
 
 local function pHeight(position, height, length, thickness, line1, line2, point)
 	line1:ClearAllPoints()
-	line1:SetPoint(pPoint[point], 0, point == "BOTTOMRIGHT" and -position or position)
+	line1:SetPoint(pPoint[point], line1._suiGlowGeometry or line1:GetParent(), pPoint[point], 0, point == "BOTTOMRIGHT" and -position or position)
 	position = height - position
 	if position > length then
 		SetWH(line1, thickness, length)
 		line2:Hide()
 	else
 		line2:ClearAllPoints()
-		line2:SetPoint(point)
+		line2:SetPoint(point, line2._suiGlowGeometry or line2:GetParent(), point)
 		line2:Show()
 		SetWH(line1, thickness, position)
 		SetWH(line2, length - position, thickness)
@@ -410,6 +462,7 @@ local function LayoutPixelBorder(f, enabled, th, color)
 	right:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", th, -th)
 	right:SetWidth(th)
 	for i = 1, 4 do
+		BindGlowTexture(f.borderTex[i], f, "BACKGROUND")
 		SetTexColor(f.borderTex[i], color)
 		f.borderTex[i]:Show()
 	end
@@ -595,6 +648,9 @@ end
 local ButtonGlowTextures = { "spark", "innerGlow", "innerGlowOver", "outerGlow", "outerGlowOver", "ants" }
 
 local function ButtonGlowResetter(_, frame)
+	for _, key in ipairs(ButtonGlowTextures) do
+		frame[key]:Hide(); frame[key]:SetParent(frame)
+	end
 	local parent = frame:GetParent()
 	if parent and parent._SarychButtonGlow == frame then
 		parent._SarychButtonGlow = nil
@@ -609,14 +665,14 @@ local freeButtonGlowFrames = {}
 
 local function ConfigureButtonGlow(f)
 	f.spark = f:CreateTexture(nil, "BACKGROUND")
-	f.spark:SetPoint("CENTER")
+	f.spark:SetPoint("CENTER", f, "CENTER")
 	f.spark:SetAlpha(0)
 	f.spark:SetTexture(TEX_ICON_ALERT)
 	f.spark:SetTexCoord(0.00781250, 0.61718750, 0.00390625, 0.26953125)
 	f.spark:SetBlendMode("ADD")
 
 	f.innerGlow = f:CreateTexture(nil, "ARTWORK")
-	f.innerGlow:SetPoint("CENTER")
+	f.innerGlow:SetPoint("CENTER", f, "CENTER")
 	f.innerGlow:SetTexture(TEX_ICON_ALERT)
 	f.innerGlow:SetTexCoord(0.00781250, 0.50781250, 0.27734375, 0.52734375)
 	f.innerGlow:SetBlendMode("ADD")
@@ -630,7 +686,7 @@ local function ConfigureButtonGlow(f)
 	f.innerGlowOver:SetAlpha(0)
 
 	f.outerGlow = f:CreateTexture(nil, "ARTWORK")
-	f.outerGlow:SetPoint("CENTER")
+	f.outerGlow:SetPoint("CENTER", f, "CENTER")
 	f.outerGlow:SetTexture(TEX_ICON_ALERT)
 	f.outerGlow:SetTexCoord(0.00781250, 0.50781250, 0.27734375, 0.52734375)
 	f.outerGlow:SetBlendMode("ADD")
@@ -644,7 +700,7 @@ local function ConfigureButtonGlow(f)
 	f.outerGlowOver:SetAlpha(0)
 
 	f.ants = f:CreateTexture(nil, "OVERLAY")
-	f.ants:SetPoint("CENTER")
+	f.ants:SetPoint("CENTER", f, "CENTER")
 	f.ants:SetTexture(TEX_ICON_ANTS)
 	f.ants:SetBlendMode("ADD")
 
@@ -681,6 +737,7 @@ function Glow.Fit(frame)
 	if not frame then
 		return
 	end
+	FitBorderLayer(frame)
 	local width, height = FrameSize(frame)
 	if width < 1 or height < 1 then
 		return
@@ -740,7 +797,7 @@ function Glow.ButtonGlow_Start(r, color, frequency, frameLevel)
 	if f.SetFrameStrata then
 		f:SetFrameStrata(GlowFrameStrata(r))
 	end
-	f:SetFrameLevel((r:GetFrameLevel() or 0) + frameLevel)
+	f:SetFrameLevel(GlowFrameLevel(r, frameLevel))
 	Glow.FitButton(r, f)
 	f.spark:SetAlpha(0)
 	f.innerGlowOver:SetAlpha(0)
@@ -748,7 +805,10 @@ function Glow.ButtonGlow_Start(r, color, frequency, frameLevel)
 
 	local apply = color or { 1, 1, 1, 1 }
 	for i = 1, #ButtonGlowTextures do
-		SetTexColor(f[ButtonGlowTextures[i]], apply)
+		local key = ButtonGlowTextures[i]
+        BindGlowTexture(f[key], f, key == "ants" and "OVERLAY" or key == "spark" and "BACKGROUND" or "ARTWORK")
+        f[key]:Show()
+        SetTexColor(f[key], apply)
 	end
 	-- SetTexColor also sets alpha. Restore the resting phase AFTER coloring;
 	-- spark and inner/over layers belong only to the opening flash.
@@ -789,6 +849,7 @@ local function ShowBorder(frame, color)
 	if not frame.border then
 		return
 	end
+	EnsureBorderLayer(frame)
 	frame.border:Show()
 	frame.border:SetVertexColor(color[1], color[2], color[3])
 	frame.border:SetAlpha(color[4] or 1)
@@ -833,11 +894,11 @@ function Glow.ProcGlow_Start(r, color, duration, skipOpening)
         end
         r._SarychProcGlow = f
         f.opening = f:CreateTexture(nil, "ARTWORK")
-        f.opening:SetPoint("CENTER")
+        f.opening:SetPoint("CENTER", f, "CENTER")
         f.opening:SetBlendMode("ADD")
         f.loop = f:CreateTexture(nil, "ARTWORK")
         f.loop:SetAllPoints(f)
-        f:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
+        f:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil); self.opening:Hide(); self.loop:Hide() end)
         f:SetScript("OnShow", function(self)
             -- A parent visibility change is not a new proc. Resume its phase.
             UpdateProcGlow(self, 0)
@@ -845,7 +906,9 @@ function Glow.ProcGlow_Start(r, color, duration, skipOpening)
         end)
     end
     f:SetFrameStrata(GlowFrameStrata(r))
-    f:SetFrameLevel((r:GetFrameLevel() or 0) + 8)
+    f:SetFrameLevel(GlowFrameLevel(r))
+    BindGlowTexture(f.opening, f)
+    BindGlowTexture(f.loop, f)
     Glow.FitProc(r)
     local path = MEDIA .. (color and "UIActionBarFX_desaturated" or "UIActionBarFX")
     f.opening:SetTexture(path); f.loop:SetTexture(path)

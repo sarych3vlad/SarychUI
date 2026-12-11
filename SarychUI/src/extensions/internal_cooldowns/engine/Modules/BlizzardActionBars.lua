@@ -14,6 +14,15 @@ end
 local updateFrame = nil;
 local updateInterval = 0.1;
 local lastUpdate = 0;
+local function HasActiveInternalCooldown()
+    if not lib.cooldownStartTimes or not lib.cooldownDurations then return true end
+    local now = GetTime();
+    for item, started in pairs(lib.cooldownStartTimes) do
+        local duration = lib.cooldownDurations[item];
+        if started and duration and started + duration > now then return true end
+    end
+    return false;
+end
 
 local function RefreshButtonCooldown(button)
 	if button.UpdateCooldown then
@@ -37,10 +46,12 @@ function mod:OnEnable()
         if lastUpdate >= updateInterval then
             mod:UpdateActionButtonCooldowns();
             lastUpdate = 0;
+            if not HasActiveInternalCooldown() then self:Hide(); end
         end
     end);
     
     lib.RegisterCallback(self, "InternalCooldowns_Proc");
+    if HasActiveInternalCooldown() then updateFrame:Show(); else updateFrame:Hide(); end
 end;
 
 function mod:OnDisable()
@@ -57,4 +68,5 @@ end;
 
 function mod:InternalCooldowns_Proc(callback, itemID, spellID, start, duration, procSource)
     self:UpdateActionButtonCooldowns();
+    if updateFrame and HasActiveInternalCooldown() then updateFrame:Show(); end
 end;

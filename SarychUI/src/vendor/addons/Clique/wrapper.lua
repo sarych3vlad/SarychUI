@@ -127,7 +127,9 @@ function wrapper:GetOptions()
             get=function() return addon.settings and addon.settings.blizzframes[key] end,
             set=function(_, value) if unavailable() then return end; addon.settings.blizzframes[key]=value; reload() end}
     end
-    return {type="group", name="Clique", childGroups="tab", args={
+    return {type="group", name="Clique", childGroups="tab",
+        suiBodyDisabled=function() return not wrapper:IsRuntimeEnabled() end,
+        suiHideBodyWhenDisabled=true, args={
         enabled={type="toggle", name="Включить (после /reload)", order=0, get=function() return config().enabled end, set=function(_, value) wrapper:SetRuntimeEnabled(value) end},
         general=general, frames=frames,
     }}

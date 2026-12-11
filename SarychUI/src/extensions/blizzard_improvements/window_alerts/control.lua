@@ -24,7 +24,7 @@ function owner:ApplyFlashWindow(forceOff)
     FlashWindowEnabled = enable and true or false
     local running = false
     if SarychUI_FlashWindowRuntime then SarychUI_FlashWindowRuntime:RefreshRuntime() end
-    running = enable and type(_G.FlashWindow) == "function" and not (IsAddOnLoaded("FlashWindow") or IsAddOnLoaded("Flash"))
+    running = enable and SarychUI.NativeAPI:IsAvailable("FlashWindow") and not (IsAddOnLoaded("FlashWindow") or IsAddOnLoaded("Flash"))
     self.FlashWindowRunning = running and true or false
     return self.FlashWindowRunning
 end

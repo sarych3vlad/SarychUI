@@ -1,5 +1,5 @@
 --[[ $Id: CallbackHandler-1.0.lua 18 2014-10-16 02:52:20Z mikk $ ]]
-local MAJOR, MINOR = "CallbackHandler-1.0", 6
+local MAJOR, MINOR = "CallbackHandler-1.0", 7
 local CallbackHandler = LibStub:NewLibrary(MAJOR, MINOR)
 
 if not CallbackHandler then return end -- No upgrade needed
@@ -22,7 +22,7 @@ local function errorhandler(err)
 	return geterrorhandler()(err)
 end
 
-local function CreateDispatcher(argCount)
+local function CreateDispatcher(argCount, targeted)
 	local code = [[
 	local next, xpcall, eh = ...
 
@@ -44,6 +44,23 @@ local function CreateDispatcher(argCount)
 
 	return dispatch
 	]]
+	if targeted then
+		code = [[
+		local next, xpcall, eh = ...
+		local method, ARGS
+		local function call() method(ARGS) end
+		local function dispatch(handlers, targets, ...)
+			local OLD_ARGS = ARGS
+			ARGS = ...
+			for target in next, targets do
+				method = handlers[target]
+				if method then xpcall(call, eh) end
+			end
+			ARGS = OLD_ARGS
+		end
+		return dispatch
+		]]
+	end
 
 	local ARGS, OLD_ARGS = {}, {}
 	for i = 1, argCount do ARGS[i], OLD_ARGS[i] = "arg"..i, "old_arg"..i end
@@ -53,6 +70,12 @@ end
 
 local Dispatchers = setmetatable({}, {__index=function(self, argCount)
 	local dispatcher = CreateDispatcher(argCount)
+	rawset(self, argCount, dispatcher)
+	return dispatcher
+end})
+
+local TargetDispatchers = setmetatable({}, {__index=function(self, argCount)
+	local dispatcher = CreateDispatcher(argCount, true)
 	rawset(self, argCount, dispatcher)
 	return dispatcher
 end})
@@ -79,15 +102,19 @@ function CallbackHandler:New(target, RegisterName, UnregisterName, UnregisterAll
 
 	-- Create the registry object
 	local events = setmetatable({}, meta)
-	local registry = { recurse=0, events=events }
+	local registry = { recurse=0, events=events, revision=0 }
 
 	-- registry:Fire() - fires the given event/message into the registry
-	function registry:Fire(eventname, ...)
+	local function Fire(eventname, targets, ...)
 		if not rawget(events, eventname) or not next(events[eventname]) then return end
 		local oldrecurse = registry.recurse
 		registry.recurse = oldrecurse + 1
 
-		Dispatchers[select('#', ...) + 1](events[eventname], eventname, ...)
+		if targets then
+			TargetDispatchers[select('#', ...) + 1](events[eventname], targets, eventname, ...)
+		else
+			Dispatchers[select('#', ...) + 1](events[eventname], eventname, ...)
+		end
 
 		registry.recurse = oldrecurse
 
@@ -96,6 +123,7 @@ function CallbackHandler:New(target, RegisterName, UnregisterName, UnregisterAll
 			for eventname,callbacks in pairs(registry.insertQueue) do
 				local first = not rawget(events, eventname) or not next(events[eventname])	-- test for empty before. not test for one member after. that one member may have been overwritten.
 				for self,func in pairs(callbacks) do
+					registry.revision = registry.revision + 1
 					events[eventname][self] = func
 					-- fire OnUsed callback?
 					if first and registry.OnUsed then
@@ -106,6 +134,16 @@ function CallbackHandler:New(target, RegisterName, UnregisterName, UnregisterAll
 			end
 			registry.insertQueue = nil
 		end
+	end
+
+	function registry:Fire(eventname, ...)
+		return Fire(eventname, nil, ...)
+	end
+
+	-- Opt-in selection keeps registration, errors and nested delivery identical
+	-- to Fire; handlers are resolved live so an unregistered target is skipped.
+	function registry:FireForTargets(eventname, targets, ...)
+		if targets and next(targets) then return Fire(eventname, targets, ...) end
 	end
 
 	-- Registration of a callback, handles:
@@ -139,8 +177,8 @@ function CallbackHandler:New(target, RegisterName, UnregisterName, UnregisterAll
 			end
 
 			if select("#",...)>=1 then	-- this is not the same as testing for arg==nil!
-				local arg=select(1,...)
-				regfunc = function(...) self[method](self,arg,...) end
+				local callbackArg=select(1,...)
+				regfunc = function(...) self[method](self,callbackArg,...) end
 			else
 				regfunc = function(...) self[method](self,...) end
 			end
@@ -151,14 +189,15 @@ function CallbackHandler:New(target, RegisterName, UnregisterName, UnregisterAll
 			end
 
 			if select("#",...)>=1 then	-- this is not the same as testing for arg==nil!
-				local arg=select(1,...)
-				regfunc = function(...) method(arg,...) end
+				local callbackArg=select(1,...)
+				regfunc = function(...) method(callbackArg,...) end
 			else
 				regfunc = method
 			end
 		end
 
 
+		registry.revision = registry.revision + 1
 		if events[eventname][self] or registry.recurse<1 then
 		-- if registry.recurse<1 then
 			-- we're overwriting an existing entry, or not currently recursing. just set it.
@@ -184,6 +223,7 @@ function CallbackHandler:New(target, RegisterName, UnregisterName, UnregisterAll
 			error("Usage: "..UnregisterName.."(eventname): 'eventname' - string expected.", 2)
 		end
 		if rawget(events, eventname) and events[eventname][self] then
+			registry.revision = registry.revision + 1
 			events[eventname][self] = nil
 			-- Fire OnUnused callback?
 			if registry.OnUnused and not next(events[eventname]) then
@@ -217,6 +257,7 @@ function CallbackHandler:New(target, RegisterName, UnregisterName, UnregisterAll
 				end
 				for eventname, callbacks in pairs(events) do
 					if callbacks[self] then
+						registry.revision = registry.revision + 1
 						callbacks[self] = nil
 						-- Fire OnUnused callback?
 						if registry.OnUnused and not next(callbacks) then

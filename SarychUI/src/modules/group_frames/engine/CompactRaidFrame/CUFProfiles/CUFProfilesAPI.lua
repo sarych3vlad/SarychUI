@@ -215,6 +215,13 @@ function SaveRaidProfileCopy(profile)
 	end
 end
 
+local function SaveActivePreset(profile)
+    local module = SarychUI and SarychUI.modules and SarychUI.modules.group_frames
+    if module and module.AutoSaveActivePreset and profile == GetActiveRaidProfile() then
+        module:AutoSaveActivePreset()
+    end
+end
+
 function SetRaidProfileOption(profile, optionName, value)
 	if ( not PROFILES or not profile or not optionName ) then
 		return;
@@ -223,6 +230,7 @@ function SetRaidProfileOption(profile, optionName, value)
 	for index, profileData in ipairs(PROFILES) do
 		if ( profileData.name == profile ) then
 			PROFILES[index][optionName] = value;
+			SaveActivePreset(profile);
 			break;
 		end
 	end
@@ -272,6 +280,7 @@ function SetRaidProfileSavedPosition(profile, isDynamic, topPoint, topOffset, bo
 			profileData.bottomOffset = bottomOffset;
 			profileData.leftPoint = leftPoint;
 			profileData.leftOffset = leftOffset;
+			SaveActivePreset(profile);
 			break;
 		end
 	end

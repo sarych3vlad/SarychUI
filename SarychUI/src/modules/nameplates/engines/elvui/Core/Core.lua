@@ -456,9 +456,7 @@ function E:Initialize()
 	end
 	self:ApplySarychUINameplateProductDefaults(false)
 
-	if self.RegisterOptions then
-		self:RegisterOptions()
-	end
+	-- ForceOpenOptionsUI registers the settings tree on first demand.
 
 	-- Slash commands
 	self:RegisterChatCommand("enp", "ToggleOptionsUI")

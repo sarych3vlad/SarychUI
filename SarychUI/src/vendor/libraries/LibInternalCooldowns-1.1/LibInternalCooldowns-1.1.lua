@@ -1,6 +1,6 @@
 local SuiTimer = select(2, ...).Compat.Timer
 local MAJOR = "LibInternalCooldowns-1.1";
-local MINOR = tonumber(("$Revision: 16 $"):match("%d+"));
+local MINOR = tonumber(("$Revision: 17 $"):match("%d+"));
 
 local lib, oldminor = LibStub:NewLibrary(MAJOR, MINOR)
 if not lib then return end -- No Upgrade needed.
@@ -352,13 +352,27 @@ local function cooldownReturn(id)
 	if hasItem then
 		if lib.cooldownStartTimes[id] + lib.cooldownDurations[id] > GetTime() then
 			return lib.cooldownStartTimes[id], lib.cooldownDurations[id], 1
-		else
-			return 0, 0, 0;
 		end
 	else
 		return nil;
 	end
 end;
+
+local function MergeItemCooldown(id, start, duration, enable, slotStart, slotDuration)
+    local now = GetTime()
+    local remaining = enable and enable ~= 0 and start and duration and math.max(0, start + duration - now) or 0
+    local internalStart, internalDuration = cooldownReturn(id)
+    if internalStart and internalDuration and internalStart + internalDuration - now > remaining + 0.05 then
+        start, duration, enable = internalStart, internalDuration, 1
+        remaining = start + duration - now
+    end
+    if slotStart and slotDuration and slotStart + slotDuration - now > remaining + 0.05 then
+        start, duration, enable = slotStart, slotDuration, 1
+    end
+    -- Expired internal records must never replace a live native use cooldown
+    -- with 0,0,0. Share this selection across native and independent buttons.
+    return start, duration, enable
+end
 
 function lib:IsInternalItemCooldown(itemID)
 	return cooldownReturn(itemID) ~= nil;
@@ -366,42 +380,11 @@ end;
 
 function lib:GetInventoryItemCooldown(unit, slot)
     local start, duration, enable = self.hooks.GetInventoryItemCooldown(unit, slot)
-    -- Слотовый КД имеет приоритет
-    local sSlot = lib.slotCooldownStartTimes[slot]
-    local dSlot = lib.slotCooldownDurations[slot]
-    if sSlot and dSlot and (sSlot + dSlot) > GetTime() then
-        return sSlot, dSlot, 1
-    end
-    if not enable or enable == 0 then
-		local link = GetInventoryItemLink("player", slot)
-		if link then
-			local itemID = link:match("item:(%d+)")
-			itemID = tonumber(itemID or 0)
-			
-			local start, duration, running = cooldownReturn(itemID)
-			if start then 
-				return start, duration, running 
-			end
-		end
-    else
-        -- Даже если клиент уже показывает КД, отдаём максимум из нашего внутреннего и клиентского значений
-        local link = GetInventoryItemLink("player", slot)
-        if link then
-            local itemID = tonumber((link:match("item:(%d+)")) or 0)
-            if itemID and itemID > 0 then
-                local s2, d2, r2 = cooldownReturn(itemID)
-                if s2 and d2 then
-                    local now = GetTime()
-                    local remClient = (start and duration and (start + duration - now)) or 0
-                    local remInternal = (s2 + d2 - now)
-                    if remInternal > remClient + 0.05 then
-                        return s2, d2, 1
-                    end
-                end
-            end
-        end
-    end
-    return start, duration, enable;
+    if unit ~= "player" and (not UnitIsUnit or not UnitIsUnit(unit, "player")) then return start, duration, enable end
+    local link = GetInventoryItemLink(unit, slot)
+    local id = link and tonumber(link:match("item:(%d+)"))
+    return MergeItemCooldown(id, start, duration, enable,
+        self.slotCooldownStartTimes[slot], self.slotCooldownDurations[slot])
 end;
 
 -- Resolve the item represented by a macro before falling back to its icon.
@@ -423,6 +406,10 @@ function lib:GetActionItemID(slotID)
     local kind, id = GetActionInfo(slotID)
     if kind == "item" then return id end
     if kind ~= "macro" then return nil end
+    return self:GetMacroItemID(id)
+end
+
+function lib:GetMacroItemID(id)
     if GetMacroItem then
         local name, link = GetMacroItem(id)
         local itemID = ResolveMacroItem(link or name)
@@ -448,33 +435,22 @@ function lib:GetActionItemID(slotID)
 end
 
 function lib:GetActionCooldown(slotID)
+    local start, duration, enable = self.hooks.GetActionCooldown(slotID)
     local itemID = self:GetActionItemID(slotID)
-    if itemID then
-        local start, duration, running = cooldownReturn(itemID)
-        if start then return start, duration, running end
-    end
-    return self.hooks.GetActionCooldown(slotID)
+    return MergeItemCooldown(itemID, start, duration, enable)
 end
 
 function lib:GetItemCooldown(param)
-	local id
-	local iparam = tonumber(param)
-		if iparam and iparam > 0 then
-			id = param
-	elseif type(param) == "string" then
-			local name, link = GetItemInfo(param)
-			if link then
-				id = link:match("item:(%d+)")
-			end
-		end
-		
-		if id then
-			id = tonumber(id)
-			local start, duration, running = cooldownReturn(id)
-			if start then return start, duration, running end
-		end
-	
-	return self.hooks.GetItemCooldown(param)
+    local start, duration, enable = self.hooks.GetItemCooldown(param)
+    local id = tonumber(param)
+    if not id and type(param) == "string" then
+        id = tonumber(param:match("item:(%d+)"))
+        if not id then
+            local _, link = GetItemInfo(param)
+            id = link and tonumber(link:match("item:(%d+)"))
+        end
+    end
+    return MergeItemCooldown(id, start, duration, enable)
 end;
 
 -- Функции для сохранения и восстановления кулдаунов

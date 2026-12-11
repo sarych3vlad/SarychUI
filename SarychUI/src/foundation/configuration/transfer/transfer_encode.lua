@@ -21,7 +21,7 @@ local function widthFor(emission)
 	return width
 end
 
-local function compress(text)
+local function compress(text, checkpoint)
 	local dict, nextCode = {}, 256
 	for i = 0, 255 do
 		dict[strchar(i)] = i
@@ -42,6 +42,7 @@ local function compress(text)
 	end
 	local w = ""
 	for i = 1, #text do
+		if checkpoint and i % 512 == 0 then checkpoint() end
 		local c = strsub(text, i, i)
 		local wc = w .. c
 		if dict[wc] then
@@ -64,7 +65,8 @@ local function compress(text)
 	return concat(out)
 end
 
-local function decompress(data)
+local function decompress(data, maxBytes, checkpoint)
+	local outputBytes = 0
 	local dict, nextCode = {}, 256
 	for i = 0, 255 do
 		dict[i] = strchar(i)
@@ -73,6 +75,7 @@ local function decompress(data)
 	local total = #data
 	local prev
 	while true do
+		if checkpoint and emission % 512 == 0 then checkpoint() end
 		emission = emission + 1
 		local width = widthFor(emission)
 		while nbits < width and pos <= total do
@@ -94,6 +97,8 @@ local function decompress(data)
 			end
 			entry = prev .. strsub(prev, 1, 1)
 		end
+		outputBytes = outputBytes + #entry
+		if maxBytes and outputBytes > maxBytes then return nil end
 		out[#out + 1] = entry
 		if prev and nextCode < MAX_CODES then
 			dict[nextCode] = prev .. strsub(entry, 1, 1)
@@ -104,21 +109,23 @@ local function decompress(data)
 	return concat(out)
 end
 
-local function adler32(text)
+local function adler32(text, checkpoint)
 	local a, b = 1, 0
 	for i = 1, #text do
+		if checkpoint and i % 2048 == 0 then checkpoint() end
 		a = (a + strbyte(text, i)) % 65521
 		b = (b + a) % 65521
 	end
 	return b * 65536 + a
 end
 
-local function toZ85(bytes)
+local function toZ85(bytes, checkpoint)
 	local pad = (4 - #bytes % 4) % 4
 	bytes = bytes .. strchar(0):rep(pad)
 	local out = { tostring(pad) }
 	local chunk = {}
 	for i = 1, #bytes, 4 do
+		if checkpoint and (i - 1) % 2048 == 0 then checkpoint() end
 		local b1, b2, b3, b4 = strbyte(bytes, i, i + 3)
 		local value = ((b1 * 256 + b2) * 256 + b3) * 256 + b4
 		for j = 5, 1, -1 do
@@ -131,13 +138,14 @@ local function toZ85(bytes)
 	return concat(out)
 end
 
-local function fromZ85(text)
+local function fromZ85(text, checkpoint)
 	local pad = tonumber(strsub(text, 1, 1))
 	if not pad or pad > 3 or (#text - 1) % 5 ~= 0 then
 		return nil
 	end
 	local out = {}
 	for i = 2, #text, 5 do
+		if checkpoint and (i - 2) % 2560 == 0 then checkpoint() end
 		local value = 0
 		for j = i, i + 4 do
 			local index = Z85_INDEX[strbyte(text, j)]
@@ -160,31 +168,32 @@ local function fromZ85(text)
 	return strsub(bytes, 1, #bytes - pad)
 end
 
-local function Encode(text)
-	local sum = adler32(text)
+local function Encode(text, checkpoint)
+	local sum = adler32(text, checkpoint)
 	local header = strchar(floor(sum / 16777216) % 256, floor(sum / 65536) % 256, floor(sum / 256) % 256, sum % 256)
-	return toZ85(header .. compress(text))
+	return toZ85(header .. compress(text, checkpoint), checkpoint)
 end
 
-local function Decode(encoded)
-	local bytes = fromZ85((encoded:gsub("%s", "")))
+local function Decode(encoded, maxBytes, checkpoint)
+	local bytes = fromZ85((encoded:gsub("%s", "")), checkpoint)
 	if not bytes or #bytes < 4 then
 		return nil, "повреждённая строка"
 	end
 	local b1, b2, b3, b4 = strbyte(bytes, 1, 4)
-	local text = decompress(strsub(bytes, 5))
+	local text = decompress(strsub(bytes, 5), maxBytes, checkpoint)
 	if not text then
 		return nil, "повреждённые данные"
 	end
-	if adler32(text) ~= ((b1 * 256 + b2) * 256 + b3) * 256 + b4 then
+	if adler32(text, checkpoint) ~= ((b1 * 256 + b2) * 256 + b3) * 256 + b4 then
 		return nil, "несовпадение контрольной суммы"
 	end
 	return text
 end
 
-local function serialize(value, out)
+local function serialize(value, out, checkpoint)
 	local kind = type(value)
 	if kind == "table" then
+		if checkpoint then checkpoint() end
 		out[#out + 1] = "{"
 		-- Dense prefix only (same as FrostAtomUI). `#t` on sparse action-bar
 		-- tables is undefined in Lua 5.1 and can hit nil holes → hard error.
@@ -193,15 +202,15 @@ local function serialize(value, out)
 			count = count + 1
 		end
 		for i = 1, count do
-			serialize(value[i], out)
+			serialize(value[i], out, checkpoint)
 			out[#out + 1] = ","
 		end
 		for key, item in pairs(value) do
 			if not (type(key) == "number" and key >= 1 and key <= count and key % 1 == 0) then
 				out[#out + 1] = "["
-				serialize(key, out)
+				serialize(key, out, checkpoint)
 				out[#out + 1] = "]="
-				serialize(item, out)
+				serialize(item, out, checkpoint)
 				out[#out + 1] = ","
 			end
 		end
@@ -224,6 +233,7 @@ local function unescape(body)
 		if char == "\\" then
 			local digits = body:match("^%d%d?%d?", i + 1)
 			if digits then
+				if tonumber(digits) > 255 then return nil end
 				out[#out + 1] = strchar(tonumber(digits))
 				i = i + 1 + #digits
 			else
@@ -241,7 +251,9 @@ end
 
 local parseValue
 
-local function parseTable(text, pos)
+local function parseTable(text, pos, depth, checkpoint)
+	if checkpoint then checkpoint() end
+	if depth > 48 then return nil end
 	local result, index = {}, 1
 	pos = pos + 1
 	while true do
@@ -253,15 +265,15 @@ local function parseTable(text, pos)
 		end
 		local key, value
 		if char == "[" then
-			key, pos = parseValue(text, pos + 1)
-			if not key or text:sub(pos, pos) ~= "]" or text:sub(pos + 1, pos + 1) ~= "=" then
+			key, pos = parseValue(text, pos + 1, depth + 1, checkpoint)
+			if (type(key) ~= "string" and type(key) ~= "number" and type(key) ~= "boolean") or text:sub(pos, pos) ~= "]" or text:sub(pos + 1, pos + 1) ~= "=" then
 				return nil
 			end
 			pos = pos + 2
 		else
 			key, index = index, index + 1
 		end
-		value, pos = parseValue(text, pos)
+		value, pos = parseValue(text, pos, depth + 1, checkpoint)
 		if value == nil then
 			return nil
 		end
@@ -272,10 +284,10 @@ local function parseTable(text, pos)
 	end
 end
 
-parseValue = function(text, pos)
+parseValue = function(text, pos, depth, checkpoint)
 	local char = text:sub(pos, pos)
 	if char == "{" then
-		return parseTable(text, pos)
+		return parseTable(text, pos, depth, checkpoint)
 	elseif char == '"' then
 		local stop = pos
 		repeat
@@ -298,14 +310,14 @@ parseValue = function(text, pos)
 	return nil
 end
 
-local function Serialize(value)
+local function Serialize(value, checkpoint)
 	local out = {}
-	serialize(value, out)
+	serialize(value, out, checkpoint)
 	return concat(out)
 end
 
-local function Deserialize(text)
-	local value, pos = parseValue(text, 1)
+local function Deserialize(text, checkpoint)
+	local value, pos = parseValue(text, 1, 1, checkpoint)
 	if value == nil or pos ~= #text + 1 then
 		return nil
 	end

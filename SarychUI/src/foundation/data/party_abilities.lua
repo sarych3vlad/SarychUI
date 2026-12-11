@@ -204,6 +204,8 @@ Data.PartyAbilities.linkedUse = linkedUse
 
 -- Glow appearance from the configured Sarych x1 profile; trigger on active effects.
 Data.PartyAbilities.glowDefaults = {
+	[42292] = { highlight = 1, glowType = "Pixel", glowWhen = "ready", glowLines = 3 },
+	[59752] = { highlight = 1, glowType = "Pixel", glowWhen = "ready", glowLines = 3 },
 	[642] = { highlight = 1, glowType = "proc", glowWhen = "active", useGlowColor = true, highlightColor = { 0.9137254901960784, 0.6784313725490196, 0.9294117647058824, 1 } },
 	[871] = { highlight = 1, glowType = "Pixel", glowWhen = "active" },
 	[1044] = { highlight = 1, glowWhen = "active", highlightColor = { 1, 0.3333333333333333, 0.392156862745098, 1 } },

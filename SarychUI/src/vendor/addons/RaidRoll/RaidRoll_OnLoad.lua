@@ -1,5 +1,33 @@
 RaidRollHasLoaded = true
+local SendChatMessage = SarychUI_RaidRollIO.SendChatMessage
+local SendAddonMessage = SarychUI_RaidRollIO.SendAddonMessage
+local RandomRoll = SarychUI_RaidRollIO.RandomRoll
+local GuildRoster = SarychUI_RaidRollIO.GuildRoster
 local raidRollRuntimeReady = false
+local runtimeMain, runtimeLoot
+local runtimeEvents = {"CHAT_MSG_SYSTEM", "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER",
+    "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER", "CHAT_MSG_RAID_WARNING", "CHAT_MSG_SAY",
+    "CHAT_MSG_YELL", "CHAT_MSG_WHISPER", "GUILD_ROSTER_UPDATE"}
+
+function SarychUI_SetRaidRollRuntimeActive(enabled)
+	local active = enabled and raidRollRuntimeReady
+	if runtimeMain then
+		for _, event in ipairs(runtimeEvents) do
+			if active then runtimeMain:RegisterEvent(event) else runtimeMain:UnregisterEvent(event) end
+		end
+	end
+	if runtimeLoot then
+		if active then
+			runtimeLoot:RegisterEvent("LOOT_OPENED"); runtimeLoot:RegisterEvent("CHAT_MSG_ADDON")
+		else runtimeLoot:UnregisterAllEvents() end
+	end
+	if SarychUI_SetRaidRollEPGPActive then SarychUI_SetRaidRollEPGPActive(active) end
+	if not active then
+		-- Independent delay frames have no hidden window parent to stop them.
+		if RR_SendRequestFrame then RR_SendRequestFrame:SetScript("OnUpdate", nil) end
+		if Raid_Roll_AutoUpdate then Raid_Roll_AutoUpdate:SetScript("OnUpdate", nil) end
+	end
+end
 
 
 
@@ -33,6 +61,7 @@ RR_ListOfIcons = {"","! ","(N)","(G)","(NG)"}
 
 
 function RR_LootWindowEvent(self, event, ...)
+	if SarychUI_RaidRollTest then SarychUI_RaidRollTest:StopTestMode() end
 	if RaidRollEnabled == false or not raidRollRuntimeReady then return end
 	local arg1, arg2, arg3, arg4, arg5, arg6 = ...;
 
@@ -458,23 +487,10 @@ function RR_SetupSlashCommands()
 end
 
 function RaidRoll_OnLoad(self)
+  runtimeMain = self
  
 -- local f = CreateFrame("Frame")
  
-  self:RegisterEvent("CHAT_MSG_SYSTEM")
-  
-  self:RegisterEvent("CHAT_MSG_PARTY")
-  self:RegisterEvent("CHAT_MSG_PARTY_LEADER")
-  
-  self:RegisterEvent("CHAT_MSG_RAID")
-  self:RegisterEvent("CHAT_MSG_RAID_LEADER")
-  self:RegisterEvent("CHAT_MSG_RAID_WARNING")
-  self:RegisterEvent("CHAT_MSG_SAY")
-  self:RegisterEvent("CHAT_MSG_YELL")
-  self:RegisterEvent("CHAT_MSG_WHISPER")
-  --self:RegisterEvent("CHAT_MSG_ADDON")
-  self:RegisterEvent("GUILD_ROSTER_UPDATE"); 
-  self:RegisterEvent("ADDON_LOADED");   
   self:RegisterEvent("VARIABLES_LOADED");-- Fired when saved variables are loaded
 
   RR_ClearAllData_Startup()
@@ -484,12 +500,11 @@ function RaidRoll_OnLoad(self)
 
 -- Hook Looting events
  local RR_LootEventHook = CreateFrame("Frame")
- 
-  RR_LootEventHook:RegisterEvent("LOOT_OPENED")
-  RR_LootEventHook:RegisterEvent("CHAT_MSG_ADDON")
+ runtimeLoot = RR_LootEventHook
   
   
  RR_LootEventHook:SetScript("OnEvent", RR_LootWindowEvent)
+ SarychUI_SetRaidRollRuntimeActive(RaidRollEnabled ~= false)
   
 end
   
@@ -611,6 +626,7 @@ end
 ----------------------------------------------------------------------------------------------
 
 function RaidRoll_Event(self, event, ...)
+	if SarychUI_RaidRollTest then SarychUI_RaidRollTest:StopTestMode() end
 	-- Settings must still initialize while disabled so later enabling works.
 	if event == "VARIABLES_LOADED" then
 		RR_SetupVariables()
@@ -618,6 +634,8 @@ function RaidRoll_Event(self, event, ...)
 		RR_EPGP_Setup()
 		RR_LootSettings_Setup()
 		raidRollRuntimeReady = true
+		self:UnregisterEvent("VARIABLES_LOADED")
+		SarychUI_SetRaidRollRuntimeActive(RaidRollEnabled ~= false)
 		return
 	end
 	if RaidRollEnabled == false or not raidRollRuntimeReady then return end

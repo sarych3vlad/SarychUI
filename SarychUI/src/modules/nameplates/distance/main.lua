@@ -20,6 +20,16 @@ local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
 local driverFrame = CreateFrame("Frame")
 local targetGuid
 local lastChildrensCount = 0
+local FULL_RESCAN_INTERVAL = 0.25
+local fullRescanElapsed = 0
+local requestedScanDelay
+local nativeMode = SarychUI.NameplateProvider:IsAvailable()
+local nativeUnits = {}
+local ownedPlates = setmetatable({}, {__mode = "k"})
+local runtimeEnabled = true
+local vehicleRangeSuspended = (UnitInVehicle and UnitInVehicle("player"))
+    or (UnitHasVehicleUI and UnitHasVehicleUI("player")) or false
+local vehicleRangeResumeDelay
 
 local pendingLayoutRetry = {}
 local layoutRetryScheduled = false
@@ -91,6 +101,14 @@ local function IsElvUIMode()
 	return Autolos.GetNameplateMode() == "elvui"
 end
 
+function Autolos.ResolveTextMetrics(label,size,preview)
+    if Autolos.GetNameplateMode()=="legion" then
+        local hi=SarychUI:GetModule("health_indicators",true)
+        if hi and hi.GetLegionDistanceMetrics then return hi:GetLegionDistanceMetrics(label,size,preview) end
+    end
+    return tonumber(size) or 12,1
+end
+
 local function GetClassicPlateVisual(nameplate)
 	if not nameplate or not SarychUI or not SarychUI.GetModule then
 		return nil
@@ -104,6 +122,16 @@ end
 
 local function ResolveClassicAnchor(nameplate)
 	return GetClassicPlateVisual(nameplate) or nameplate
+end
+
+function Autolos.GetClassicNameAnchor(nameplate)
+	local lib = LibStub and LibStub("LibNameplates-1.0", true)
+    local name=lib and lib:GetNameRegion(nameplate) or nil
+    if Autolos.GetNameplateMode()=="legion" then
+        local hi=SarychUI:GetModule("health_indicators",true)
+        if hi and hi.GetLegionNameAnchor then return hi:GetLegionNameAnchor(name) end
+    end
+    return name
 end
 
 function Autolos.GetClassicIconAnchor(nameplate)
@@ -122,7 +150,7 @@ function Autolos.ClearHiddenPlateDistance(nameplate)
 end
 
 local function SizeIconDistanceText(host, label, profile)
-	local size = tonumber(profile.fontSize) or 12
+	local size = Autolos.ResolveTextMetrics(label,profile.fontSize)
 	local width, height = size * 8, size * 2
 	if host.textWidth ~= width or host.textHeight ~= height then
 		host:SetSize(width, height)
@@ -151,10 +179,12 @@ local function GetIconDistanceHost(nameplate, icon, label, profile)
 	end
 	label.autolosIconHost = host
 	SizeIconDistanceText(host, label, profile)
-	if host.iconAnchor ~= icon then
+	local gcd = nameplate._suiPetGCDAnchor
+	local anchor = gcd and gcd:IsShown() and gcd:GetParent() == icon and gcd or icon
+	if host.iconAnchor ~= anchor then
 		host:ClearAllPoints()
-		host:SetPoint("RIGHT", icon, "LEFT", -2, 0)
-		host.iconAnchor = icon
+		host:SetPoint("RIGHT", anchor, "LEFT", -2, 0)
+		host.iconAnchor = anchor
 	end
 	local scale, level = icon:GetScale(), icon:GetFrameLevel()
 	if host:GetScale() ~= scale then host:SetScale(scale) end
@@ -192,6 +222,7 @@ function Autolos.GetDefaultProfile(mode)
 		shadowY = -0.5,
 		offsetX = -95,
 		offsetY = -9,
+		anchorToName = true,
 	}
 end
 
@@ -208,7 +239,7 @@ function Autolos.EnsureProfiles()
 	if not db then return end
 
 	db.profiles = db.profiles or {}
-	for _, mode in ipairs({ "classic", "elvui" }) do
+	for _, mode in ipairs({ "classic", "elvui", "legion" }) do
 		if not db.profiles[mode] then
 			db.profiles[mode] = Autolos.GetDefaultProfile(mode)
 		end
@@ -262,7 +293,7 @@ function Autolos.GetActiveProfile()
 		return Autolos.GetDefaultProfile("classic")
 	end
 
-	local mode = IsElvUIMode() and "elvui" or "classic"
+	local mode = Autolos.GetNameplateMode()
 	return db.profiles[mode] or Autolos.GetDefaultProfile(mode)
 end
 
@@ -336,7 +367,9 @@ function Autolos.GetElvUITotemIconAnchor(nameplate)
 	if not Autolos.IsElvUITotemIconPlate(nameplate) then
 		return nil
 	end
-	return nameplate.UnitFrame.IconFrame
+	local icon = nameplate.UnitFrame.IconFrame
+	local gcd = nameplate._suiPetGCDAnchor
+	return gcd and gcd:IsShown() and gcd:GetParent() == icon and gcd or icon
 end
 
 function Autolos.GetElvUIDistanceAlpha(nameplate)
@@ -381,10 +414,11 @@ function Autolos.ApplyTextStyle(fontString, profile)
 	profile = profile or Autolos.GetActiveProfile()
 
 	local fontPath = Autolos.ResolveFontPath(profile)
-	local fontSize = tonumber(profile.fontSize) or 12
+	local fontSize, textScale = Autolos.ResolveTextMetrics(fontString,profile.fontSize)
 	local outline = Autolos.ResolveFontOutline(profile)
 	local shadowX = tonumber(profile.shadowX) or DEFAULT_SHADOW_X
 	local shadowY = tonumber(profile.shadowY) or DEFAULT_SHADOW_Y
+	shadowX,shadowY=shadowX*textScale,shadowY*textScale
 
 	if fontString.autolosFontPath == fontPath
 		and fontString.autolosFontSize == fontSize
@@ -433,38 +467,49 @@ function Autolos.ApplyLayout(nameplate, fontString, profile)
 	if mode == "elvui" then ReleaseIconDistanceHost(nameplate, fontString) end
 	if mode ~= "elvui" then
 		local icon = Autolos.GetClassicIconAnchor(nameplate)
+		local parent
 		if icon then
 			anchor = GetIconDistanceHost(nameplate, icon, fontString, profile)
+			parent = anchor
 			point, relativePoint = "RIGHT", "RIGHT"
 			offsetX, offsetY = 0, 0
 		else
 			ReleaseIconDistanceHost(nameplate, fontString)
 			anchor = ResolveClassicAnchor(nameplate)
+			parent = anchor
+			if profile.anchorToName then
+				local name = Autolos.GetClassicNameAnchor(nameplate)
+				if name then
+					anchor = name
+					point, relativePoint = "RIGHT", "LEFT"
+					offsetX, offsetY = 0, 0
+				end
+			end
 		end
-		if fontString.GetParent and fontString.SetParent and fontString:GetParent() ~= anchor then
-			fontString:SetParent(anchor)
+		if fontString.GetParent and fontString.SetParent and fontString:GetParent() ~= parent then
+			fontString:SetParent(parent)
 		end
+		-- Layout can move the label between differently scaled normal/icon hosts.
+		if Autolos.GetNameplateMode()=="legion" then Autolos.ApplyTextStyle(fontString,profile) end
 	end
 
 	if mode == "elvui" then
 		point = "RIGHT"
 		relativePoint = "LEFT"
 		local anchorKind = "health"
+		local gcd = nameplate._suiPetGCDAnchor
 
 		-- Totem (icon-only) plates: Health/Name are hidden — sit immediately left of IconFrame.
-		if profile.totemSupport and Autolos.IsElvUITotemIconPlate(nameplate) then
+		if gcd and gcd:IsShown() and gcd:GetParent() == nameplate.UnitFrame then
+			anchor, offsetX, offsetY, anchorKind = gcd, -2, 0, "gcd"
+		elseif Autolos.IsElvUITotemIconPlate(nameplate) then
 			anchor = Autolos.GetElvUITotemIconAnchor(nameplate)
 			offsetX = -2
 			offsetY = 0
 			anchorKind = "totemIcon"
-		elseif profile.anchorToName then
-			anchor = nameplate.UnitFrame and nameplate.UnitFrame.Name
-			offsetX = 0
-			offsetY = 0
-			anchorKind = "name"
 		else
-			anchor = Autolos.GetElvUIHealthAnchor(nameplate)
-			anchorKind = "health"
+			anchor, offsetX, offsetY, anchorKind = SarychUI.NameplateDistanceLayout.ElvUIAnchor(
+				Autolos.GetElvUIHealthAnchor(nameplate), nameplate.UnitFrame and nameplate.UnitFrame.Name, profile)
 		end
 
 		if not anchor then
@@ -543,20 +588,13 @@ local function FillWorldChildren(...)
 	return n
 end
 
-local refreshChildren = {}
-
-local function FillRefreshChildren(...)
-	local n = select("#", ...)
-	for i = 1, n do
-		refreshChildren[i] = select(i, ...)
-	end
-	for i = n + 1, #refreshChildren do
-		refreshChildren[i] = nil
-	end
-	return n
-end
-
 local function ForEachDistanceText(callback)
+	if nativeMode then
+		for plate in pairs(ownedPlates) do
+			if plate.fontStringRange then callback(plate, plate.fontStringRange) end
+		end
+		return
+	end
 	local numChildren = FillWorldChildren(WorldFrame:GetChildren())
 	for i = 1, numChildren do
 		local child = worldChildren[i]
@@ -601,7 +639,15 @@ function Autolos.RefreshExistingPlate(nameplate, profile)
 end
 
 function Autolos.RefreshNameplate(nameplate, options)
-	if not nameplate or not nameplate.fontStringRange then return end
+	if not nameplate then return end
+	if not nameplate.fontStringRange then
+		-- A plate first announced while hidden by display policy can become
+		-- visible without another native ADDED. Policy/layout callbacks own it.
+		if nativeMode and Autolos.IsEnabled() and not SarychUI.NameplateVisibility:IsHidden(nameplate) then
+			Autolos.EnsurePlate(nameplate)
+		end
+		return
+	end
     if Autolos.ClearHiddenPlateDistance(nameplate) then return end
 	options = options or {}
 	local profile = Autolos.GetActiveProfile()
@@ -667,8 +713,27 @@ local function nameplate_OnUpdate(self, elapsed)
 
 	local range, guid = self.range, self.guid
 	if not self.fontStringRange then return end
+	local provider = SarychUI.NameplateProvider
+	if provider and not provider:MatchesPlateGUID(self, guid) then
+		-- A recycled native root may receive its new token before Range's next
+		-- sample. Do not display the previous unit's distance in that interval.
+		range = nil
+	end
 
 	local label = self.fontStringRange
+	-- Native scale may change without a Lua layout event. Reuse the existing
+	-- owned-plate update and cached style writes; no additional timer or scan.
+	if Autolos.GetNameplateMode()=="legion" then Autolos.ApplyTextStyle(label) end
+	-- DLL fields can disappear while a native host is recycled. Its OnUpdate
+	-- hook survives; clear stale text until range data is attached again.
+	-- nameplate_range.dll exposes only its computed player-origin distance.
+	-- That origin is unreliable while the player rides a vehicle; Lua has no
+	-- transport/world coordinates here to repair it. Unknown is never zero.
+	if vehicleRangeSuspended or type(range) ~= "number" or range ~= range
+        or range < 0 or range == math.huge or not guid then
+		if label.autolosLastText ~= "" then label:SetText(""); label.autolosLastText = "" end
+		return
+	end
 	if label.autolosRawRange ~= range or label.autolosPattern ~= PATTERN then
 		label.autolosRangeText = range == 0 and "" or format(PATTERN, range)
 		label.autolosRawRange = range
@@ -694,6 +759,7 @@ end
 -- failure falls back to safe defaults instead of leaving the plate without text.
 function Autolos.EnsurePlate(nameplate, profile)
 	if not nameplate then return false end
+	ownedPlates[nameplate] = true
 
 
 	if not Autolos.IsEnabled() then
@@ -767,187 +833,212 @@ function Autolos.EnsurePlate(nameplate, profile)
 	return true
 end
 
-local function InitNamePlate(frame)
-	Autolos.EnsurePlate(frame)
+local function ClearDistanceText(fontString)
+	if fontString and fontString.autolosLastText ~= "" then
+		fontString:SetText("")
+		fontString.autolosLastText = ""
+	end
 end
 
 function Autolos.CleanupOrphanedDistanceText()
 	ForEachDistanceText(function(plate, fontString)
-		if IdentifyFrame(plate) ~= "NamePlate" then
-			fontString:SetText("")
-		end
+		if IdentifyFrame(plate) ~= "NamePlate" then ClearDistanceText(fontString) end
 	end)
 end
 
-function Autolos.RefreshAllNameplates()
+local function RefreshNativePlate(plate, profile)
+	if not plate then return end
+	ownedPlates[plate] = true
+	if not Autolos.IsEnabled() or SarychUI.NameplateVisibility:IsHidden(plate) then
+		ClearDistanceText(plate.fontStringRange)
+		return
+	end
+	-- The binding is authoritative even if Range's numeric sample arrives later.
+	-- Ensure installs the existing per-plate update once and reapplies current
+	-- settings when a pooled frame returns after an explicit style change.
+	Autolos.EnsurePlate(plate, profile)
+end
 
-
-	Autolos.CleanupOrphanedDistanceText()
-	-- Own buffer: CleanupOrphanedDistanceText above uses the shared one.
-	local numChildren = FillRefreshChildren(WorldFrame:GetChildren())
+function Autolos.RefreshAllNameplates(refreshStyle)
+	if nativeMode then
+		local active = {}
+		local profile = Autolos.IsEnabled() and Autolos.GetActiveProfile() or nil
+		wipe(nativeUnits)
+		for _, plate in pairs(SarychUI.NameplateProvider:GetNamePlates()) do
+			active[plate] = true
+			local unit = plate.namePlateUnitToken or plate.unit
+			if unit then nativeUnits[unit] = plate end
+			RefreshNativePlate(plate, profile)
+		end
+		for plate in pairs(ownedPlates) do
+			if not active[plate] then ClearDistanceText(plate.fontStringRange) end
+			if refreshStyle and profile and plate.fontStringRange then
+				Autolos.ApplyTextStyle(plate.fontStringRange, profile)
+			end
+		end
+		return
+	end
+	-- Discovery and orphan cleanup share one native child snapshot. Keep this
+	-- fallback for Range-only clients without a native nameplate lifecycle API.
+	local numChildren = FillWorldChildren(WorldFrame:GetChildren())
+	lastChildrensCount = numChildren
 	local enabled = Autolos.IsEnabled()
 	local profile = enabled and Autolos.GetActiveProfile() or nil
 	for i = 1, numChildren do
-		local child = refreshChildren[i]
-		if not child then
-		elseif IdentifyFrame(child) == "NamePlate" then
-			if enabled then
-				if child.fontStringRange then
-					Autolos.RefreshExistingPlate(child, profile)
-				else
-					Autolos.EnsurePlate(child, profile)
-				end
-			elseif child.fontStringRange then
-				child.fontStringRange:SetText("")
-			end
-		elseif child.fontStringRange then
-			if enabled then
+		local child = worldChildren[i]
+		if child then
+			local label = child.fontStringRange
+			if label then ownedPlates[child] = true end
+			if not enabled or IdentifyFrame(child) ~= "NamePlate" then
+				ClearDistanceText(label)
+			elseif SarychUI.NameplateVisibility:IsHidden(child) then
+				ClearDistanceText(label)
+				-- Explicit typography changes remain effective when the host returns.
+				if label and refreshStyle then Autolos.ApplyTextStyle(label, profile) end
+			elseif label then
+				if refreshStyle then Autolos.ApplyTextStyle(label, profile) end
 				Autolos.RefreshExistingPlate(child, profile)
 			else
-				child.fontStringRange:SetText("")
+				Autolos.EnsurePlate(child, profile)
 			end
 		end
 	end
-
 end
 
-function Autolos.RescanNameplates()
-
-	lastChildrensCount = WorldFrame:GetNumChildren()
-	Autolos.RefreshAllNameplates()
+function Autolos.RescanNameplates(refreshStyle)
+	requestedScanDelay = nil
+	fullRescanElapsed = 0
+	Autolos.RefreshAllNameplates(refreshStyle)
 end
 
 function Autolos.ApplySettings()
 	Autolos.EnsureProfiles()
-
-	if not Autolos.IsEnabled() then
-		ForEachDistanceText(function(_, fontString)
-			fontString:SetText("")
-		end)
-		return
-	end
-
-	Autolos.RescanNameplates()
-	Autolos.ApplyTextStylesAll()
-	Autolos.ApplyLayoutsAll()
-
+	Autolos.RescanNameplates(true)
+	if not Autolos.IsEnabled() then return end
 	local layout = SarychUI and SarychUI.AutolosElvUI
-	if layout and layout.TryInstallHooks then
-		layout.TryInstallHooks()
+	if layout and layout.TryInstallHooks then layout.TryInstallHooks() end
+end
+
+local function RequestNameplateScan(delay)
+	if not Autolos.IsEnabled() then return end
+	if not requestedScanDelay or delay < requestedScanDelay then
+		requestedScanDelay = delay
 	end
 end
 
-local function iterateChildren(...)
-	for i = 1, select("#", ...) do
-		local object = select(i, ...)
-		if IdentifyFrame(object) == "NamePlate" then
-			InitNamePlate(object)
-		end
+local function SyncNativeEvents()
+	local available = SarychUI.NameplateProvider:IsAvailable()
+	if nativeMode ~= available then
+		nativeMode = available
+		wipe(nativeUnits)
+		requestedScanDelay, fullRescanElapsed = nil, 0
 	end
-end
-
-local targetScanPending = false
-local plateScanPending = false
-
-local function SyncWorldFrameChildren()
-	if not Autolos.IsEnabled() then
-		return
+	local listen = runtimeEnabled and Autolos.IsEnabled()
+		and (nativeMode or SarychUI.Compatibility:IsAwesomeWotlkEnabled())
+	for _, event in ipairs({"NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED"}) do
+		if listen then driverFrame:RegisterEvent(event) else driverFrame:UnregisterEvent(event) end
 	end
-
-	local numChildren = WorldFrame:GetNumChildren()
-	if numChildren > lastChildrensCount then
-
-		iterateChildren(select(lastChildrensCount + 1, WorldFrame:GetChildren()))
-	elseif numChildren < lastChildrensCount then
-
-		Autolos.CleanupOrphanedDistanceText()
-	end
-	lastChildrensCount = numChildren
-
 end
 
 driverFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
-if SarychUI.Compatibility:IsAwesomeWotlkEnabled() then
-	driverFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
-end
-driverFrame:SetScript("OnEvent", function(_, event)
+driverFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+driverFrame:RegisterEvent("UNIT_ENTERING_VEHICLE")
+driverFrame:RegisterEvent("UNIT_ENTERED_VEHICLE")
+driverFrame:RegisterEvent("UNIT_EXITED_VEHICLE")
+SyncNativeEvents()
+SarychUI.NameplateProvider:Subscribe("nameplate_distance", function()
+	-- Provider's enabled argument belongs to the aura backend preference, not
+	-- distance. Select this path by actual API readiness, independently of it.
+	SyncNativeEvents()
+	if runtimeEnabled and Autolos.IsEnabled() then Autolos.RescanNameplates(true) end
+end)
+driverFrame:SetScript("OnEvent", function(_, event, unit)
 	if event == "PLAYER_TARGET_CHANGED" then
-
 		targetGuid = UnitGUID("target")
-		if targetScanPending then
-			return
-		end
-		targetScanPending = true
-		local function runTargetScan()
-			targetScanPending = false
-			Autolos.RescanNameplates()
-		end
-		if SuiTimer and SuiTimer.After then
-			SuiTimer.After(0.1, runTargetScan)
+		if not nativeMode then RequestNameplateScan(0.1) end
+	elseif event == "NAME_PLATE_UNIT_ADDED" then
+		if nativeMode then
+			local plate = SarychUI.NameplateProvider:GetNamePlateForUnit(unit)
+			local old = unit and nativeUnits[unit]
+			if old and old ~= plate then ClearDistanceText(old.fontStringRange) end
+			if unit then nativeUnits[unit] = plate end
+			RefreshNativePlate(plate)
 		else
-			runTargetScan()
+			RequestNameplateScan(0.05)
 		end
-	elseif event == "NAME_PLATE_UNIT_ADDED" and SarychUI.Compatibility:IsAwesomeWotlkEnabled() then
-		if plateScanPending then return end
-		plateScanPending = true
-		local function runPlateScan()
-			plateScanPending = false
-			if Autolos.IsEnabled() then
-				Autolos.RescanNameplates()
+	elseif event == "NAME_PLATE_UNIT_REMOVED" then
+		if nativeMode then
+			local plate = nativeUnits[unit] or SarychUI.NameplateProvider:GetNamePlateForUnit(unit)
+			if plate then
+				ClearDistanceText(plate.fontStringRange)
+				pendingLayoutRetry[plate] = nil
 			end
+			if unit then nativeUnits[unit] = nil end
 		end
-		if SuiTimer and SuiTimer.After then
-			SuiTimer.After(0.05, runPlateScan)
-		else
-			runPlateScan()
-		end
+	elseif event == "PLAYER_ENTERING_WORLD" then
+        vehicleRangeSuspended = (UnitInVehicle and UnitInVehicle("player"))
+            or (UnitHasVehicleUI and UnitHasVehicleUI("player")) or false
+        vehicleRangeResumeDelay = nil
+		SyncNativeEvents()
+		Autolos.RescanNameplates(true)
+    elseif unit == "player" then
+        if event == "UNIT_ENTERING_VEHICLE" or event == "UNIT_ENTERED_VEHICLE" then
+            vehicleRangeSuspended, vehicleRangeResumeDelay = true, nil
+        elseif event == "UNIT_EXITED_VEHICLE" then
+            -- Let the native producer publish an on-foot sample before the
+            -- surviving plate hooks display it after an exit transition.
+            vehicleRangeSuspended, vehicleRangeResumeDelay = true, .1
+        end
 	end
 end)
-
-local FULL_RESCAN_INTERVAL = 0.25
-local LIGHTWEIGHT_INTERVAL = 2.0
-local lightweightElapsed = 0
-local fullRescanElapsed = 0
 
 driverFrame:SetScript("OnUpdate", function(_, elapsed)
 	if not Autolos.IsEnabled() then return end
-
-
 	local dt = elapsed or 0
-
-	-- Fast path: pick up new plates / clear stale text when WorldFrame child count changes.
-	local numChildren = WorldFrame:GetNumChildren()
-	if numChildren ~= lastChildrensCount then
-		SyncWorldFrameChildren()
-	end
-
-	-- Lightweight path: ElvUI alpha sync only; classic plates update via per-plate OnUpdate.
-	lightweightElapsed = lightweightElapsed + dt
-	if lightweightElapsed >= LIGHTWEIGHT_INTERVAL then
-		lightweightElapsed = 0
-		if IsElvUIMode() then
-			Autolos.ApplyAlphasAll()
-		end
-	end
-
-	-- Safety rescan: pick up plates when DLL attaches .guid/.range without child-count change.
+    if vehicleRangeResumeDelay then
+        vehicleRangeResumeDelay = vehicleRangeResumeDelay - dt
+        if vehicleRangeResumeDelay <= 0 then
+            vehicleRangeResumeDelay, vehicleRangeSuspended = nil, false
+        end
+    end
+	-- Native lifecycle events own discovery. Do not even query the world child
+	-- count here; per-plate OnUpdate still renders the DLL's changing range.
+	if nativeMode then return end
 	fullRescanElapsed = fullRescanElapsed + dt
-	if fullRescanElapsed >= FULL_RESCAN_INTERVAL then
-		fullRescanElapsed = 0
+	if requestedScanDelay then requestedScanDelay = requestedScanDelay - dt end
+	-- All requests share this driver. A child change or safety pass also
+	-- satisfies pending target/ADDED requests instead of scheduling another walk.
+	if WorldFrame:GetNumChildren() ~= lastChildrensCount
+		or (requestedScanDelay and requestedScanDelay <= 0)
+		or fullRescanElapsed >= FULL_RESCAN_INTERVAL then
 		Autolos.RescanNameplates()
 	end
-
 end)
-
 
 local ownedDriverUpdate = driverFrame:GetScript("OnUpdate")
 function Autolos.SetRuntimeEnabled(enable)
+    runtimeEnabled = enable and true or false
+    requestedScanDelay = nil
+    fullRescanElapsed = 0
     driverFrame:UnregisterAllEvents()
     driverFrame:SetScript("OnUpdate", enable and ownedDriverUpdate or nil)
     if enable then
+        local riding = (UnitInVehicle and UnitInVehicle("player"))
+            or (UnitHasVehicleUI and UnitHasVehicleUI("player")) or false
+        -- Settings may toggle between EXITED and the producer's next sample,
+        -- or while disabled events miss the exit entirely. Preserve settling.
+        if riding then
+            vehicleRangeSuspended, vehicleRangeResumeDelay = true, nil
+        elseif vehicleRangeSuspended then
+            vehicleRangeResumeDelay = vehicleRangeResumeDelay or .1
+        end
         driverFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
-        if SarychUI.Compatibility:IsAwesomeWotlkEnabled() then driverFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED") end
+        driverFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+        driverFrame:RegisterEvent("UNIT_ENTERING_VEHICLE")
+        driverFrame:RegisterEvent("UNIT_ENTERED_VEHICLE")
+        driverFrame:RegisterEvent("UNIT_EXITED_VEHICLE")
     end
+    SyncNativeEvents()
     Autolos.ApplySettings()
 end
 

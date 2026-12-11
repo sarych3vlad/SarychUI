@@ -308,6 +308,9 @@ end
 function lib:UNIT_AURA(unit)
 	if (unit) then
 		local guid = UnitGUID(unit)
+		-- This library owns the group roster, not every combat-log/nameplate
+		-- actor. Invalid tokens and unrelated enemies must not grow outOfSight.
+		if not guid or not self.roster[guid] then return end
 		if (not UnitIsVisible(unit) or (self.wasOffline and self.wasOffline[guid])) then
 			if (not self.outOfSight) then
 				self.outOfSight = {}

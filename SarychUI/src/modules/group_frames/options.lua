@@ -178,27 +178,19 @@ function module:GetOptions()
     local old = root.args.settings.args
     local enabledOption = old.enabled
     root.args = old
-    root.args.enabled = nil
-    local testButtons = {}
-    for order, count in ipairs({ 2, 3, 5, 10, 25, 40 }) do
+    root.args.enabled = enabledOption
+    root.suiHideSingleTab = true
+    root.suiTabBarExtras = {}
+    for _, count in ipairs({ 40, 25, 10, 5, 3, 2 }) do
         local sampleCount = count
-        testButtons["test" .. count] = {
-            type = "execute", order = order, suiFitText = true,
-            name = function()
-                return module.testCount == sampleCount
-                    and (sampleCount .. SarychUI:T("ui.options_86bab9d866"))
-                    or tostring(sampleCount)
-            end,
+        root.suiTabBarExtras[#root.suiTabBarExtras + 1] = {
+            type = "execute", name = tostring(sampleCount),
+            suiTestActive = function() return module.testCount == sampleCount end,
+            hidden = function() return not DB() or DB().enabled == false end,
+            disabled = InCombatLockdown,
             func = function() module:ToggleTest(sampleCount) end,
         }
     end
-    root.args.general = {
-        type = "group", name = "ui.general_b250a3d6", order = 1,
-        args = {
-            test = { type = "group", name = "ui.test_mode_562448df", order = 1,
-                inline = true, args = testButtons },
-        },
-    }
     local frameOpts = old.frames.args
     local unitOpts = old.units.args
     local presetOpts = old.presets.args
@@ -280,11 +272,15 @@ function module:GetOptions()
             inline = true, args = { pvp = autoArgs.pvp, pve = autoArgs.pve } },
     }
     root.args.settings = {
-        type = "group", name = "ui.settings_985b5e0f", order = 2,
+        type = "group", name = "ui.settings_985b5e0f", order = 1,
         suiGroupFramesSettings = true,
+        suiPageBackground = [[Interface\WORLDMAP\CrystalSongForest\TheDecrepitFlow1.blp]],
+        suiPageBackgroundWidth = 128, suiPageBackgroundHeight = 128,
+        suiPageBackgroundAlign = "LEFT", suiPageBackgroundReserve = 0,
+        suiPageBackgroundFade = "BOTTOMRIGHT",
         args = {
             mainBlock = { type = "group", name = "ui.text_a45747bf", order = 1,
-                inline = true, suiTwoCol = true,
+                inline = true, suiTwoCol = true, suiTitleAccent = true,
                 args = {
                     raidStyleParty = Place(frameOpts.raidStyleParty, 1, true),
                     selected = Place(presetOpts.selected, 2, true),
@@ -305,9 +301,27 @@ function module:GetOptions()
                         set = function(_, value)
                             if not DB() then return end
                             DB().muteFullHealth = value
-                            module:RefreshRange()
-                            if module.RefreshTest then module:RefreshTest() end
+                            module:RefreshFullHealthMuted()
+                            SarychUI:NotifySarychUIOptionsChange()
                         end,
+                    },
+                    fullHealthDimming = {
+                        type = "group", name = "ui.group_frames.full_health_dimming", order = 12.2,
+                        inline = true,
+                        hidden = function() return not DB() or not DB().muteFullHealth end,
+                        args = {
+                            value = {
+                                type = "range", name = "ui.group_frames.full_health_dimming_amount", order = 1,
+                                desc = "ui.group_frames.full_health_dimming_desc",
+                                min = 0, max = 1, step = 0.05, isPercent = true, width = "full",
+                                get = function() return DB() and DB().fullHealthDimming or 0 end,
+                                set = function(_, value)
+                                    if not DB() then return end
+                                    DB().fullHealthDimming = value
+                                    module:RefreshFullHealthMuted()
+                                end,
+                            },
+                        },
                     },
                     displayPets = Place(unitOpts.displayPets, 13, true),
                     displayMainTankAndAssist = Place(unitOpts.displayMainTankAndAssist, 14, true),
@@ -334,7 +348,6 @@ function module:GetOptions()
                         set = function(_, value)
                             if not DB() then return end
                             DB().nameFontSizeEnabled = value and true or false
-                            module:SaveNameTextSettings()
                             module:RefreshNameTexts()
                             module:RefreshPresetButtons()
                         end,
@@ -347,7 +360,6 @@ function module:GetOptions()
                         set = function(_, value)
                             if not DB() then return end
                             DB().nameFontSize = value
-                            module:SaveNameTextSettings()
                             module:RefreshNameTexts()
                             module:RefreshPresetButtons()
                         end,
@@ -360,7 +372,6 @@ function module:GetOptions()
                             local db = DB()
                             if not db then return end
                             db.nameFontSize = 10
-                            module:SaveNameTextSettings()
                             module:RefreshNameTexts()
                             module:RefreshPresetButtons()
                         end,
@@ -407,6 +418,11 @@ function module:GetOptions()
         root.args.settings.args.cooldowns = general
         position.order = 3
         position.name = SarychUI:T("ui.options_1db4cbac2e")
+        for _, key in ipairs({ "suiPageBackground", "suiPageBackgroundWidth",
+            "suiPageBackgroundHeight", "suiPageBackgroundAlign",
+            "suiPageBackgroundReserve", "suiPageBackgroundFade" }) do
+            position[key] = root.args.settings[key]
+        end
         position.hidden = function() return tracker:GetDB().enabled == false end
         position.args.preview = nil
         position.args.activeStyle = {
@@ -423,6 +439,9 @@ function module:GetOptions()
         position.args.where.order = 2
         position.args.showPlayer = general.args.showPlayer
         position.args.showPlayer.order = 3
+        position.args.trinketsInsideFrame = general.args.trinketsInsideFrame
+        position.args.trinketsInsideFrame.order = 3.1
+        general.args.trinketsInsideFrame = nil
         position.args.controls.order = 10
         position.args.cooldownEdge.order = 11
         general.args.display, general.args.where, general.args.showPlayer = nil, nil, nil
@@ -446,7 +465,6 @@ function module:GetOptions()
         }
         root.args.allyAbilities = position
     end
-    root.args.general.args.enabled = enabledOption
     local function CastbarToggle(key, name, order, child)
         return {type = "toggle", name = name, order = order, width = "full", suiFullRow = true,
             hidden = child and function() return not DB().castbarEnabled end or nil,
@@ -464,11 +482,137 @@ function module:GetOptions()
             hidePlayer = CastbarToggle("castbarHidePlayer", SarychUI:T("ui.group_castbar.hide_player"), 2, true),
         },
     }
-    root.args.general.args.direMaulArt = {
-        type = "description", name = "", order = 99, width = "full",
-        image = "Interface\\LFGFrame\\UI-LFG-BACKGROUND-DireMaul.blp",
-        imageWidth = 256, imageHeight = 128,
-        suiFadedImage = true, suiImageCorner = "TOPRIGHT",
+    local function ClassicParty()
+        return CUF_CVar and not CUF_CVar:GetCVarBool("useCompactPartyFrames")
+    end
+    local main = root.args.settings.args.mainBlock.args
+    for _, key in ipairs({"displayPowerBar", "displayAggroHighlight", "displayMainTankAndAssist",
+        "displayBorder", "displayNonBossDebuffs", "displayOnlyDispellableDebuffs", "dispelExceptions",
+        "healthText", "frameHeight", "frameWidth", "nameFontSizeEnabled", "nameFontSize", "resetSizes",
+        "horizontalGroups", "customSort"}) do
+        local option = main[key]
+        local hidden = option.hidden
+        option.hidden = function() return ClassicParty() or (type(hidden) == "function" and hidden()) end
+    end
+    root.args.settings.args.auraBlacklist.hidden = ClassicParty
+    main.sortBy.hidden = function()
+        return not ClassicParty() and GetRaidProfileOption(ActiveProfile(), "keepGroupsTogether")
+    end
+    for _, option in pairs(main) do
+        if option.set then
+            local set = option.set
+            option.set = function(...)
+                set(...)
+                if module.ApplyClassicParty then module:ApplyClassicParty() end
+                SarychUI:NotifySarychUIOptionsChange()
+            end
+        end
+    end
+    for key, option in pairs(sizeOptions) do option.disabled = nil end
+    local cast = root.args.settings.args.castbars.args
+    root.args.settings.suiCompactColumns = ClassicParty
+    root.args.settings.args.classicScale = {
+        type = "group", name = "ui.frame_scale_6bfd4954", inline = true, order = 1.5,
+        hidden = function() return not ClassicParty() end,
+        args = {
+            enabled = {
+                type = "toggle", name = "ui.enable_a54eaf37", order = 1,
+                disabled = InCombatLockdown,
+                get = function() return DB() and DB().classicFrameScaleEnabled ~= false end,
+                set = function(_, value)
+                    local db = DB(); if not db or InCombatLockdown() then return end
+                    db.classicFrameScaleEnabled = value and true or false
+                    module:ApplyClassicParty()
+                    if module.testCount then module:RefreshTest() end
+                    module:RefreshPresetButtons()
+                end,
+            },
+            scale = {
+                type = "range", name = "ui.scale_e037e967", order = 2, width = "full",
+                min = 0.5, max = 2, step = 0.05, isPercent = true,
+                hidden = function() return not DB() or DB().classicFrameScaleEnabled == false end,
+                disabled = InCombatLockdown,
+                get = function() return DB() and DB().classicFrameScale or 1 end,
+                set = function(_, value)
+                    local db = DB(); if not db or InCombatLockdown() then return end
+                    db.classicFrameScale = value
+                    module:ApplyClassicParty()
+                    if module.testCount then module:RefreshTest() end
+                    module:RefreshPresetButtons()
+                end,
+            },
+        },
     }
+    main.classicSpacing = {type="range",name="ui.group_frames.spacing",order=8.5,min=0,max=80,step=1,
+        width="full",suiFullRow=true,hidden=function() return not ClassicParty() end,disabled=InCombatLockdown,
+        get=function() return DB().classicFrameSpacing or 12 end,
+        set=function(_,value)
+            DB().classicFrameSpacing=value;module:ApplyClassicParty()
+            if module.testCount then module:RefreshTest() end
+        end}
+    local function PositionHidden() return not DB().classicCastbarFree end
+    local function Selected() return module.classicCastbarSelected or 1 end
+    local position={type="group",name="ui.group_castbar.position",inline=true,order=3,
+        hidden=function() return not ClassicParty() or not DB().castbarEnabled end,args={}}
+    position.args.enabled=CastbarToggle("classicCastbarFree","ui.enable_a54eaf37",0)
+    position.args.selected={type="select",name="ui.cast_bar_f9f01465",order=1,hidden=PositionHidden,
+        values={ [1]="1",[2]="2",[3]="3",[4]="4" },get=Selected,
+        set=function(_,v)
+            module.classicCastbarSelected=v
+            if module.classicCastEditing then SarychUI.DragMode:SelectGroupFrame("classicPartyCast"..v) end
+            SarychUI:NotifySarychUIOptionsChange()
+        end}
+    position.args.side={type="select",name="ui.group_castbar.side",order=1.5,hidden=PositionHidden,disabled=InCombatLockdown,
+        values=function() return {
+            RIGHT=SarychUI:T("ui.group_castbar.right"),LEFT=SarychUI:T("ui.group_castbar.left"),
+            TOP=SarychUI:T("ui.group_castbar.top"),BOTTOM=SarychUI:T("ui.group_castbar.bottom"),
+            __order={"RIGHT","LEFT","TOP","BOTTOM"}} end,
+        get=function()
+            local pos=DB().classicCastbarPositions and DB().classicCastbarPositions[Selected()]
+            return pos and pos.side or "RIGHT"
+        end,
+        set=function(_,value)
+            module:StopClassicCastbarEditing()
+            local pos=module:ClassicCastbarConfig(Selected())
+            pos.side=value;pos.x=0;pos.y=0;pos.relative=true
+            module:ApplyClassicCastbars();SarychUI:NotifySarychUIOptionsChange()
+        end}
+    for order,axis in ipairs({"x","y"}) do
+        local key=axis
+        position.args[key]={type="range",name=key=="x" and "ui.x_offset_0b923c73" or "ui.y_offset_f7f3fdd7",
+            order=order+1,min=-2000,max=2000,step=1,hidden=PositionHidden,disabled=InCombatLockdown,
+            get=function() local x,y=module:GetClassicCastbarPosition(Selected());return key=="x" and x or y end,
+            set=function(_,value)
+                local pos=module:ClassicCastbarConfig(Selected())
+                pos[key]=value
+                local panel=SarychUI.PositionDragPanel
+                if panel and panel.SyncDraftIfOpen then
+                    panel:SyncDraftIfOpen("classicPartyCast"..Selected(),pos.x or 0,pos.y or 0,"CENTER","CENTER")
+                end
+                module:ApplyClassicCastbars()
+            end}
+    end
+    position.args.drag={type="execute",order=4,width="full",suiFullRow=true,hidden=PositionHidden,disabled=InCombatLockdown,
+        name=function() return SarychUI:T(module.classicCastEditing and "ui.options_76e4992833" or "ui.options_0510004a87") end,
+        func=function()
+            if module.classicCastEditing then module:StopClassicCastbarEditing() else module:EditClassicCastbars() end
+            SarychUI:NotifySarychUIOptionsChange()
+        end,
+        suiResetDefaults=function()
+            module:StopClassicCastbarEditing()
+            if DB().classicCastbarPositions then DB().classicCastbarPositions[Selected()]=nil end
+            module:ApplyClassicCastbars();SarychUI:NotifySarychUIOptionsChange()
+        end}
+    cast.position=position
+    cast.scale={type="group",name="ui.group_castbar.scale",inline=true,order=4,
+        hidden=position.hidden,args={
+            enabled={type="toggle",name="ui.enable_a54eaf37",order=0,
+                get=function() return DB().classicCastbarScaleEnabled~=false end,
+                set=function(_,v) DB().classicCastbarScaleEnabled=v;module:ApplyClassicCastbars();SarychUI:NotifySarychUIOptionsChange() end},
+            value={type="range",name="ui.scale_e037e967",order=1,min=.5,max=2,step=.05,isPercent=true,width="full",
+                hidden=function() return DB().classicCastbarScaleEnabled==false end,
+                get=function() return DB().classicCastbarScale or 1 end,
+                set=function(_,v) DB().classicCastbarScale=v;module:ApplyClassicCastbars() end}}}
+    module:BindPresetAutoSaveOptions(root)
     return root
 end

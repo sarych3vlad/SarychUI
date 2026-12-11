@@ -162,6 +162,8 @@ local function HidePowerFX()
 	if not powerBar then
 		return
 	end
+	SarychUI.UnitFrameLayers:StopResourceBarSmoothing(powerBar)
+	powerBar:SetValue(UnitPower("player"))
 	if powerBar.FeedbackFrame then
 		powerBar.FeedbackFrame:StopFeedbackAnim()
 	end
@@ -230,33 +232,43 @@ local function SetCastEvents(on)
 	end
 end
 
+local function UpdatePowerCostFill()
+	local costTex = plateFrame and plateFrame.myManaCostPredictionBar
+	if not costTex then return end
+	local cost = powerBar._uflShownCost or 0
+	if attached and WantUFL() and cost > 0 then
+		SarychUI.UnitFrameLayers:UpdateFillBar(powerBar, powerBar:GetStatusBarTexture(), costTex, cost)
+	else
+		costTex:Hide()
+	end
+end
+
 function module:OnPlatePowerUpdate(bar, cur, maxP, ptype)
 	if not attached or not WantUFL() or bar ~= powerBar then
+		SarychUI.UnitFrameLayers:StopResourceBarSmoothing(bar)
 		return
 	end
-	if not EnsurePowerFX() then
-		return
-	end
+	local hasFX = EnsurePowerFX()
 	local fb, fp = powerBar.FeedbackFrame, powerBar.FullPowerFrame
-	if ptype ~= powerBar._uflPtype then
+	if hasFX and ptype ~= powerBar._uflPtype then
 		InitPowerFX(ptype)
 	end
 	maxP = maxP or 0
-	fb.maxValue = maxP
-	fp:SetMaxValue(maxP)
-
-	local costTex = plateFrame.myManaCostPredictionBar
-	if predictedCost > 0 and maxP > 0 and costTex then
-		local shown = math.max(cur - predictedCost, 0)
-		powerBar:SetValue(shown)
-		SarychUI.UnitFrameLayers:UpdateFillBar(powerBar, powerBar:GetStatusBarTexture(),
-			costTex, math.max(0, math.min(predictedCost, cur)))
-	elseif costTex then
-		costTex:Hide()
+	if hasFX then
+		fb.maxValue = maxP
+		fp:SetMaxValue(maxP)
 	end
+	powerBar._uflShownCost = maxP > 0 and math.max(0, math.min(predictedCost, cur)) or 0
+	if not powerBar._uflCostFillHook then
+		powerBar:HookScript("OnValueChanged", UpdatePowerCostFill)
+		powerBar:HookScript("OnSizeChanged", UpdatePowerCostFill)
+		powerBar._uflCostFillHook = true
+	end
+	SarychUI.UnitFrameLayers:SetResourceBarValue(powerBar, cur - powerBar._uflShownCost, ptype)
+	UpdatePowerCostFill()
 
 	local prev = powerBar._uflPrev
-	if prev and prev ~= cur then
+	if hasFX and prev and prev ~= cur then
 		if maxP > 0 and math.abs(cur - prev) / maxP > 0.1 then
 			fb:StartFeedbackAnim(prev, cur)
 		end
@@ -265,6 +277,7 @@ function module:OnPlatePowerUpdate(bar, cur, maxP, ptype)
 		end
 	end
 	powerBar._uflPrev = cur
+	return true
 end
 
 function module:AttachPlatePrediction(plate, bar, power)

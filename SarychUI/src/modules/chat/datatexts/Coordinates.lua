@@ -12,6 +12,13 @@ local displayString = ""
 local x, y = 0, 0
 
 local timeSinceUpdate = 0
+local mapDirty = true
+
+local function OnEvent()
+	mapDirty = true
+end
+-- Browsing another zone then closing the map also invalidates coordinates.
+WorldMapFrame:HookScript("OnHide", OnEvent)
 
 local function OnUpdate(self, elapsed)
 	timeSinceUpdate = timeSinceUpdate + elapsed
@@ -19,7 +26,13 @@ local function OnUpdate(self, elapsed)
 	if timeSinceUpdate > 0.2 then
 		timeSinceUpdate = 0
 
-		if not WorldMapFrame:IsShown() then SetMapToCurrentZone() end
+		-- Map selection is shared with every map addon. Re-select only after a
+		-- zone change or map close, never on every coordinate sample. Do not
+		-- subscribe to WORLD_MAP_UPDATE: our own setter emits that event too.
+		if mapDirty and not WorldMapFrame:IsShown() then
+			SetMapToCurrentZone()
+			mapDirty = false
+		end
 		x, y = GetPlayerMapPosition("player")
 
 		self.text:SetFormattedText(displayString, x * 100, y * 100)
@@ -35,4 +48,5 @@ local function ValueColorUpdate(hex)
 end
 E.valueColorUpdateFuncs[ValueColorUpdate] = true
 
-DT:RegisterDatatext("Coords", nil, nil, OnUpdate, OnClick, nil, nil, L["Coords"])
+DT:RegisterDatatext("Coords", {"PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
+	"ZONE_CHANGED_NEW_AREA"}, OnEvent, OnUpdate, OnClick, nil, nil, L["Coords"])

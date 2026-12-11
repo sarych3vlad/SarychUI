@@ -1,5 +1,6 @@
 -- Shared pet catalogue, identity and display policy for Classic and ElvUI.
 local Pets = {}
+local Filter = SarychUI.NameplateNativeSuppression
 SarychUI.NameplatePets = Pets
 local lib = LibStub("LibNameplates-1.0", true)
 
@@ -41,6 +42,7 @@ Pets.Order = {"shadowfiend", "wolves", "gargoyle", "ghoul", "armyofthedead", "hu
 
 function Pets:GetMode()
     local db = SarychUI:GetModuleProfile("health_indicators")
+    if db and db.petSettingsEnabled == false then return "plates" end
     return db and (db.petDisplay or (db.petIcons and "icons")) or "plates"
 end
 local byNPC, bySpell, byName, byFamily = {}, {}, {}, {}
@@ -133,6 +135,7 @@ local function Remember(guid, name, kind)
     if not guid or not name or not kind or not SarychUI.NameplateIdentity:GetCreatureID(guid) then return end
     local observed = identities[guid]
     if not observed then observed = {}; identities[guid] = observed end
+    if Filter and observed.kind ~= kind then Filter:Invalidate() end
     observed.name, observed.kind, observed.time = name, kind, GetTime()
 end
 
@@ -182,12 +185,12 @@ end
 local function DirectUnit(root)
     if not UseAwesome() then return end
     local unit = awesomeUnits[root]
-    if unit and UnitExists(unit) and C_NamePlate.GetNamePlateForUnit(unit) == root then return unit end
+    if unit and UnitExists(unit) and SarychUI.NameplateProvider:GetNamePlateForUnit(unit) == root then return unit end
     awesomeUnits[root] = nil
     unit = root.namePlateUnitToken
-    if unit and UnitExists(unit) and C_NamePlate.GetNamePlateForUnit(unit) == root then return unit end
+    if unit and UnitExists(unit) and SarychUI.NameplateProvider:GetNamePlateForUnit(unit) == root then return unit end
     unit = root.UnitFrame and root.UnitFrame.unit
-    if unit and UnitExists(unit) and C_NamePlate.GetNamePlateForUnit(unit) == root then return unit end
+    if unit and UnitExists(unit) and SarychUI.NameplateProvider:GetNamePlateForUnit(unit) == root then return unit end
 end
 
 local function PlateName(root)
@@ -294,7 +297,7 @@ function Pets:LearnTrackedUnits()
     for _, unit in ipairs(trackedUnits) do
         LearnUnit(unit)
         if UseAwesome() and UnitExists(unit) then
-            local root = C_NamePlate.GetNamePlateForUnit(unit)
+            local root = SarychUI.NameplateProvider:GetNamePlateForUnit(unit)
             -- Keep a stable nameplate token learned from ADDED over target.
             if root and not awesomeUnits[root] then awesomeUnits[root] = unit end
         end
@@ -309,25 +312,81 @@ function Pets:LearnVisibleUnits()
 end
 
 
-function Pets:GetAction(root)
+function Pets:GetActionForKind(kind)
     local db = SarychUI:GetModuleProfile("health_indicators")
-    if not db or db.enabled == false then return end
-    local kind = Resolve(root)
-    if not kind then return end
+    if not db or db.enabled == false or db.petSettingsEnabled == false or not pets[kind] then return end
     if db.petEnabled and db.petEnabled[kind] == false then
         local fallback = db.petFallback and db.petFallback[kind]
         return self:GetMode() == "icons" and fallback == "plates" and "plates" or "hide", nil, kind
     end
     local mode = self:GetMode()
-    if mode == "icons" and db.petPlateOnTarget and UnitExists("target") then
-        -- Match the actual plate, never the name shared by a mage and its copies.
+    return mode, mode == "icons" and ("Interface\\Icons\\" .. pets[kind].icon) or nil, kind
+end
+function Pets:GetAction(root)
+    local config = SarychUI:GetModuleProfile("health_indicators")
+    if not config or config.enabled == false or config.petSettingsEnabled == false then return end
+    local kind = Resolve(root)
+    local action, texture = self:GetActionForKind(kind)
+    local db = SarychUI:GetModuleProfile("health_indicators")
+    if action == "icons" and db.petPlateOnTarget and UnitExists("target") then
         local plate = Root(root)
         local targeted
-        if UseAwesome() then targeted = C_NamePlate.GetNamePlateForUnit("target") == plate
+        if UseAwesome() then targeted = SarychUI.NameplateProvider:GetNamePlateForUnit("target") == plate
         else targeted = lib.IsTarget and lib:IsTarget(plate) end
         if targeted then return "plates", nil, kind end
     end
-    return mode, mode == "icons" and ("Interface\\Icons\\" .. pets[kind].icon) or nil, kind
+    return action, texture, kind
+end
+function Pets:GetRenderAction(root)
+    local presentation = SarychUI.NameplateNativePresentation
+    if presentation then
+        local action, texture, kind = presentation:Get("pets", Root(root))
+        if action and action ~= "hide" then return action, texture, kind end
+        if not action and presentation:HasOwner(Root(root)) then
+            presentation:Fallback("pets", Root(root), false)
+            return
+        end
+    end
+    local action, texture, kind = self:GetAction(root)
+    if presentation then
+        local waiting = not action and presentation:Available() and not presentation:HasOwner(Root(root))
+            and SarychUI.NameplateIdentity:IsPetGUID(presentation:Guid(Root(root)))
+        presentation:Fallback("pets", Root(root), action == "icons" or waiting)
+    end
+    if Filter then
+        Filter:SyncIfDirty()
+        local plate = Root(root)
+        local known = confirmedPlates[plate]
+        local guid = known and known.guid
+        if action == "hide" and Filter:IsCovered(SarychUI.NameplateIdentity:GetCreatureID(guid), Filter:NormalizeGUID(guid)) then
+            return "plates", nil, kind
+        end
+    end
+    return action, texture, kind
+end
+function Pets:SyncNativeSuppression(clear)
+    if not Filter then return false end
+    Filter:SetSuspended("pets", clear)
+    return Filter:Sync()
+end
+function Pets:NeedsLuaReconciliation()
+    local presentation = SarychUI.NameplateNativePresentation
+    if presentation and not presentation:NeedsFallback("pets") then return false end
+    if not Filter or not Filter.active or not Filter.guidActive then return true end
+    for kind in pairs(pets) do if self:GetActionForKind(kind) == "icons" then return true end end
+    return false
+end
+if Filter then
+    Filter:Register("pets", function(ids, guids)
+        for id, kind in pairs(byNPC) do
+            if Pets:GetActionForKind(kind) == "hide" then ids[id] = true end
+        end
+        for guid, observed in pairs(identities) do
+            local normalized = Filter:NormalizeGUID(guid)
+            if normalized and not byNPC[SarychUI.NameplateIdentity:GetCreatureID(guid)]
+                and Pets:GetActionForKind(observed.kind) == "hide" then guids[normalized] = true end
+        end
+    end)
 end
 
 function Pets:ShowCastBar(action)
@@ -350,7 +409,7 @@ end
 function Pets:IterateBoundPlates() return pairs(awesomeUnits) end
 function Pets:BindUnit(unit)
     if not UseAwesome() then return end
-    local root = C_NamePlate.GetNamePlateForUnit(unit)
+    local root = SarychUI.NameplateProvider:GetNamePlateForUnit(unit)
     if root then
         -- A new binding starts a new lifetime, even if the frame never hid
         -- between REMOVED and ADDED (or the token string was reused).
@@ -376,7 +435,7 @@ function Pets:ObserveCombat(...)
     local _, event, sourceGUID, sourceName, _, destGUID, destName, _, spellID = ...
     local lifetimes = SarychUI.NameplatePetLifetimes
     if event == "UNIT_DIED" or event == "UNIT_DESTROYED" then
-        if destGUID then identities[destGUID] = nil end
+        if destGUID then identities[destGUID] = nil; if Filter then Filter:Invalidate() end end
         return lifetimes and lifetimes:Observe(event, destGUID)
     end
     local sourceKind = KindFromGUID(sourceGUID)
@@ -392,12 +451,19 @@ function Pets:Prune()
     if SarychUI.NameplatePetLifetimes then SarychUI.NameplatePetLifetimes:Prune() end
     local now = GetTime()
     for guid, entry in pairs(identities) do
-        if now - entry.time > TTL then identities[guid] = nil end
+        -- A native-hidden pet has no visible plate/token to refresh its age.
+        -- Retain that confirmed identity until death, world reset or opt-out.
+        local nativeHidden = Filter and Filter.guidActive and Filter.guids[Filter:NormalizeGUID(guid)]
+        if now - entry.time > TTL and not nativeHidden then
+            identities[guid] = nil
+            if Filter then Filter:Invalidate() end
+        end
     end
 end
 function Pets:Reset(clearBindings)
     if SarychUI.NameplatePetLifetimes then SarychUI.NameplatePetLifetimes:Reset() end
     wipe(identities); wipe(confirmedPlates); wipe(inferredImages)
+    if Filter then Filter:Invalidate() end
     if clearBindings then wipe(awesomeUnits) end
 end
 function Pets:SyncCompatibility()
@@ -418,4 +484,22 @@ function Pets:Describe(plate)
         tostring(name), tostring(unit), tostring(guid), tostring((SarychUI.NameplateIdentity:GetCreatureID(guid))),
         tostring(libraryGUID), tostring(frame and frame.UnitType or (lib.plateRegions[root] and lib:GetType(root))),
         tostring(kind), tostring(action))
+end
+
+local Presentation = SarychUI.NameplateNativePresentation
+if Presentation then
+    Presentation:Register("pets", function(add)
+        local db = SarychUI:GetModuleProfile("health_indicators")
+        local function rule(identity, kind)
+            local action, texture = Pets:GetActionForKind(kind)
+            add(identity, kind, action, texture, db and db.petPlateOnTarget)
+        end
+        for id, kind in pairs(byNPC) do rule("n"..id, kind) end
+        for guid, observed in pairs(identities) do
+            local normalized = Filter and Filter:NormalizeGUID(guid)
+            if normalized and not byNPC[SarychUI.NameplateIdentity:GetCreatureID(guid)] then
+                rule("g"..normalized:sub(3), observed.kind)
+            end
+        end
+    end)
 end

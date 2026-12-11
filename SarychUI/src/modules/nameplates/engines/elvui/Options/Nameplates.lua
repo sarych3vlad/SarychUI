@@ -993,14 +993,6 @@ E.Options.args.nameplate = {
 								["OVERLAP"] = L["UNIT_NAMEPLATES_TYPE_1"]
 							}
 						},
-						lowHealthThreshold = {
-							order = 4,
-							name = L["Low Health Threshold"],
-							desc = L["Make the unitframe glow yellow when it is below this percent of health, it will glow red when the health value is half of this value."],
-							type = "range",
-							isPercent = true,
-							min = 0, max = 1, step = 0.01
-						},
 						showEnemyCombat = {
 							order = 5,
 							type = "select",
@@ -1505,7 +1497,7 @@ E.Options.args.nameplate = {
 				glowStyle = {
 					order = 5,
 					type = "select",
-					name = L["Target/Low Health Indicator"],
+					name = L["Target Indicator"],
 					customWidth = 225,
 					values = {
 						["none"] = L["NONE"],
@@ -1557,23 +1549,53 @@ E.Options.args.nameplate = {
 					name = L["COMBO_POINTS"],
 					guiInline = true,
 					get = function(info)
-						return E.db.nameplates.units.TARGET.comboPoints[info[#info]]
+						return NP:GetCPointOption(info[#info])
 					end,
 					set = function(info, value)
-						E.db.nameplates.units.TARGET.comboPoints[info[#info]] = value
+						NP:SetCPointOption(info[#info], value)
 						NP:ConfigureAll()
+                        NP:ForEachVisiblePlate("Update_CPoints")
 					end,
 					args = {
 						enable = {
 							order = 1,
 							type = "toggle",
-							name = L["Enable"]
+							name = L["Enable"], width = "half"
 						},
+                        reset = {
+                            order=1.1,type="execute",name=SarychUI:T("ui.common.reset"),width="half",
+                            desc=SarychUI:GetUILocale()=="ruRU" and "Сбросить настройки обоих визуальных стилей." or "Reset the settings of both visual styles.",
+                            func=function()
+                                NP:ResetCPointOptions()
+                                NP:ConfigureAll()
+                                NP:ForEachVisiblePlate("Update_CPoints")
+                            end,
+                        },
+                        style = {
+                            order=1.5,type="select",name=SarychUI:GetUILocale()=="ruRU" and "Визуальный стиль" or "Visual style",
+                            values={elvui="ElvUI",sarych="SarychUI"},
+                            get=function() return E.db.nameplates.units.TARGET.comboPoints.style or "elvui" end,
+                            disabled=function() return not E.db.nameplates.units.TARGET.comboPoints.enable end,
+                        },
+                        artAnchor = {
+                            order=1.6,type="select",name=SarychUI:T("ui.personal_resources.combo_anchor"),
+                            values={TOP=SarychUI:T("ui.attack.position.top"),BOTTOM=SarychUI:T("ui.attack.position.bottom")},
+                            hidden=function() return E.db.nameplates.units.TARGET.comboPoints.style~="sarych" end,
+                            disabled=function() return not E.db.nameplates.units.TARGET.comboPoints.enable end,
+                            get=function() return NP:GetCPointOption("artAnchor") end,
+                        },
+                        artScale = {
+                            order=1.7,type="range",name=SarychUI:T("ui.scale_e037e967"),min=.1,max=2,step=.01,
+                            hidden=function() return E.db.nameplates.units.TARGET.comboPoints.style~="sarych" end,
+                            disabled=function() return not E.db.nameplates.units.TARGET.comboPoints.enable end,
+                            get=function() return NP:GetCPointOption("artScale") end,
+                        },
 						width = {
 							order = 2,
 							type = "range",
 							name = L["Width"],
 							min = 4, max = 30, step = 1,
+                            hidden=function() return E.db.nameplates.units.TARGET.comboPoints.style=="sarych" end,
 							disabled = function() return not E.db.nameplates.units.TARGET.comboPoints.enable end
 						},
 						height = {
@@ -1581,13 +1603,14 @@ E.Options.args.nameplate = {
 							type = "range",
 							name = L["Height"],
 							min = 4, max = 30, step = 1,
+                            hidden=function() return E.db.nameplates.units.TARGET.comboPoints.style=="sarych" end,
 							disabled = function() return not E.db.nameplates.units.TARGET.comboPoints.enable end
 						},
 						spacing = {
 							order = 4,
 							type = "range",
 							name = L["Spacing"],
-							min = 3, max = 20, step = 1,
+							min = 0, max = 20, step = 1,
 							disabled = function() return not E.db.nameplates.units.TARGET.comboPoints.enable end
 						},
 						xOffset = {
@@ -1657,7 +1680,7 @@ end -- BuildNamePlateOptions
 -- Standalone registration: "NamePlates" (E.Options.args.nameplate) is the root tree node
 -- and its children (General Options / Friendly Player / Friendly NPC / Enemy Player /
 -- Enemy NPC / Target Indicator) form the left-hand tree, exactly as in
--- ElvUI. Called from E:Initialize (Core.lua) which checks for self.RegisterOptions.
+-- ElvUI. Built on first demand by ForceOpenOptionsUI, after the runtime is ready.
 function E:RegisterOptions()
 	local AC = self.Libs.AceConfig
 	if not AC then return end

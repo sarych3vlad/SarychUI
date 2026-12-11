@@ -41,19 +41,6 @@ function SarychUI:CancelOptionsFadeDrivers()
 	wipe(drivers)
 end
 
-local function HideGlobalFramesByPrefix(prefix)
-	local index = 1
-	while true do
-		local frame = _G[prefix .. index]
-		if not frame then
-			break
-		end
-		if frame.Hide then
-			frame:Hide()
-		end
-		index = index + 1
-	end
-end
 
 local function HideAceGUIPopupFrames()
 	-- Do NOT hide AceGUI30Pullout*/DropDown* by global name: AceGUI pools those
@@ -243,12 +230,59 @@ local function HideDragModeElements()
 	-- Combat-text and other drag sessions stay until Apply, Cancel, ESC, or combat.
 end
 
+function SarychUI:StopOptionsTests()
+	if self._stoppingOptionsTests then return end
+	self._stoppingOptionsTests = true
+	local modules = self.modules or {}
+	local profiles = self.db and self.db.profile and self.db.profile.modules or {}
+	local changed = false
+	local function Stop(module, method, ...)
+		if not module or not module[method] then return end
+		changed = true
+		local ok, err = pcall(module[method], module, ...)
+		if not ok then geterrorhandler()(err) end
+	end
+	local floating = modules.floating_text
+	local raidRoll = _G.SarychUI_RaidRollTest
+	if raidRoll and raidRoll:IsTestModeEnabled() then
+		Stop(raidRoll, "StopTestMode")
+	end
+	if floating and floating.IsTestModeEnabled and floating:IsTestModeEnabled() then
+		Stop(floating, "StopTestMode")
+	end
+	local attacks = modules.castbar and modules.castbar.AttackTimers
+	if attacks and attacks.testing then
+		Stop(attacks, "SetTest", false)
+	end
+	local groups = modules.group_frames
+	if groups and (groups.testCount or groups.pendingTestCount or groups.pendingTest) then
+		Stop(groups, "StopTestMode")
+	end
+	local arena = profiles.arena
+	if arena and (tonumber(arena.testMode) or 0) > 0 then
+		Stop(modules.arena, "StopTestMode")
+	end
+	local auras = profiles.plates_auras
+	if (auras and auras.testModeEnabled) or (_G.SarPlatesAurasTest and _G.SarPlatesAurasTest.testTimer) then
+		Stop(modules.plates_auras, "StopTestMode")
+	end
+	if changed and self.OptionsCore then
+		-- Retained tab-bar buttons are outside the page's normal value-sync tree.
+		-- Rebuild on reopen so no Test/Stop label can retain its previous state.
+		self.OptionsCore._renderedId = nil
+	end
+	self._stoppingOptionsTests = nil
+end
+
 function SarychUI:CleanupOptionsUI(opts)
 	if self._optionsCleaningUp then
 		return
 	end
 	self._optionsCleaningUp = true
 	opts = opts or {}
+	if (opts.closing or opts.forceHideFrame or opts.fromOnHide) and self.OptionsWidgets
+		and self.OptionsWidgets.FinishActiveSlider then self.OptionsWidgets:FinishActiveSlider() end
+	if opts.closing or opts.forceHideFrame then self:StopOptionsTests() end
 
 	self:CancelOptionsFadeDrivers()
 
@@ -321,6 +355,7 @@ function SarychUI:IsSarychUIOptionsOpen()
 end
 
 function SarychUI:OnSarychUIConfigHidden()
+	if not self:IsSarychUIOptionsOpen() then self:StopOptionsTests() end
 	if self._optionsClosing then
 		return
 	end

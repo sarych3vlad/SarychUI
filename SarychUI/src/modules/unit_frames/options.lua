@@ -28,7 +28,12 @@ local function isOn(key)
     return v == 1 or v == true
 end
 
+local function RefreshFramePreviews()
+    if SarychUI.UnitFramePreview then SarychUI.UnitFramePreview:RefreshAll() end
+end
+
 local function RefreshConfig()
+    RefreshFramePreviews()
     if SarychUI and SarychUI.NotifySarychUIOptionsChange then
         SarychUI:NotifySarychUIOptionsChange()
     elseif SarychUI and SarychUI.RefreshConfig then
@@ -36,18 +41,87 @@ local function RefreshConfig()
     end
 end
 
+-- The client CVar remains the sole setting. The section master switches
+-- between the stock 64px render target and a useful enabled size (128px).
+local PORTRAIT_ICON = "|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates:20:20:0:0:256:128:0:38:45:81|t "
+local portraitSizes = {64, 128, 256}
+local portraitSizeAllowed = {}
+for _, size in ipairs(portraitSizes) do portraitSizeAllowed[size] = true end
+
+local function VisualAPI()
+    return SarychUI.NativeAPI and SarychUI.NativeAPI.Visuals
+end
+
+local function PortraitResolutionAvailable()
+    local compat = SarychUI.Compatibility
+    if not compat or not compat.IsAwesomeWotlkEnabled or not compat:IsAwesomeWotlkEnabled() then return false end
+    local api = VisualAPI()
+    return api and type(api.HasExtensions) == "function" and api:HasExtensions("portraits")
+        and type(api.IsCVarAvailable) == "function" and api:IsCVarAvailable("sarychPortraitTexelSize") or false
+end
+
+local function PortraitResolution()
+    if not PortraitResolutionAvailable() then return 64 end
+    return VisualAPI():ReadCVarNumber("sarychPortraitTexelSize", 64)
+end
+
+local function SetPortraitResolution(value)
+    if not isEnabled() or not PortraitResolutionAvailable() or not portraitSizeAllowed[value] then return end
+    if PortraitResolution() == value then return end
+    if VisualAPI():WriteCVar("sarychPortraitTexelSize", value) then
+        if module.SchedulePortraitResolutionRefresh then module:SchedulePortraitResolutionRefresh() end
+        RefreshConfig()
+    end
+end
+
+local function GetPortraitResolutionOptions()
+    local function Unavailable() return not isEnabled() or not PortraitResolutionAvailable() end
+    local api = VisualAPI()
+    if api and type(api.WatchCVars) == "function" then api:WatchCVars({"sarychPortraitTexelSize"}) end
+    return {
+        type = "group", name = function() return PORTRAIT_ICON .. SarychUI:T("ui.unit_frames.portrait_resolution") end, order = 0,
+        suiLiveBodyDisabled = true,
+        suiBodyDisabled = function() return Unavailable() or PortraitResolution() <= 64 end,
+        suiDetailTitleHighlight = true, suiClientModeNote = true,
+        args = {
+            enabled = {
+                type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+                desc = "ui.unit_frames.portrait_resolution_enabled_desc",
+                disabled = Unavailable,
+                get = function() return PortraitResolutionAvailable() and PortraitResolution() > 64 end,
+                set = function(_, value) SetPortraitResolution(value and 128 or 64) end,
+            },
+            settings = {
+                type = "group", name = "", inline = true, order = 1,
+                args = {
+                    resolution = {
+                        type = "select", name = "ui.unit_frames.portrait_resolution_size", order = 1,
+                        disabled = function() return Unavailable() or PortraitResolution() <= 64 end,
+                        values = function()
+                            local values = {__order = portraitSizes}
+                            for _, size in ipairs(portraitSizes) do values[size] = tostring(size) .. " x " .. tostring(size) end
+                            return values
+                        end,
+                        get = PortraitResolution,
+                        set = function(_, value) SetPortraitResolution(tonumber(value)) end,
+                    },
+                },
+            },
+        },
+    }
+end
+
 local function ApplyFrameSettings()
     local db = FrameDB()
-    if db and db.classIconEnabled == 1 and db.classIconStyle == "replace" then
+    if db and module:IsAppearanceSectionEnabled("portraits") and db.classIconEnabled == 1 and db.classIconStyle == "replace" then
         db.hideFrameLevel = 0
     end
     if SarychUI.ApplyLiveModule then
         SarychUI.ApplyLiveModule(module)
-        return
-    end
-    if module.ApplySettings then
+    elseif module.ApplySettings then
         module:ApplySettings()
     end
+    if SarychUI.UnitFramePreview then SarychUI.UnitFramePreview:RefreshAll() end
 end
 
 -- Read Blizzard CVars directly: there is no second copy in the profile.
@@ -112,27 +186,27 @@ local function RefreshUnitFrameLayersHealthColors()
     for i = 1, #units do
         local unit = units[i]
         local frame = FrameForUnit(unit)
-        if frame then
-            frame.unit = frame.unit or unit
+        -- Native frames own their unit field. Even assigning the same value
+        -- taints reads in PlayerFrameDropDown_Initialize and secure UI paths.
+        if frame and frame.unit then
             if not frame.healthbar then
                 local name = frame.GetName and frame:GetName()
                 frame.healthbar = name and _G[name .. "HealthBar"] or nil
             end
-            -- Только перекраска: UnitFrameHealthBar_Update после неё снова ставит зелёный.
+            -- РўРѕР»СЊРєРѕ РїРµСЂРµРєСЂР°СЃРєР°: UnitFrameHealthBar_Update РїРѕСЃР»Рµ РЅРµС‘ СЃРЅРѕРІР° СЃС‚Р°РІРёС‚ Р·РµР»С‘РЅС‹Р№.
             UpdateHealthBarColor(frame)
         end
     end
-    -- Прямой проход по известным барам (на случай рассинхрона frame.healthbar)
+    -- РџСЂСЏРјРѕР№ РїСЂРѕС…РѕРґ РїРѕ РёР·РІРµСЃС‚РЅС‹Рј Р±Р°СЂР°Рј (РЅР° СЃР»СѓС‡Р°Р№ СЂР°СЃСЃРёРЅС…СЂРѕРЅР° frame.healthbar)
     local bars = {
         { PlayerFrame, PlayerFrameHealthBar, "player" },
         { TargetFrame, TargetFrameHealthBar, "target" },
         { FocusFrame, FocusFrameHealthBar, "focus" },
     }
     for i = 1, #bars do
-        local frame, bar, unit = bars[i][1], bars[i][2], bars[i][3]
-        if frame and bar then
-            frame.healthbar = bar
-            frame.unit = frame.unit or unit
+        local frame, bar = bars[i][1], bars[i][2]
+        if frame and bar and frame.unit then
+            if frame.healthbar ~= bar then frame.healthbar = bar end
             UpdateHealthBarColor(frame)
         end
     end
@@ -148,6 +222,7 @@ local function RefreshUnitFrameLayersHealthColors()
     elseif preview and preview.RefreshAll then
         preview:RefreshAll()
     end
+    if SarychUI.UnitFramePreview then SarychUI.UnitFramePreview:RefreshAll() end
 end
 
 local function ApplyPositionDrag()
@@ -181,7 +256,7 @@ local function FrameDefault(key, fallback)
 	return fallback
 end
 
--- Move only this unit frame — other "По умолчанию" buttons stay put.
+-- Move only this unit frame вЂ” other "РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ" buttons stay put.
 local function ApplyOneFramePos(frame, frameId, x, y)
 	if not frame or (InCombatLockdown and InCombatLockdown()) then
 		return
@@ -194,6 +269,8 @@ local function ApplyOneFramePos(frame, frameId, x, y)
 		end
 	end
 	if module.SetSecondaryFramePosition and module:SetSecondaryFramePosition(frameId, x, y) then return end
+	if frameId == "playerFrame" and module.ApplyNativePlayerVehiclePosition
+		and module:ApplyNativePlayerVehiclePosition(x, y) then return end
 	if SarychUI.DragMode and SarychUI.DragMode.SetFramePosition then
 		SarychUI.DragMode:SetFramePosition(frameId, "CENTER", "CENTER", x, y)
 		return
@@ -252,15 +329,47 @@ local function OnCombatSetting(key, value)
 end
 
 -- All character-frame position controls use the same editing and reset path.
+local function CloseFramePositionEditor(frameId, dragFlag)
+    local db = FrameDB()
+    if db then db[dragFlag] = 0 end
+    local panel = SarychUI.PositionDragPanel or SarychUI.CombatTextDragPanel
+    if panel and panel.IsOpen and panel:IsOpen()
+        and panel.GetFrameId and panel:GetFrameId() == frameId then
+        panel:Close(false)
+    end
+end
+
 local function PositionBox(prefix, title, frameName, dragFlag, defaultX, defaultY, order, xDesc, yDesc, dragDesc)
     local frameId = prefix .. "Frame"
-    local args = {}
+    local function Enabled() return module:IsFramePositionEnabled(frameId) end
+    local args = {
+        enabled = {
+            type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+            get = function() return module:IsFramePositionEnabled(frameId, true) end,
+            disabled = InCombatLockdown,
+            set = function(_, value)
+                if InCombatLockdown() then return end
+                local db = FrameDB(); if not db then return end
+                if frameId == "petFrame" and value and module.InitializePetPosition then module:InitializePetPosition() end
+                db[frameId == "petFrame" and "changePetPosition" or frameId .. "PositionEnabled"] = value and 1 or 0
+                if not value then
+                    CloseFramePositionEditor(frameId, dragFlag)
+                end
+                ApplyFrameSettings()
+                ApplyPositionDrag()
+                RefreshConfig()
+                if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+            end,
+        },
+    }
     for index, axis in ipairs({ "X", "Y" }) do
         local key = frameId .. axis
         args[prefix .. "_" .. string.lower(axis)] = {
             type = "range", name = index == 1 and "ui.x_offset_0b923c73" or "ui.y_offset_f7f3fdd7",
             desc = index == 1 and xDesc or yDesc,
             min = -2000, max = 2000, step = 1, order = index,
+            hidden = function() return not module:IsFramePositionEnabled(frameId, true) end,
+            disabled = function() return not Enabled() or InCombatLockdown() end,
             get = function() local db = FrameDB(); return db and db[key] or 0 end,
             set = function(_, value)
                 local db = FrameDB(); if not db then return end
@@ -275,6 +384,8 @@ local function PositionBox(prefix, title, frameName, dragFlag, defaultX, default
     end
     args[prefix .. "Drag"] = {
         type = "execute", order = 3, width = "full", suiFullRow = true, desc = dragDesc,
+        hidden = function() return not module:IsFramePositionEnabled(frameId, true) end,
+        disabled = function() return not Enabled() or InCombatLockdown() end,
         name = function()
             return SarychUI:T(isOn(dragFlag) and "ui.options_76e4992833" or "ui.options_0510004a87")
         end,
@@ -289,12 +400,115 @@ local function PositionBox(prefix, title, frameName, dragFlag, defaultX, default
             ResetFramePos(frameId .. "X", frameId .. "Y", defaultX, defaultY, frameId, _G[frameName])
         end,
     }
-    return { type = "group", name = title, order = order, inline = true, suiTwoCol = true,
-        hidden = function() return not isOn("changePositions") end, args = args }
+    if prefix == "player" then
+        args.playerVehicleBlizzard = {
+            type = "toggle", name = "ui.unit_frames.vehicle.label",
+            desc = "ui.unit_frames.vehicle.description",
+            order = 4, width = "full",
+            disabled = function()
+                return not Enabled() or InCombatLockdown() or not module.IsNativePlayerVehicleAllowed
+                    or not module:IsNativePlayerVehicleAllowed()
+            end,
+            get = function() local db = FrameDB(); return db and db.playerVehicleBlizzard == true end,
+            set = function(_, value)
+                if not Enabled() or InCombatLockdown() or not module:IsNativePlayerVehicleAllowed() then return end
+                local db = FrameDB(); if not db then return end
+                local previous = db.playerVehicleBlizzard == true
+                value = value == true
+                if value == previous then return end
+                db.playerVehicleBlizzard = value
+                CloseFramePositionEditor(frameId, dragFlag)
+                RefreshConfig()
+                -- A clean UI load avoids carrying addon-owned PetFrame unit
+                -- fields or stored animation methods into the stock lifecycle.
+                SarychUI:ShowReloadPopup(SarychUI:T("ui.unit_frames.vehicle.reload"), function()
+                    db.playerVehicleBlizzard = previous
+                    RefreshConfig()
+                end)
+            end,
+        }
+        args.playerVehiclePending = {
+            type = "description", order = 6, width = "full",
+            name = "ui.unit_frames.vehicle.pending",
+            hidden = function()
+                local db = FrameDB()
+                local wanted = db and db.playerVehicleBlizzard == true and module.IsNativePlayerVehicleAllowed
+                    and module:IsNativePlayerVehicleAllowed() or false
+                return not module.IsNativePlayerVehicleMode or wanted == module:IsNativePlayerVehicleMode()
+            end,
+        }
+    end
+    return { type = "group", name = title, order = order, inline = true, args = args }
+end
+
+local function ScaleBox(frameId)
+    return {
+        type = "group", name = "ui.frame_scale_6bfd4954", order = 2, inline = true,
+        args = {
+            enabled = {
+                type = "toggle", name = "ui.enable_a54eaf37", order = 1,
+                get = function() return module:IsFrameScaleEnabled(frameId, true) end,
+                disabled = InCombatLockdown,
+                set = function(_, value)
+                    if InCombatLockdown() then return end
+                    local db = FrameDB(); if not db then return end
+                    db[frameId == "petFrame" and "changePetScale" or frameId .. "ScaleEnabled"] = value and 1 or 0
+                    ApplyFrameSettings()
+                    RefreshConfig()
+                end,
+            },
+            scale = {
+                type = "range", name = "ui.scale_e037e967", order = 2, width = "full",
+                min = 0.5, max = 2, step = 0.05, isPercent = true,
+                hidden = function() return not module:IsFrameScaleEnabled(frameId, true) end,
+                disabled = function() return not module:IsFrameScaleEnabled(frameId) or InCombatLockdown() end,
+                get = function() return module:GetFrameScaleValue(frameId) end,
+                set = function(_, value)
+                    if InCombatLockdown() then return end
+                    local db = FrameDB(); if not db then return end
+                    db[frameId .. "Scale"] = value
+                    ApplyFrameSettings()
+                end,
+            },
+        },
+    }
+end
+
+local function FramePositionPage(prefix, title, frameName, dragFlag, defaultX, defaultY, order, xDesc, yDesc, dragDesc)
+    local frameId = prefix .. "Frame"
+    local function Enabled() return module:IsFrameLayoutEnabled(frameId) end
+    return { type = "group", name = title, order = order,
+        suiClientModeNote = prefix == "player",
+        suiClientModeFeature = prefix == "player" and "ui.unit_frames.vehicle.label" or nil,
+        disabled = prefix == "pet" and function() return module.IsNativePlayerVehicleMode and module:IsNativePlayerVehicleMode() end or nil,
+        suiDetailFooter = prefix == "pet" and function()
+            if module.IsNativePlayerVehicleMode and module:IsNativePlayerVehicleMode() then
+                return "ui.unit_frames.vehicle.pet_note"
+            end
+        end or nil,
+        suiBodyDisabled = function() return not Enabled() end, args = {
+        enabled = {
+            type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+            get = Enabled, disabled = InCombatLockdown,
+            set = function(_, value)
+                if InCombatLockdown() then return end
+                local db = FrameDB(); if not db then return end
+                db[frameId .. "LayoutEnabled"] = value and 1 or 0
+                if not value then CloseFramePositionEditor(frameId, dragFlag) end
+                ApplyFrameSettings()
+                ApplyPositionDrag()
+                RefreshConfig()
+                if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+            end,
+        },
+        positionBox = PositionBox(prefix, "ui.change_frame_layout_15df02f4", frameName, dragFlag,
+            defaultX, defaultY, 1, xDesc, yDesc, dragDesc),
+        scaleBox = ScaleBox(prefix .. "Frame"),
+    } }
 end
 
 function module:GetOptions()
-    return {
+    local options = {
         type = "group",
         name = L and (L["Frames"] or SarychUI:T("ui.frames_ce7f103c")) or SarychUI:T("ui.frames_ce7f103c"),
         desc = L and (L["Frames_Description"] or SarychUI:T("ui.options_c2c2b2642f")) or SarychUI:T("ui.options_c2c2b2642f"),
@@ -333,312 +547,34 @@ function module:GetOptions()
                 },
             },
 
-            -- Position & scale tab
+            -- Each frame owns independent position and scale controls.
             move = {
-                type = "group",
-                name = "ui.positions_and_scale_14cee8fd",
-                order = 2,
+                type = "group", name = "ui.positions_and_scale_14cee8fd", order = 2,
                 disabled = function() return not isEnabled() end,
-                childGroups = "tab",
+                childGroups = "tree", suiTwoPane = true, suiListSort = "order", suiShowEnabledState = true,
+                suiTitleAccent = true,
                 args = {
-                  frames = {
-                    type = "group",
-                    name = "ui.frames_ce7f103c",
-                    order = 1,
-                    args = {
-                    positionEnableBox = {
-                        type = "group",
-                        name = "ui.change_frame_layout_15df02f4",
-                        order = 1,
-                        inline = true,
-                        args = {
-                            change_positions = {
-                                type = "toggle",
-                                name = "ui.enable_a54eaf37",
-                                desc = "ui.unit_frames.reposition_desc",
-                                order = 1,
-                                width = "full",
-                                get = function() return isOn("changePositions") end,
-                                set = function(_, value)
-                                    local db = FrameDB(); if not db then return end
-                                    db.changePositions = value and 1 or 0
-                                    if not value then
-                                        db.showPositionDragFrame = 0
-                                        db.showPositionGrid = 0
-                                        db.showPlayerDragFrame = 0
-                                        db.showTargetDragFrame = 0
-                                        db.showFocusDragFrame = 0
-                                        db.showTargetTargetDragFrame = 0
-                                        db.showFocusTargetDragFrame = 0
-                                        local panel = SarychUI and (SarychUI.PositionDragPanel or SarychUI.CombatTextDragPanel)
-                                        if panel and panel.IsOpen and panel:IsOpen()
-                                            and (not panel.GetFrameId or panel:GetFrameId() ~= "petFrame") then
-                                            panel:Close(false)
-                                        end
-                                    end
-                                    ApplyFrameSettings()
-                                    ApplyPositionDrag()
-                                    RefreshConfig()
-                                end,
-                            },
-                        },
-                    },
-
-                    playerBox = PositionBox("player", "ui.player_f54f58cf", "PlayerFrame", "showPlayerDragFrame", -514, 200, 2,
+                    playerBox = FramePositionPage("player", "ui.player_f54f58cf", "PlayerFrame", "showPlayerDragFrame", -514, 200, 1,
                         "ui.player_frame_horizontal_offset_3f787562", "ui.player_frame_vertical_offset_3b0c8bb6", "ui.show_a_frame_and_box_to_drag_the_player_frame_273d79c4"),
-                    targetBox = PositionBox("target", "ui.target_1d6ae787", "TargetFrame", "showTargetDragFrame", -240, 200, 3,
+                    targetBox = FramePositionPage("target", "ui.target_1d6ae787", "TargetFrame", "showTargetDragFrame", -240, 200, 2,
                         "ui.target_frame_horizontal_offset_b338c1be", "ui.target_frame_vertical_offset_49088333", "ui.show_a_frame_and_box_to_drag_the_target_frame_cc579683"),
-                    focusBox = PositionBox("focus", "ui.focus_1913a1d2", "FocusFrame", "showFocusDragFrame", 350, -150, 4,
+                    focusBox = FramePositionPage("focus", "ui.focus_1913a1d2", "FocusFrame", "showFocusDragFrame", 350, -150, 3,
                         "ui.focus_frame_horizontal_offset_e352e819", "ui.focus_frame_vertical_offset_28c9aa48", "ui.show_a_frame_and_box_to_drag_the_focus_frame_85480b1a"),
-                    targetTargetBox = PositionBox("targetTarget", "ui.unit_frames.target_target", "TargetFrameToT", "showTargetTargetDragFrame", 0, 0, 5,
+                    targetTargetBox = FramePositionPage("targetTarget", "ui.unit_frames.target_target", "TargetFrameToT", "showTargetTargetDragFrame", 0, 0, 4,
                         "ui.unit_frames.relative_offset", "ui.unit_frames.relative_offset", "ui.unit_frames.relative_drag"),
-                    focusTargetBox = PositionBox("focusTarget", "ui.unit_frames.focus_target", "FocusFrameToT", "showFocusTargetDragFrame", 0, 0, 6,
+                    focusTargetBox = FramePositionPage("focusTarget", "ui.unit_frames.focus_target", "FocusFrameToT", "showFocusTargetDragFrame", 0, 0, 5,
                         "ui.unit_frames.relative_offset", "ui.unit_frames.relative_offset", "ui.unit_frames.relative_drag"),
-
-                    scaleBox = {
-                        type = "group",
-                        name = "ui.frame_scale_6bfd4954",
-                        order = 7,
-                        inline = true,
-                        args = {
-                            change_scale = {
-                                type = "toggle",
-                                name = "ui.enable_a54eaf37",
-                                desc = "ui.text_971aaa97",
-                                order = 1,
-                                width = "full",
-                                get = function() return isOn("changeScale") end,
-                                set = function(_, value)
-                                    local db = FrameDB(); if not db then return end
-                                    if value then
-                                        db.frameScale = db.previousFrameScale or 1.0
-                                    else
-                                        db.previousFrameScale = db.frameScale or 1.0
-                                    end
-                                    db.changeScale = value and 1 or 0
-                                    ApplyFrameSettings()
-                                    RefreshConfig()
-                                end,
-                            },
-                            playerFrameScale = {
-                                type = "range",
-                                name = "ui.player_f54f58cf",
-                                desc = "ui.text_11383b2e",
-                                min = 0.5, max = 2.0, step = 0.05,
-                                order = 2,
-                                width = "full",
-                                get = function()
-                                    local db = FrameDB()
-                                    return db and (db.playerFrameScale or db.frameScale) or 1.0
-                                end,
-                                set = function(_, val)
-                                    local db = FrameDB(); if not db then return end
-                                    db.playerFrameScale = val
-                                    ApplyFrameSettings()
-                                end,
-                                hidden = function() return not isOn("changeScale") end,
-                            },
-                            targetFrameScale = {
-                                type = "range",
-                                name = "ui.target_1d6ae787",
-                                desc = "ui.text_9a67d135",
-                                min = 0.5, max = 2.0, step = 0.05,
-                                order = 3,
-                                width = "full",
-                                get = function()
-                                    local db = FrameDB()
-                                    return db and (db.targetFrameScale or db.frameScale) or 1.0
-                                end,
-                                set = function(_, val)
-                                    local db = FrameDB(); if not db then return end
-                                    db.targetFrameScale = val
-                                    ApplyFrameSettings()
-                                end,
-                                hidden = function() return not isOn("changeScale") end,
-                            },
-                            focusFrameScale = {
-                                type = "range",
-                                name = "ui.focus_1913a1d2",
-                                desc = "ui.text_6ec5daf7",
-                                min = 0.5, max = 2.0, step = 0.05,
-                                order = 4,
-                                width = "full",
-                                get = function()
-                                    local db = FrameDB()
-                                    return db and (db.focusFrameScale or db.frameScale) or 1.0
-                                end,
-                                set = function(_, val)
-                                    local db = FrameDB(); if not db then return end
-                                    db.focusFrameScale = val
-                                    ApplyFrameSettings()
-                                end,
-                                hidden = function() return not isOn("changeScale") end,
-                            }
-                        },
-                    },
-                    },
-                  },
-                  pets = {
-                    type = "group",
-                    name = "ui.pets_61161ec5",
-                    order = 2,
-                    args = {
-                      petPositionEnableBox = {
-                        type = "group",
-                        name = "ui.change_frame_layout_15df02f4",
-                        order = 1,
-                        inline = true,
-                        args = {
-                          change_pet_position = {
-                            type = "toggle",
-                            name = "ui.enable_a54eaf37",
-                            desc = "ui.text_d299e722",
-                            order = 1,
-                            width = "full",
-                            get = function() return isOn("changePetPosition") end,
-                            set = function(_, value)
-                              local db = FrameDB(); if not db then return end
-                              if value and module.InitializePetPosition then
-                                module:InitializePetPosition()
-                              end
-                              db.changePetPosition = value and 1 or 0
-                              if not value then
-                                db.showPetDragFrame = 0
-                                local panel = SarychUI and (SarychUI.PositionDragPanel or SarychUI.CombatTextDragPanel)
-                                if panel and panel.IsOpen and panel:IsOpen() and panel.GetFrameId and panel:GetFrameId() == "petFrame" then
-                                  panel:Close(false)
-                                end
-                              end
-                              ApplyFrameSettings()
-                              RefreshConfig()
-                            end,
-                          },
-                        },
-                      },
-                      petBox = {
-                        type = "group",
-                        name = "ui.pet_31cd9c45",
-                        order = 2,
-                        inline = true,
-                        suiTwoCol = true,
-                        hidden = function() return not isOn("changePetPosition") end,
-                        args = {
-                          pet_x = {
-                            type = "range",
-                            name = "ui.x_offset_0b923c73",
-                            desc = "ui.text_2efabbc4",
-                            min = -2000, max = 2000, step = 1,
-                            order = 1,
-                            get = function()
-                              local db = FrameDB()
-                              return db and db.petFrameX or 0
-                            end,
-                            set = function(_, val)
-                              local db = FrameDB(); if not db then return end
-                              db.petFrameX = val
-                              ApplyFrameSettings()
-                            end,
-                          },
-                          pet_y = {
-                            type = "range",
-                            name = "ui.y_offset_f7f3fdd7",
-                            desc = "ui.text_e22a12d7",
-                            min = -2000, max = 2000, step = 1,
-                            order = 2,
-                            get = function()
-                              local db = FrameDB()
-                              return db and db.petFrameY or 0
-                            end,
-                            set = function(_, val)
-                              local db = FrameDB(); if not db then return end
-                              db.petFrameY = val
-                              ApplyFrameSettings()
-                            end,
-                          },
-                          petDrag = {
-                            type = "execute",
-                            name = function()
-                              if isOn("showPetDragFrame") then
-                                return SarychUI:T("ui.options_76e4992833")
-                              end
-                              return SarychUI:T("ui.options_0510004a87")
-                            end,
-                            desc = "ui.text_9970f435",
-                            order = 3,
-                            width = "full",
-                            suiFullRow = true,
-                            func = function()
-                              local db = FrameDB(); if not db then return end
-                              local val = not isOn("showPetDragFrame")
-                              db.showPetDragFrame = val and 1 or 0
-                              if val then
-                                db.showPlayerDragFrame = 0
-                                db.showTargetDragFrame = 0
-                                db.showFocusDragFrame = 0
-                              end
-                              ToggleFrameDrag("petFrame", val)
-                              RefreshConfig()
-                            end,
-                            suiResetDefaults = function()
-                              local db = FrameDB()
-                              ResetFramePos("petFrameX", "petFrameY",
-                                db and db.petFrameDefaultX or -514,
-                                db and db.petFrameDefaultY or 100,
-                                "petFrame", PetFrame)
-                            end,
-                          },
-                        },
-                      },
-                      petScaleBox = {
-                        type = "group",
-                        name = "ui.frame_scale_6bfd4954",
-                        order = 3,
-                        inline = true,
-                        args = {
-                          change_pet_scale = {
-                            type = "toggle",
-                            name = "ui.enable_a54eaf37",
-                            desc = "ui.text_82a8a795",
-                            order = 1,
-                            width = "full",
-                            get = function() return isOn("changePetScale") end,
-                            set = function(_, value)
-                              local db = FrameDB(); if not db then return end
-                              db.changePetScale = value and 1 or 0
-                              ApplyFrameSettings()
-                              RefreshConfig()
-                            end,
-                          },
-                          petFrameScale = {
-                            type = "range",
-                            name = "ui.pet_31cd9c45",
-                            desc = "ui.text_de7831eb",
-                            min = 0.5, max = 2.0, step = 0.05,
-                            order = 2,
-                            width = "full",
-                            get = function()
-                              local db = FrameDB()
-                              return db and db.petFrameScale or 1.0
-                            end,
-                            set = function(_, val)
-                              local db = FrameDB(); if not db then return end
-                              db.petFrameScale = val
-                              ApplyFrameSettings()
-                            end,
-                            hidden = function() return not isOn("changePetScale") end,
-                          },
-                        },
-                      },
-                    },
-                  },
+                    pets = FramePositionPage("pet", "ui.pets_61161ec5", "PetFrame", "showPetDragFrame",
+                        (FrameDB() or {}).petFrameDefaultX or -514, (FrameDB() or {}).petFrameDefaultY or 100, 6,
+                        "ui.text_2efabbc4", "ui.text_e22a12d7", "ui.text_9970f435"),
                 },
             },
 
             -- Combat Indicator tab
             combat = {
                 type = "group",
-                name = "ui.combat_indicator_302a8b8d",
-                order = 3,
+                name = "|TInterface\\CharacterFrame\\UI-StateIcon:28:28:0:0:256:128:128:256:0:61|t " .. SarychUI:T("ui.combat_indicator_302a8b8d"),
+                order = 5,
                 disabled = function() return not isEnabled() end,
                 args = {
                     preview = {
@@ -656,7 +592,7 @@ function module:GetOptions()
                         args = {
                             enable_combat_indicator = {
                                 type = "toggle",
-                                name = "ui.tinterface_characterframe_ui_stateicon_22_22_0_0_39d775be",
+                                name = "ui.enable_a54eaf37",
                                 desc = "ui.show_the_combat_indicator_on_player_target_and_f_efc174e8",
                                 order = 1,
                                 width = "full",
@@ -930,28 +866,33 @@ function module:GetOptions()
             text = {
                 type = "group",
                 name = "ui.indicator_text_771c2829",
-                order = 4,
+                order = 3,
                 disabled = function() return not isEnabled() end,
                 args = {
                     textDisplayMode = {
                         type = "select",
-                        name = "ui.text_indicators_612c7caf",
+                        name = "ui.unit_frames.indicator_type",
                         order = 0,
                         values = {
-                            show = "ui.unit_frames.show_blizzard_text",
-                            hide = "ui.unit_frames.hide_text",
-                            bfa = "ui.unit_frames.bfa_text",
+                            __order = { "show", "bfa" },
+                            show = "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. "|r",
+                            bfa = "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. " (BFA)|r",
                         },
-                        get = function() return FrameDB().textIndicatorMode or "hide" end,
+                        get = function() return FrameDB().textIndicatorMode == "bfa" and "bfa" or "show" end,
                         set = function(_, value)
-                            FrameDB().textIndicatorMode = value
+                            local db = FrameDB()
+                            db.textIndicatorSections = db.textIndicatorSections or {}
+                            if db.textIndicatorSections.visibility == nil then
+                                db.textIndicatorSections.visibility = module:IsTextSectionEnabled("visibility")
+                            end
+                            db.textIndicatorMode = value == "bfa" and "bfa" or "show"
                             ApplyFrameSettings()
                             RefreshConfig()
                         end,
                     },
                     blizzardTextBox = {
                         type = "group",
-                        name = "ui.text_indicators_612c7caf",
+                        name = "",
                         order = 1,
                         inline = true,
                         suiThreeCol = true,
@@ -977,12 +918,12 @@ function module:GetOptions()
                     },
                     visibilityBox = {
                         type = "group",
-                        name = "ui.text_indicators_612c7caf",
+                        name = "ui.unit_frames.display_conditions",
                         order = 1.5,
                         inline = true,
                         hidden = function()
                             local mode = FrameDB().textIndicatorMode
-                            return mode == "show" or mode == "bfa"
+                            return mode == "bfa"
                         end,
                         args = {
                             show_on_alt = {
@@ -1013,6 +954,7 @@ function module:GetOptions()
                                         module:UpdateCombatState()
                                     end
                                     ApplyFrameSettings()
+                                    RefreshConfig()
                                 end,
                             },
                             fade_after_combat = {
@@ -1021,12 +963,15 @@ function module:GetOptions()
                                 desc = "ui.smoothly_fade_text_indicators_in_when_entering_c_f5a16181",
                                 order = 3,
                                 width = "full",
-                                hidden = function() return not isOn("showOnAlt") end,
+                                hidden = function()
+                                    return not isOn("showOnAlt") or FrameDB().showTextIndicatorsInCombat ~= true
+                                end,
                                 disabled = function() return SarychUI.db.profile.modules.frame.showTextIndicatorsInCombat ~= true end,
                                 get = function() return SarychUI.db.profile.modules.frame.textIndicatorsFadeAfterCombat == true end,
                                 set = function(_, v)
                                     SarychUI.db.profile.modules.frame.textIndicatorsFadeAfterCombat = v and true or false
                                     ApplyFrameSettings()
+                                    RefreshConfig()
                                 end,
                             },
                             fade_time = {
@@ -1038,7 +983,10 @@ function module:GetOptions()
                                 step = 0.1,
                                 order = 4,
                                 width = "full",
-                                hidden = function() return not isOn("showOnAlt") end,
+                                hidden = function()
+                                    return not isOn("showOnAlt") or FrameDB().showTextIndicatorsInCombat ~= true
+                                        or FrameDB().textIndicatorsFadeAfterCombat ~= true
+                                end,
                                 disabled = function() return SarychUI.db.profile.modules.frame.showTextIndicatorsInCombat ~= true or SarychUI.db.profile.modules.frame.textIndicatorsFadeAfterCombat ~= true end,
                                 get = function() return SarychUI.db.profile.modules.frame.textIndicatorsFadeTime or 0.4 end,
                                 set = function(_, v)
@@ -1050,7 +998,7 @@ function module:GetOptions()
                     },
                     textSizeBox = {
                         type = "group",
-                        name = "ui.unit_frames.status_text_size",
+                        name = "ui.unit_frames.change_text_size",
                         order = 2,
                         inline = true,
                         args = {
@@ -1062,7 +1010,7 @@ function module:GetOptions()
                                 min = 0.5, max = 1.5, step = 0.05,
                                 isPercent = true,
                                 width = "full",
-                                get = function() return module:GetStatusTextScale() end,
+                                get = function() return module:GetStatusTextScale(true) end,
                                 set = function(_, value)
                                     FrameDB().statusTextScale = value
                                     module:ApplyTextIndicators()
@@ -1145,7 +1093,7 @@ function module:GetOptions()
             visual = {
                 type = "group",
                 name = "ui.appearance_c407960b",
-                order = 5,
+                order = 4,
                 disabled = function() return not isEnabled() end,
                 childGroups = "tab",
                 args = {
@@ -1169,7 +1117,7 @@ function module:GetOptions()
                                 inline = true,
                                 hidden = function()
                                     local db = FrameDB()
-                                    return db.classIconEnabled == 1 and db.classIconStyle == "replace"
+                                    return module:IsAppearanceSectionEnabled("portraits") and db.classIconEnabled == 1 and db.classIconStyle == "replace"
                                 end,
                                 args = {
                                     hide_frame_level = {
@@ -1222,7 +1170,7 @@ function module:GetOptions()
                             },
                             classColorHPBox = {
                                 type = "group",
-                                name = "ui.health_bar_color_0f25c3be",
+                                name = "ui.class_color_for_health_bar_820c8c62",
                                 desc = "ui.text_43d43b39",
                                 order = 1.15,
                                 inline = true,
@@ -1239,19 +1187,26 @@ function module:GetOptions()
                                         get = function()
                                             local db = UnitFrameLayersDB()
                                             local val = db and db.classColorHP
-                                            return val ~= false
+                                            return module:IsAppearanceSectionEnabled("health") and val ~= false
                                         end,
                                         set = function(_, value)
                                             local db = UnitFrameLayersDB()
                                             if not db then return end
                                             db.classColorHP = value and true or false
+                                            local frameDb = FrameDB()
+                                            frameDb.appearanceSections = frameDb.appearanceSections or {}
+                                            frameDb.appearanceSections.health = value == true
+                                            if SarychUI.UnitFrameLayers then
+                                                SarychUI.UnitFrameLayers:SetUnitFrameColorsEnabled(value)
+                                                SarychUI.UnitFrameLayers:RefreshResourcePrediction()
+                                            end
                                             RefreshUnitFrameLayersHealthColors()
                                             RefreshConfig()
                                         end,
                                     },
                                     playerClassColorHP = {
                                         type = "toggle",
-                                        name = "ui.player_class_color_for_the_health_bar_d7b38a12",
+                                        name = "ui.unit_frames.player_class_color",
                                         desc = "ui.colors_the_player_health_bar_by_class_if_disable_6dce8ef0",
                                         order = 2,
                                         width = "full",
@@ -1281,22 +1236,12 @@ function module:GetOptions()
                                             RefreshUnitFrameLayersHealthColors()
                                         end,
                                     },
-                                    resourceGainPrediction = {
-                                        type = "toggle", name = "ui.ufl.resource_gain", desc = "ui.ufl.resource_gain_desc",
-                                        order = 3, width = "full",
-                                        disabled = function() return not IsUnitFrameLayersEnabled() end,
-                                        get = function() local db = UnitFrameLayersDB(); return not db or db.resourceGainPrediction ~= false end,
-                                        set = function(_, value)
-                                            local db = UnitFrameLayersDB(); if not db then return end
-                                            db.resourceGainPrediction = value and true or false
-                                            SarychUI.UnitFrameLayers:RefreshResourcePrediction()
-                                        end,
-                                    },
+
                                 },
                             },
 							leaderIconBox = {
                                 type = "group",
-                                name = "ui.text_2f1167b2",
+                                name = "ui.unit_frames.disable_leader_icon",
                                 order = 1.25,
                                 inline = true,
                                 args = {
@@ -1317,7 +1262,7 @@ function module:GetOptions()
                             },
                             restStateBox = {
                                 type = "group",
-                                name = "ui.text_ca53b40d",
+                                name = "ui.unit_frames.disable_rest_state",
                                 order = 1.2,
                                 inline = true,
                                 args = {
@@ -1338,7 +1283,7 @@ function module:GetOptions()
                             },
                             nameBgBox = {
                                 type = "group",
-                                name = "ui.name_background_9b08b4c8",
+                                name = "ui.unit_frames.change_name_background",
                                 order = 2,
                                 inline = true,
                                 suiSelectWithColor = true,
@@ -1694,7 +1639,7 @@ function module:GetOptions()
                         args = {
                             petsBox = {
                                 type = "group",
-                                name = "ui.unit_frames.pet_names",
+                                name = "ui.unit_frames.change_pet_names",
                                 order = 1,
                                 inline = true,
                                 args = {
@@ -1729,4 +1674,332 @@ function module:GetOptions()
             },
         },
     }
+
+    local visual = options.args.visual
+    local frameAppearance = visual.args.pvp.args
+    local petAppearance = visual.args.pets.args
+    visual.childGroups = "tree"
+    visual.suiTwoPane = true
+    visual.suiTitleAccent = true
+    visual.suiListSort = "order"
+    visual.suiShowEnabledState = true
+    visual.args = { preview = frameAppearance.preview }
+    frameAppearance.classNamesBox.args.class_colored_names_exclude_player.hidden = nil
+    frameAppearance.nameBgBox.args.mode.hidden = nil
+    frameAppearance.nameBgBox.args.color.hidden = function() return FrameDB().nameBackgroundMode ~= "custom" and FrameDB().nameBackgroundMode ~= nil end
+    frameAppearance.nameBgBox.args.excludePlayer.hidden = function() return FrameDB().nameBackgroundMode ~= "class" end
+    frameAppearance.portraitsBox.args.classIconEnabled.name = "ui.unit_frames.class_spec_icons"
+    frameAppearance.pvpBox = {
+        type = "group", name = "ui.unit_frames.pvp", inline = true,
+        args = { icons = frameAppearance.iconsBox, timer = frameAppearance.timerBox },
+    }
+    frameAppearance.combatTextBox = {
+        type = "group", name = "ui.combat_text_3528d535", inline = true, args = {},
+    }
+    for order, entry in ipairs({
+        {"hidePlayerHitIndicator", "ui.disable_combat_text_on_the_cffffd700player_r_fra_a0a8fca4",
+            "ui.hide_damage_and_healing_text_on_the_cffffd700pla_32c58c87"},
+        {"hidePetHitIndicator", "ui.disable_combat_text_on_the_cffffd700pet_r_frame_07302073",
+            "ui.hide_damage_and_healing_text_on_the_cffffd700pet_c00908fc"},
+    }) do
+        local key = entry[1]
+        frameAppearance.combatTextBox.args[key] = {
+            type = "toggle", name = entry[2], desc = entry[3], order = order, width = "full",
+            get = function() return isOn(key) end,
+            set = function(_, value)
+                local db = FrameDB(); if not db then return end
+                db[key] = value and 1 or 0
+                ApplyFrameSettings()
+                RefreshConfig()
+            end,
+        }
+    end
+    frameAppearance.smoothingBox = {
+        type = "group", name = "ui.unit_frames.smoothing", inline = true,
+        disabled = function() return not IsUnitFrameLayersEnabled() end,
+        args = {
+            enabled = {
+                type = "toggle", order = 0,
+                get = function() local db = UnitFrameLayersDB(); return not db or db.smoothBars ~= false end,
+                set = function(_, value)
+                    local db = UnitFrameLayersDB(); if not db then return end
+                    db.smoothBars = value == true
+                    SarychUI.UnitFrameLayers:RefreshCharacterEffects()
+                end,
+            },
+            resourceEffects = {
+                type = "toggle", name = "ui.unit_frames.resource_effects", order = 1, width = "full",
+                get = function() local db = UnitFrameLayersDB(); return not db or db.resourceEffects ~= false end,
+                set = function(_, value)
+                    local db = UnitFrameLayersDB(); if not db then return end
+                    db.resourceEffects = value == true
+                    SarychUI.UnitFrameLayers:RefreshCharacterEffects()
+                    RefreshConfig()
+                end,
+            },
+            resourceGainPrediction = {
+                type = "toggle", name = "ui.ufl.resource_gain", desc = "ui.ufl.resource_gain_desc",
+                order = 3, width = "full",
+                get = function() local db = UnitFrameLayersDB(); return not db or db.resourceGainPrediction ~= false end,
+                set = function(_, value)
+                    local db = UnitFrameLayersDB(); if not db then return end
+                    db.resourceGainPrediction = value and true or false
+                    SarychUI.UnitFrameLayers:RefreshResourcePrediction()
+                    RefreshConfig()
+                end,
+            },
+        },
+    }
+    local appearancePages = {
+        {"hideLevelBox", "hide_frame_level"},
+        {"classNamesBox", "class_colored_names"},
+        {"classColorHPBox", "classColorHP", "health"},
+        {"restStateBox", "hide_player_rest_state"},
+        {"leaderIconBox", "hide_leader_icon"},
+        {"nameBgBox", "enabled"},
+        {"pvpBox", nil, "pvpIcons"},
+        {"portraitsBox", nil, "portraits"},
+        {"petsBox", nil, "petNames"},
+        {"combatTextBox", nil, "combatText"},
+        {"smoothingBox", "enabled"},
+    }
+    for order, entry in ipairs(appearancePages) do
+        local key, toggleKey, section = entry[1], entry[2], entry[3]
+        local settings = frameAppearance[key] or petAppearance[key]
+        local title, hidden, disabled = settings.name, settings.hidden, settings.disabled
+        settings.name, settings.order, settings.hidden, settings.disabled = "", 1, nil, nil
+        local enabled = toggleKey and settings.args[toggleKey]
+        if enabled then
+            settings.args[toggleKey] = nil
+        else
+            enabled = {
+                type = "toggle", order = 0,
+                get = function() return module:IsAppearanceSectionEnabled(section) end,
+                set = function(_, value)
+                    local db = FrameDB(); if not db then return end
+                    db.appearanceSections = db.appearanceSections or {}
+                    db.appearanceSections[section] = value == true
+                    if section == "health" and SarychUI.UnitFrameLayers then
+                        SarychUI.UnitFrameLayers:SetUnitFrameColorsEnabled(value)
+                        SarychUI.UnitFrameLayers:RefreshResourcePrediction()
+                    end
+                    ApplyFrameSettings()
+                    if section == "petNames" and module.ApplyPetNameShortening then module:ApplyPetNameShortening() end
+                end,
+            }
+        end
+        enabled.name = "ui.enable_a54eaf37"
+        local set = enabled.set
+        enabled.set = function(info, value)
+            set(info, value)
+            local preview = SarychUI.FramePvpPreview
+            if preview and preview.ClearLiveValue then preview:ClearLiveValue() end
+            if preview and preview.SetActiveKey then preview:SetActiveKey(nil) end
+            RefreshConfig()
+            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+        end
+        visual.args[key] = {
+            type = "group", name = title, order = order, hidden = hidden, disabled = disabled,
+            suiBodyDisabled = function() return not enabled.get() end,
+            args = key == "pvpBox"
+                and { enabled = enabled, icons = settings.args.icons, timer = settings.args.timer }
+                or { enabled = enabled, settings = next(settings.args) and settings or nil },
+        }
+    end
+
+    visual.args.portraitResolutionBox = GetPortraitResolutionOptions()
+    visual.args.portraitsBox.order = 0.5
+
+    local text = options.args.text
+    text.args.preview = {
+        type = "description", name = "", order = -1, width = "full",
+        suiPreview = "FrameTextPreview",
+    }
+    text.childGroups = "tree"
+    text.suiTwoPane = true
+    text.suiTitleAccent = true
+    text.suiListSort = "order"
+    text.suiShowEnabledState = true
+    local typeSelect = text.args.textDisplayMode
+    typeSelect.name = ""
+    text.args.textDisplayMode = {
+        type = "group", name = "ui.unit_frames.indicator_type", inline = true, order = 0,
+        args = { style = typeSelect },
+    }
+    local blizzardText = text.args.blizzardTextBox
+    blizzardText.name = "ui.text_indicators_612c7caf"
+    blizzardText.suiTitleAccent = true
+    blizzardText.suiHeaderNote = "ui.unit_frames.blizzard_settings_note"
+    blizzardText.suiHeaderNoteClick = function()
+        SarychUI.WindowChrome:OpenBlizzardOptions(InterfaceOptionsStatusTextPanel)
+    end
+    text.args.blizzardTextBox = {
+        type = "group", name = "", inline = true, order = 1,
+        args = { settings = blizzardText },
+    }
+    for order, entry in ipairs({ {"visibilityBox", "visibility"}, {"textSizeBox", "scale"},
+        {"percentagesBox", "percentages"}, {"classBox", "classRules"} }) do
+        local key, section = unpack(entry)
+        local settings = text.args[key]
+        local title, hidden = settings.name, settings.hidden
+        settings.name, settings.order, settings.hidden = "", 1, nil
+        local enabled = {
+            type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+            get = function() return module:IsTextSectionEnabled(section) end,
+            set = function(_, value)
+                local db = FrameDB(); if not db then return end
+                db.textIndicatorSections = db.textIndicatorSections or {}
+                db.textIndicatorSections[section] = value == true
+                module:ApplyTextIndicators()
+                RefreshConfig()
+                if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+            end,
+        }
+        text.args[key] = {
+            type = "group", name = title, order = order + 1, hidden = hidden,
+            suiBodyDisabled = function() return not enabled.get() end,
+            args = { enabled = enabled, settings = settings },
+        }
+    end
+
+    local threat = {
+        type = "group", name = "ui.unit_frames.threat_percent", order = 6, childGroups = "tab",
+        suiBodyDisabled = function() return not isOn("threatTextEnabled") end,
+        args = {
+            enabled = {
+                type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+                get = function() return isOn("threatTextEnabled") end,
+                set = function(_, value)
+                    FrameDB().threatTextEnabled = value == true
+                    module:ApplyTextIndicators()
+                    RefreshConfig()
+                    if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+                end,
+            },
+        },
+    }
+    for index, entry in ipairs({{"Target", "ui.target_1d6ae787"}, {"Focus", "ui.focus_1913a1d2"}}) do
+        local key = "threatText" .. entry[1]
+        local args = {
+            scale = {
+                type = "range", name = "ui.scale_e037e967", order = 3,
+                min = 0.5, max = 3, step = 0.05, isPercent = true,
+                disabled = function() return FrameDB()[key] == false end,
+                get = function() return tonumber(FrameDB()[key .. "Scale"]) or 0.9 end,
+                set = function(_, value)
+                    FrameDB()[key .. "Scale"] = value
+                    module:ApplyTextIndicators()
+                end,
+            },
+            enabled = {
+                type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+                get = function() return FrameDB()[key] ~= false end,
+                set = function(_, value)
+                    FrameDB()[key] = value == true
+                    module:ApplyTextIndicators()
+                    RefreshConfig()
+                end,
+            },
+        }
+        for order, axis in ipairs({"X", "Y"}) do
+            local field, fallback = key .. axis, axis == "Y" and 4 or 0
+            args[axis] = {
+                type = "range", name = axis, order = order, min = -200, max = 200, step = 1,
+                disabled = function() return FrameDB()[key] == false end,
+                get = function() return tonumber(FrameDB()[field]) or fallback end,
+                set = function(_, value)
+                    FrameDB()[field] = value
+                    module:ApplyTextIndicators()
+                end,
+            }
+        end
+        args.position = {
+            type = "group", name = "", inline = true, suiTwoCol = true, order = 1,
+            args = { X = args.X, Y = args.Y },
+        }
+        args.X, args.Y = nil, nil
+        threat.args[entry[1]] = {type="group", name=entry[2], order=index + 1, args=args}
+    end
+    text.args.threatBox = threat
+
+    -- Every text edit (including sliders and the section masters) updates
+    -- the same sample without requiring a page change.
+    local function BindTextPreview(group)
+        for _, option in pairs(group.args or {}) do
+            if option.set then
+                local set = option.set
+                option.set = function(...)
+                    set(...)
+                    RefreshFramePreviews()
+                end
+            end
+            if option.args then BindTextPreview(option) end
+        end
+    end
+    BindTextPreview(text)
+
+    local combat = options.args.combat
+    combat.childGroups = "tree"
+    combat.suiTwoPane = true
+    combat.suiTitleAccent = true
+    combat.suiHideEmptyTwoPane = true
+    combat.suiListSort = "order"
+    combat.suiShowEnabledState = true
+    combat.args.preview = nil
+    local general = combat.args.enableBox
+    combat.args.enableBox = { type = "header", name = "ui.combat_indicator_302a8b8d", order = 0,
+        suiTitleAccent = true, suiHeaderAction = general.args.enable_combat_indicator }
+    combat.args.scaleBox = { type = "group", name = "", inline = true, order = 1,
+        hidden = function() return not isOn("enableCombatIndicator") end,
+        args = { combat_scale = general.args.combat_scale } }
+    local special = combat.args.specialBox.args
+    combat.args.specialBox = nil
+    combat.args.eliteBox = { type = "group", inline = true, name = "ui.elite_mob_offset_a1e8986d", order = 5,
+        args = { combat_elite_offset = special.combat_elite_offset } }
+    combat.args.rogueBox = { type = "group", inline = true, name = "ui.rogue_offset_acc825a0", order = 6,
+        args = { combat_rogue_offset = special.combat_rogue_offset } }
+    combat.args.focusComboBox.order = 7
+    for _, entry in ipairs({ {"playerBox", "player"}, {"targetBox", "target"},
+        {"focusBox", "focus"}, {"eliteBox", "elite"}, {"rogueBox", "rogue"}, {"focusComboBox", "focusCombo"} }) do
+        local key, unit = unpack(entry)
+        local settings = combat.args[key]
+        local title, order = settings.name, settings.order
+        settings.name, settings.order = "", 2
+        local enabled
+        if unit == "focusCombo" then
+            enabled = settings.args.enable_focus_combo_points
+            settings.args.enable_focus_combo_points = nil
+            enabled.name = "ui.enable_a54eaf37"
+        else
+            enabled = {
+                type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+                get = function() return module:IsCombatSectionEnabled(unit) end,
+                set = function(_, value)
+                    local db = FrameDB(); if not db then return end
+                    db.combatIndicatorSections = db.combatIndicatorSections or {}
+                    db.combatIndicatorSections[unit] = value == true
+                    ApplyFrameSettings()
+                    NotifyCombatPreview()
+                    RefreshConfig()
+                end,
+            }
+        end
+        local set = enabled.set
+        enabled.set = function(info, value)
+            set(info, value)
+            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+        end
+        combat.args[key] = {
+            type = "group", name = title, order = order,
+            hidden = function() return not isOn("enableCombatIndicator") end,
+            suiBodyDisabled = function() return not enabled.get() end,
+            args = {
+                enabled = enabled,
+                preview = { type = "description", name = "", order = 1, width = "full",
+                    suiPreview = "CombatIndicatorPreview", suiPreviewUnit = unit },
+                settings = next(settings.args) and settings or nil,
+            },
+        }
+    end
+    return options
 end

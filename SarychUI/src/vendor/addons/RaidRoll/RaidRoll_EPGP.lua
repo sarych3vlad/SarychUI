@@ -35,23 +35,28 @@ local GP = 0
 	
 end
 
+local epgpFrame
+function SarychUI_SetRaidRollEPGPActive(enabled)
+	if not epgpFrame then return end
+	if enabled then
+		for _, event in ipairs({"CHAT_MSG_RAID", "CHAT_MSG_OFFICER", "CHAT_MSG_GUILD", "CHAT_MSG_ADDON"}) do epgpFrame:RegisterEvent(event) end
+	else epgpFrame:UnregisterAllEvents() end
+end
+
 function RR_EPGP_Setup()
 
 
 	if RR_EPGPHasLoaded == true then
-		local EPGP_Event = CreateFrame("Frame")
-	 
-		EPGP_Event:RegisterEvent("CHAT_MSG_RAID")
-		EPGP_Event:RegisterEvent("CHAT_MSG_OFFICER")
-		EPGP_Event:RegisterEvent("CHAT_MSG_GUILD")
-		EPGP_Event:RegisterEvent("CHAT_MSG_ADDON")
-		
-		EPGP_Event:SetScript("OnEvent", EPGP_Event_Function)
+		if not epgpFrame then epgpFrame = CreateFrame("Frame") end
+		epgpFrame:SetScript("OnEvent", EPGP_Event_Function)
+		SarychUI_SetRaidRollEPGPActive(RaidRollEnabled ~= false)
 	end
 end
 
 
 function EPGP_Event_Function(self, event, ...)
+	if SarychUI_RaidRollTest then SarychUI_RaidRollTest:StopTestMode() end
+	if RaidRollEnabled == false then return end
 	local arg1, arg2, arg3, arg4, arg5, arg6 = ...;
 	
 	if arg1 ~= nil then
@@ -65,4 +70,4 @@ function EPGP_Event_Function(self, event, ...)
 			end
 		end
 	end
-end 
+end

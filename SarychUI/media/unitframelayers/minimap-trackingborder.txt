@@ -1,0 +1,5 @@
+User-supplied minimap-trackingborder.blp, copied without modification.
+Source: C:/Users/saryc/Desktop/rogue/minimap-trackingborder.blp
+SHA-256: bf38f8865854cccd8771e2c380b4c8a8b5ecb1646e53724cb170167e570eb688
+BLP2, decoded RGBA 64x64; totem renderer uses the upper-left 40x40 region.
+Original author/build not independently verified.

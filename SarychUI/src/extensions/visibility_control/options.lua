@@ -43,7 +43,7 @@ end
 
 local function EnabledOption(moduleKey, field, method, description)
 	return {
-		type = "toggle", name = "ui.text_1d8bb213",
+		type = "toggle", name = "ui.enable_a54eaf37",
 		desc = description, order = 1, width = "full",
 		disabled = function() return field == "blacklistVisibility" and AuraBlacklistDisabled() or field ~= "blacklistVisibility" and ModuleEnabled(moduleKey) end,
 		get = function()
@@ -56,6 +56,8 @@ local function EnabledOption(moduleKey, field, method, description)
 			db.enabled = value and 1 or 0
 			Apply(moduleKey, method)
 			Refresh()
+			if SUI.SyncOpenOptionsValues then SUI:SyncOpenOptionsValues() end
+			if SUI.OptionsCore then SUI.OptionsCore:ScheduleSmartRefresh(true) end
 		end,
 	}
 end
@@ -65,10 +67,6 @@ local function KeyOption(moduleKey, field, method, label, description)
 		type = "keybinding", name = label, desc = description,
 		order = 2, width = "full",
 		disabled = function() return field == "blacklistVisibility" and AuraBlacklistDisabled() or field ~= "blacklistVisibility" and ModuleEnabled(moduleKey) end,
-		hidden = function()
-			local db = VisibilityDB(moduleKey, field)
-			return not db or not IsOn(db.enabled)
-		end,
 		get = function()
 			local db = VisibilityDB(moduleKey, field)
 			return db and db.key
@@ -86,10 +84,6 @@ local function Choice(moduleKey, field, method, key, label, order)
 	return {
 		type = "toggle", name = label, order = order,
 		disabled = function() return field == "blacklistVisibility" and AuraBlacklistDisabled() or field ~= "blacklistVisibility" and ModuleEnabled(moduleKey) end,
-		hidden = function()
-			local db = VisibilityDB(moduleKey, field)
-			return not db or not IsOn(db.enabled)
-		end,
 		get = function()
 			local db = VisibilityDB(moduleKey, field)
 			return db and IsOn(db[key])
@@ -108,13 +102,17 @@ function extension:GetOptions()
 	local frameKey, frameField, frameApply = "frame", "frameVisibility", "ApplyFrameVisibilitySettings"
 	local minimapKey, minimapField, minimapApply = "minimap", "minimapVisibility", "ApplyVisibilitySettings"
 	local barKey, barField, barApply = "mainmenubar", "barVisibility", "ApplyBarVisibilitySettings"
-	return {
+	local options = {
 		type = "group", name = "ui.text_09f49033",
-		childGroups = "tab",
-		suiWrapTabs = true,
+		childGroups = "tree", suiTwoPane = true, suiListSort = "order",
+		suiListWidth = 120,
+		suiTitleAccent = true, suiShowEnabledState = true,
 		suiBodyDisabled = function() return not extension:IsEnabled() end,
-		suiTabIntro = SarychUI:T("ui.options_b0b79f8658"),
 		args = {
+			sharedKeyNote = {
+				type = "description", name = "ui.visibility.shared_key_note", order = 0,
+				width = "full", suiInformationNote = true,
+			},
 			enabled = {
 				type = "toggle", name = "ui.enable_a54eaf37", order = 1,
 				get = function() return extension:IsEnabled() end,
@@ -132,6 +130,9 @@ function extension:GetOptions()
             characterAuras = {
                 type = "group", name = "ui.options_f00ebe5721", order = 7,
                 disabled = AuraBlacklistDisabled,
+                suiDetailFooter = function()
+                    return AuraBlacklistDisabled() and "ui.visibility.blacklist_required" or nil
+                end,
                 args = {
                     settings = { type = "group", name = "ui.visibility.blacklist", order = 1, inline = true, args = {
                         enabled = EnabledOption("auras", "blacklistVisibility", "ApplyBlacklistVisibilitySettings",
@@ -220,4 +221,18 @@ function extension:GetOptions()
 			},
 		},
 	}
+	for _, page in pairs(options.args) do
+		if page.type == "group" then
+			local settings = page.args.settings
+			local enabled = settings.args.enabled
+			settings.args.enabled = nil
+			page.args.enabled = enabled
+			page.suiTitleAccent = true
+			page.suiLiveBodyDisabled = true
+			page.suiBodyDisabled = function()
+				return enabled.disabled() or not enabled.get()
+			end
+		end
+	end
+	return options
 end

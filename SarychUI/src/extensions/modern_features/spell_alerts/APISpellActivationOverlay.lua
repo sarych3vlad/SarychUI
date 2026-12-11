@@ -61,6 +61,26 @@ local eventFrame2 = CreateFrame("Frame");
 
 local macroSpellCache = {};
 local spellNameCache = {};
+local spellbookNameIndex;
+-- One representative ID per family; use the same rank/name resolver as aura
+-- tracking. Keep Flash of Light's existing 54149 trigger and add Art of War.
+local familyGlowRules = { [48785] = { 59578, 54149 } };
+local familyGlowNames;
+
+local function GetOverlayGlowRule(spellID)
+	if not spellID then return end
+	local rule = familyGlowRules[spellID];
+	local tracking = SarychUI and SarychUI.AuraTracking;
+	if not rule and tracking then
+		if not familyGlowNames or not next(familyGlowNames) then
+			familyGlowNames = tracking:BuildSpellIndex(familyGlowRules);
+		end
+		rule = tracking:ResolveSpell(familyGlowRules, spellID, familyGlowNames);
+	end
+	if rule then return rule, 1 end
+	local index = OVERLAY_GLOW_SPELL_MAP()[spellID];
+	if index then return OVERLAY_GLOW_SPELL_TABLE(), index end
+end
 
 local function Trim(text)
 	if ( type(text) ~= "string" ) then
@@ -82,7 +102,8 @@ local function SpellIDFromLink(link)
 end
 
 local function IsOverlaySpell(spellID)
-	return spellID and OVERLAY_GLOW_SPELL_MAP()[spellID] and true or false;
+	local _, index = GetOverlayGlowRule(spellID);
+	return index and true or false;
 end
 
 local function FindOverlaySpellIDByName(name)
@@ -106,38 +127,41 @@ local function FindOverlaySpellIDByName(name)
 		end
 	end
 
-	-- Fall back to the player's spellbook. Use its real bounds instead of a
-	-- fixed 1..500 scan and keep the last matching rank (the default /cast rank).
-	local found;
-	local bookType = BOOKTYPE_SPELL or "spell";
-	if ( GetNumSpellTabs and GetSpellTabInfo and GetSpellName ) then
-		for tab = 1, (GetNumSpellTabs() or 0) do
-			local _, _, offset, count = GetSpellTabInfo(tab);
-			offset = offset or 0;
-			count = count or 0;
-			for slot = offset + 1, offset + count do
-				local spellName = GetSpellName(slot, bookType);
-				if ( spellName == name ) then
-					local spellID = GetSpellLink and SpellIDFromLink(GetSpellLink(slot, bookType));
-					if ( IsOverlaySpell(spellID) ) then
-						found = spellID;
+	-- Index the spellbook once per change, shared by every macro name. Keep the
+	-- last matching rank (the default /cast rank), using the real book bounds.
+	if ( not spellbookNameIndex ) then
+		spellbookNameIndex = {};
+		local bookType = BOOKTYPE_SPELL or "spell";
+		if ( GetNumSpellTabs and GetSpellTabInfo and GetSpellName ) then
+			for tab = 1, (GetNumSpellTabs() or 0) do
+				local _, _, offset, count = GetSpellTabInfo(tab);
+				offset = offset or 0;
+				count = count or 0;
+				for slot = offset + 1, offset + count do
+					local spellName = GetSpellName(slot, bookType);
+					if ( spellName ) then
+						local spellID = GetSpellLink and SpellIDFromLink(GetSpellLink(slot, bookType));
+						if ( IsOverlaySpell(spellID) ) then
+							spellbookNameIndex[spellName] = spellID;
+						end
 					end
+				end
+			end
+		end
+
+		-- Some 3.3.5 clients expose an incomplete spellbook API. The Cheese data
+		-- already contains every eligible action spell, so it is a safe final index.
+		if ( GetSpellInfo ) then
+			for spellID in pairs(OVERLAY_GLOW_SPELL_MAP()) do
+				local spellName = GetSpellInfo(spellID);
+				if ( spellName and not spellbookNameIndex[spellName] ) then
+					spellbookNameIndex[spellName] = spellID;
 				end
 			end
 		end
 	end
 
-	-- Some 3.3.5 clients expose an incomplete spellbook API. The Cheese data
-	-- already contains every eligible action spell, so it is a safe final index.
-	if ( not found and GetSpellInfo ) then
-		for spellID in pairs(OVERLAY_GLOW_SPELL_MAP()) do
-			if ( GetSpellInfo(spellID) == name ) then
-				found = spellID;
-				break;
-			end
-		end
-	end
-
+	local found = spellbookNameIndex[name];
 	spellNameCache[name] = found or false;
 	return found;
 end
@@ -256,6 +280,8 @@ local function ClearMacroSpellCaches(clearNames)
 	wipe(macroSpellCache);
 	if ( clearNames ) then
 		wipe(spellNameCache);
+		spellbookNameIndex = nil;
+		familyGlowNames = nil;
 	end
 end
 
@@ -286,9 +312,8 @@ end
 local function SetAction(action, globalID)
 	actionButtons[action] = globalID;
 	if ( globalID ) then
-		local glowSpellK = OVERLAY_GLOW_SPELL_MAP()[globalID];
+		local overlayGlowSpellTable, glowSpellK = GetOverlayGlowRule(globalID);
 		if ( glowSpellK ) then
-			local overlayGlowSpellTable = OVERLAY_GLOW_SPELL_TABLE();
 			local spellID = overlayGlowSpellTable[glowSpellK];
 			repeat
 				local glowSpells = buffGlowSpells[spellID];
@@ -320,9 +345,8 @@ end
 local function ChangeAction(action, newGlobalID)
 	local globalID = actionButtons[action];
 	if ( globalID ) then
-		local glowSpellK = OVERLAY_GLOW_SPELL_MAP()[globalID];
+		local overlayGlowSpellTable, glowSpellK = GetOverlayGlowRule(globalID);
 		if ( glowSpellK ) then
-			local overlayGlowSpellTable = OVERLAY_GLOW_SPELL_TABLE();
 			local spellID = overlayGlowSpellTable[glowSpellK];
 			repeat
 				local glowSpells = buffGlowSpells[spellID];
@@ -345,6 +369,13 @@ local function ChangeAction(action, newGlobalID)
 		end
 	end
 	SetAction(action, newGlobalID);
+end
+
+-- Stored buttons have no Blizzard action slot. Use their identity as a separate
+-- mapping key, sharing the same proc rules and reference counts as slots 1..144.
+function Cheese_SetExternalAction(button, globalID)
+	if not IsEnabled() then globalID = nil end
+	if actionButtons[button] ~= globalID then ChangeAction(button, globalID) end
 end
 
 local function ShowSpellOverlay(spellID, k, overlayTable)
@@ -390,7 +421,7 @@ local function BuffLost(spellID)
 	end
 end
 
-local function eventFrame1_OnEventActionbarSlotChanged(self, event, action)
+local function RefreshActionbarMappings(self, event, action)
 	local refreshButtons = event == "UPDATE_MACROS" or event == "SPELLS_CHANGED";
 	if ( event == "UPDATE_MACROS" ) then
 		ClearMacroSpellCaches(false);
@@ -417,6 +448,24 @@ local function eventFrame1_OnEventActionbarSlotChanged(self, event, action)
 	end
 	if ( refreshButtons and CheeseActionButton_RefreshAll ) then
 		CheeseActionButton_RefreshAll();
+	end
+end
+
+local function FlushSpellbookRefresh(self)
+	self:SetScript("OnUpdate", nil);
+	self.spellbookRefreshPending = nil;
+	RefreshActionbarMappings(self, "SPELLS_CHANGED", 0);
+end
+
+local function eventFrame1_OnEventActionbarSlotChanged(self, event, action)
+	if not IsEnabled() then return end
+	-- Learning a batch emits many SPELLS_CHANGED/slot events before the next draw.
+	-- Resolve the final spellbook and all macros once, without delaying purchases.
+	if event == "SPELLS_CHANGED" then
+		self.spellbookRefreshPending = true;
+		self:SetScript("OnUpdate", FlushSpellbookRefresh);
+	elseif not self.spellbookRefreshPending then
+		RefreshActionbarMappings(self, event, action);
 	end
 end
 
@@ -512,6 +561,9 @@ local function eventFrame1_OnEventPlayerLogin(self)
 end
 
 function Cheese_SetRuntimeEnabled(enable)
+    eventFrame1:SetScript("OnUpdate", nil)
+    eventFrame1.spellbookRefreshPending = nil
+    ClearMacroSpellCaches(true)
     eventFrame1:UnregisterAllEvents()
     eventFrame2:UnregisterAllEvents()
     if enable then eventFrame1_OnEventPlayerLogin(eventFrame1) end

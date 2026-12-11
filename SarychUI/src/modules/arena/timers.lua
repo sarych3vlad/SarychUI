@@ -134,7 +134,8 @@ local function EnsureIcon(frame, key, index)
         row.bar = CreateFrame("StatusBar", nil, row)
         row.bar:SetSize(200, 24)
         row.bar:SetPoint("LEFT", row.icon, "RIGHT", 0, 0)
-        row.bar:SetStatusBarTexture([[Interface\TargetingFrame\UI-StatusBar]])
+        local barPath = [[Interface\TargetingFrame\UI-StatusBar]]
+        row.bar:SetStatusBarTexture(barPath)
         -- CastingBarFrameTemplate / CastingBarFrame.lua defaults.
         row.bar:SetStatusBarColor(1, 0.7, 0)
         row.barBackground = row.bar:CreateTexture(nil, "BACKGROUND")
@@ -374,6 +375,7 @@ function timers:GetOptions()
         SarychUI:NotifySarychUIOptionsChange()
     end
     local test = { type = "execute",
+        suiTestActive = function() return timers.testing == true end,
         name = function() return SarychUI:T(timers.testing and "ui.options_2aa205e3d3" or "ui.options_ec1868c5a7") end,
         disabled = function() local cfg = DB(); return InArena() or (not cfg.tremor.enabled and not cfg.eyes.enabled) end,
         func = function() if InArena() then return end; timers.testing = not timers.testing; timers.testStarted = GetTime(); Notify() end }

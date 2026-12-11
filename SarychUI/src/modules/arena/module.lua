@@ -285,7 +285,6 @@ function module:RefreshTrinketBorders()
 end
 
 local TrinketData = SarychUI.Data.ArenaTrinkets
-local Alliance, Horde = TrinketData.alliance, TrinketData.horde
 local racialSpells = TrinketData.racialSpells
 local raceTranslation, raceFileToKey = TrinketData.raceTranslation, TrinketData.raceFileToKey
 
@@ -302,11 +301,7 @@ local function ResolveArenaRace(unit)
 end
 
 function module.Trinkets:GetTrinketTextureByRaceAndFaction(race)
-    if Alliance[race] then
-        return TrinketData.allianceTexture
-    elseif Horde[race] then
-        return TrinketData.hordeTexture
-    end
+    return SarychUI.TrinketArt:GetTexture(race)
 end
 
 local function GetArenaIconScale(frame, scale)
@@ -1021,6 +1016,7 @@ function module:RestoreArenaFrames()
 		SuiTimer.After(0.1, function() self:RestoreArenaFrames() end)
 		return
 	end
+	if self.RestoreGladiusPetClicks then self:RestoreGladiusPetClicks() end
 	
 	-- Restore first frame to original position if we saved it.  Never force-load
 	-- Blizzard_ArenaUI: that taints ArenaEnemyFrame OnEvent for the whole session.
@@ -1579,10 +1575,28 @@ local function UpdateClassicDeathVisuals()
 	end
 end
 
+local function SyncClassicTestTicker(ticker)
+	local db = GetDB()
+	local testing = arenaTestContainer and arenaTestContainer:IsShown() and db and (tonumber(db.testMode) or 0) > 0
+	if db and db.enabled and db.frameType == "classic" and (testing or select(2, IsInInstance()) == "arena") then
+		ticker:Show()
+	else
+		ticker:Hide()
+	end
+end
+
 local function EnsureClassicTestTicker()
-	if classicTestTicker then return end
+	if classicTestTicker then
+		classicTestTicker:RegisterEvent("PLAYER_ENTERING_WORLD")
+		classicTestTicker:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+		SyncClassicTestTicker(classicTestTicker)
+		return
+	end
 	local ticker = CreateFrame("Frame", nil, UIParent)
 	ticker.elapsed = 0
+	ticker:RegisterEvent("PLAYER_ENTERING_WORLD")
+	ticker:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+	ticker:SetScript("OnEvent", SyncClassicTestTicker)
 	ticker:SetScript("OnUpdate", function(self, elapsed)
 		self.elapsed = self.elapsed + elapsed
 		if self.elapsed < 0.1 then return end
@@ -1591,11 +1605,33 @@ local function EnsureClassicTestTicker()
 		UpdateClassicDeathVisuals()
 	end)
 	classicTestTicker = ticker
+	SyncClassicTestTicker(ticker)
+end
+
+function module:StopTestMode()
+	local db = GetDB()
+	if not db or ((tonumber(db.testMode) or 0) <= 0 and not self._pendingTestStop) then return end
+	db.testMode = 0
+	if InCombatLockdown and InCombatLockdown() then
+		self._pendingTestStop = true
+		if not self._testStopDriver then
+			self._testStopDriver = CreateFrame("Frame")
+			self._testStopDriver:SetScript("OnEvent", function(frame)
+				frame:UnregisterEvent("PLAYER_REGEN_ENABLED")
+				module:StopTestMode()
+			end)
+		end
+		self._testStopDriver:RegisterEvent("PLAYER_REGEN_ENABLED")
+		return
+	end
+	self._pendingTestStop = nil
+	self:HideArenaEnemyFrames()
 end
 
 function module:HideArenaEnemyFrames()
 	local wasTesting = arenaTestContainer and arenaTestContainer:IsShown()
 	if arenaTestContainer then arenaTestContainer:Hide() end
+	if classicTestTicker then SyncClassicTestTicker(classicTestTicker) end
 	if wasTesting and select(2, IsInInstance()) ~= "arena" and UnregisterArenaRangeFrames then
 		UnregisterArenaRangeFrames()
 	end
@@ -2000,128 +2036,6 @@ local arenaGUIDBySlot = {}
 local deadGUIDBySlot = {}
 local deathCastHidden = setmetatable({}, { __mode = "k" })
 local DEAD_ALPHA = 0.40
-local SOLID_BG = [[Interface\Buttons\WHITE8X8]]
--- EasyGlyph-style strips, but for a rounded rectangle (not a full circle).
-local ROUND_STRIPS = 48
-local ROUND_CORNER = 5
-
-local function GetArenaClassPortrait(frame)
-	return frame and (frame.classPortrait or (frame.GetName and _G[frame:GetName() .. "ClassPortrait"]))
-end
-
-local function EnsureUnderlayHolder(frame)
-	local holder = frame._suiUnderlayHolder
-	if not holder then
-		holder = CreateFrame("Frame", nil, UIParent)
-		holder:EnableMouse(false)
-		frame._suiUnderlayHolder = holder
-	end
-	holder:SetFrameStrata(frame:GetFrameStrata() or "MEDIUM")
-	local level = (frame:GetFrameLevel() or 1) - 1
-	if level < 0 then level = 0 end
-	holder:SetFrameLevel(level)
-	holder:ClearAllPoints()
-	holder:SetAllPoints(frame)
-	holder:SetAlpha(1)
-	holder:Show()
-	return holder
-end
-
--- Legacy underlays are hidden when arena appearance refreshes.
-local function EnsureBarUnderlay(region, frame, r, g, b)
-	if not region or not frame then return end
-	local holder = EnsureUnderlayHolder(frame)
-	local bg = region._suiBarUnderlay
-	if not bg then
-		bg = holder:CreateTexture(nil, "BACKGROUND")
-		region._suiBarUnderlay = bg
-	end
-	bg:ClearAllPoints()
-	bg:SetAllPoints(region)
-	bg:SetTexture(SOLID_BG)
-	bg:SetVertexColor(r, g, b, 1)
-	bg:SetAlpha(1)
-	bg:Show()
-	return bg
-end
-
-local function HideRoundedUnderlay(region)
-	local strips = region and region._suiRoundUnderlay
-	if not strips then return end
-	for i = 1, #strips do strips[i]:Hide() end
-end
-
-local function EnsureRoundedUnderlay(region, frame, r, g, b)
-	if not region or not frame then return end
-	local holder = EnsureUnderlayHolder(frame)
-	local strips = region._suiRoundUnderlay
-	if not strips then
-		strips = {}
-		for i = 1, ROUND_STRIPS do
-			strips[i] = holder:CreateTexture(nil, "BACKGROUND")
-		end
-		region._suiRoundUnderlay = strips
-	end
-	local width = region:GetWidth() or 0
-	local height = region:GetHeight() or 0
-	if width <= 0 or height <= 0 then return end
-	local radius = math.min(ROUND_CORNER, width / 2, height / 2)
-	if region._suiRoundUnderlayW == width and region._suiRoundUnderlayH == height
-		and region._suiRoundUnderlayRadius == radius then
-		for i = 1, ROUND_STRIPS do
-			strips[i]:SetVertexColor(r, g, b, 1)
-			strips[i]:SetAlpha(1)
-			strips[i]:Show()
-		end
-		return
-	end
-	local halfW, halfH = width / 2, height / 2
-	local flat = halfH - radius
-	for i = 1, ROUND_STRIPS do
-		local strip = strips[i]
-		local y = ((i - 0.5) / ROUND_STRIPS) * height - halfH
-		local halfWidth = halfW
-		local ay = math.abs(y)
-		if ay > flat then
-			local dy = ay - flat
-			halfWidth = halfW - radius + math.sqrt(math.max(0, radius * radius - dy * dy))
-		end
-		strip:ClearAllPoints()
-		strip:SetSize(halfWidth * 2, height / ROUND_STRIPS + 0.15)
-		strip:SetPoint("CENTER", region, "CENTER", 0, y)
-		strip:SetTexture(SOLID_BG)
-		strip:SetVertexColor(r, g, b, 1)
-		strip:SetAlpha(1)
-		strip:Show()
-	end
-	region._suiRoundUnderlayW = width
-	region._suiRoundUnderlayH = height
-	region._suiRoundUnderlayRadius = radius
-end
-
-local function HideBarUnderlays()
-	for i = 1, (MAX_ARENA_ENEMIES or 5) do
-		local frame = _G["ArenaEnemyFrame" .. i]
-		if frame then
-			if frame.healthbar and frame.healthbar._suiBarUnderlay then
-				frame.healthbar._suiBarUnderlay:Hide()
-			end
-			if frame.manabar and frame.manabar._suiBarUnderlay then
-				frame.manabar._suiBarUnderlay:Hide()
-			end
-			local portrait = GetArenaClassPortrait(frame)
-			HideRoundedUnderlay(portrait)
-			-- Drop leftover full-circle strips from the previous attempt.
-			if portrait and portrait._suiCircleUnderlay then
-				for i = 1, #portrait._suiCircleUnderlay do
-					portrait._suiCircleUnderlay[i]:Hide()
-				end
-			end
-			if frame._suiUnderlayHolder then frame._suiUnderlayHolder:Hide() end
-		end
-	end
-end
-
 local classicFontOriginals = setmetatable({}, { __mode = "k" })
 function module:UpdateClassicFontSize(forceOff)
     local db = GetDB()
@@ -2163,7 +2077,6 @@ function module:UpdateArenaAppearance()
 	local db = GetDB()
 	if not db or not db.enabled then
 		self:UpdateClassicFontSize(true)
-		HideBarUnderlays()
 		self:UpdateArenaCombatIndicators()
 		self:UpdateClassicSpecVisuals()
 		return
@@ -2172,13 +2085,11 @@ function module:UpdateArenaAppearance()
 		and (db.testMode or 0) > 0 and select(2, IsInInstance()) ~= "arena"
 	local inArena = select(2, IsInInstance()) == "arena"
 	if not testing and not inArena then
-		HideBarUnderlays()
 		self:UpdateArenaCombatIndicators()
 		self:UpdateClassicSpecVisuals()
 		return
 	end
 	self:UpdateClassicFontSize()
-	HideBarUnderlays()
 	for i = 1, (MAX_ARENA_ENEMIES or 5) do
 		local frame = _G["ArenaEnemyFrame" .. i]
 		if frame then
@@ -2196,7 +2107,7 @@ function module:UpdateArenaAppearance()
 			local effectiveAlpha = frame:GetAlpha()
 			local abilities = SarychUI.extensions and SarychUI.extensions.party_abilities
 			if abilities and abilities.SyncArenaFrameAppearance then
-				abilities:SyncArenaFrameAppearance(frame, effectiveAlpha, dead or not frame:IsVisible())
+				abilities:SyncArenaFrameAppearance(frame, effectiveAlpha, not frame:IsVisible())
 			end
 			if testing then
 				local castbar = arenaTestCastbars[i]
@@ -2204,14 +2115,14 @@ function module:UpdateArenaAppearance()
 				elseif castbar then castbar:SetAlpha(dead and 0 or effectiveAlpha) end
 				for _, suffix in ipairs({ "Trinket1", "Racial" }) do
 					local icon = _G["SarychUIArenaTestTrinket" .. i .. suffix]
-					if range then range:ApplyLinkedAlpha(frame, icon, dead and 0 or 1)
-					elseif icon then icon:SetAlpha(dead and 0 or effectiveAlpha) end
+					if range then range:ApplyLinkedAlpha(frame, icon, 1)
+					elseif icon then icon:SetAlpha(effectiveAlpha) end
 				end
 			else
 				for _, suffix in ipairs(trinketSuffixes) do
 					local icon = self.Trinkets[unit .. suffix]
-					if range then range:ApplyLinkedAlpha(frame, icon, dead and 0 or 1)
-					elseif icon then icon:SetAlpha(dead and 0 or effectiveAlpha) end
+					if range then range:ApplyLinkedAlpha(frame, icon, 1)
+					elseif icon then icon:SetAlpha(effectiveAlpha) end
 				end
 			end
 			local cast = _G["ArenaEnemyFrame" .. i .. "CastingBar"]
@@ -2250,7 +2161,6 @@ end
 
 function module:ResetArenaAppearance()
 	if self.UpdateClassicCastShields then self:UpdateClassicCastShields(true) end
-	HideBarUnderlays()
 	wipe(arenaGUIDBySlot)
 	wipe(deadGUIDBySlot)
 	for i = 1, (MAX_ARENA_ENEMIES or 5) do
@@ -2666,7 +2576,7 @@ end
 
 local function UpdateAwesomePlates()
 	if not SarychUI.Compatibility:IsAwesomeWotlkEnabled() then return end
-	local plates = C_NamePlate.GetNamePlates()
+	local plates = SarychUI.NameplateProvider:GetNamePlates()
 	if not plates then return end
 	local replace = ArenaNameplatesOn() and select(2, IsInInstance()) == "arena"
 	for i = 1, #plates do
@@ -2693,7 +2603,7 @@ local function UpdateAwesomePlates()
 end
 
 local function ArenaPlateOnUpdate(_, elapsed)
-	if not ArenaNumbersOn() then
+	if not ArenaNumbersOn() or select(2, IsInInstance()) ~= "arena" then
 		return
 	end
 
@@ -2920,10 +2830,6 @@ function module:UpdateArenaNameplates()
 		if not arenaPlateFrame then
 			arenaPlateFrame = CreateFrame("Frame")
 			arenaPlateFrame:SetScript("OnUpdate", ArenaPlateOnUpdate)
-			arenaPlateFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-			arenaPlateFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-			arenaPlateFrame:RegisterEvent("ARENA_OPPONENT_UPDATE")
-			arenaPlateFrame:RegisterEvent("UNIT_NAME_UPDATE")
 			arenaPlateFrame:SetScript("OnEvent", function(_, event, unit)
 				-- Blizzard_ArenaUI can be load-on-demand, so its updater may not
 				-- exist yet during SarychUI's initial Enable call.
@@ -2934,12 +2840,18 @@ function module:UpdateArenaNameplates()
 				end
 				RefreshArenaNameMap()
 				if select(2, IsInInstance()) ~= "arena" then
+					arenaPlateFrame:Hide()
 					RestoreAllArenaPlates()
+				else
+					arenaPlateFrame:Show()
 				end
 				RefreshAllArenaNumberTargets()
 			end)
 		end
-		arenaPlateFrame:Show()
+		for _, event in ipairs({"PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ARENA_OPPONENT_UPDATE", "UNIT_NAME_UPDATE"}) do
+			arenaPlateFrame:RegisterEvent(event)
+		end
+		if select(2, IsInInstance()) == "arena" then arenaPlateFrame:Show() else arenaPlateFrame:Hide() end
 		arenaPlateChildCount = -1
 		if not ArenaNameplatesOn() then
 			RestoreAllArenaPlates()
@@ -2948,6 +2860,7 @@ function module:UpdateArenaNameplates()
 	else
 		if arenaPlateFrame then
 			arenaPlateFrame:Hide()
+			arenaPlateFrame:UnregisterAllEvents()
 		end
 		RestoreAllArenaPlates()
 		RefreshAllArenaNumberTargets()
@@ -2956,71 +2869,57 @@ function module:UpdateArenaNameplates()
 end
 
 --------------------------------------------------------------------
--- TAB remapping (RougeUI retab): arena/BG TAB -> enemy players, not pets/mobs
+-- TAB uses the same targeting actions as Blizzard's Key Bindings panel.
 --------------------------------------------------------------------
 local RETAB_KEY = "TAB"
-local RETAB_BUTTON_NAME = "SarychUITabber"
-local retabButton
 local retabFrame
 local retabModuleActive = false
 
 local function RetabOn()
-	if not retabModuleActive then return false end
-	local db = GetDB()
-	if not db or not db.enabled then return false end
-	return db.retab == 1 or db.retab == true
+    if not retabModuleActive then return false end
+    local db = GetDB()
+    if not db or not db.enabled then return false end
+    return db.retab == 1 or db.retab == true
 end
 
 local function ApplyRetab()
-	if InCombatLockdown() then
-		if retabFrame then
-			retabFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
-		end
-		return
-	end
-	if not retabButton then return end
-	local _, instanceType = IsInInstance()
-	if RetabOn() and (instanceType == "arena" or instanceType == "pvp") then
-		SetOverrideBindingClick(retabButton, true, RETAB_KEY, RETAB_BUTTON_NAME)
-	else
-		ClearOverrideBindings(retabButton)
-	end
+    if not retabFrame then return end
+    if InCombatLockdown() then
+        retabFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    retabFrame:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    -- Bindings may not be loaded during Enable (the current set can be 0).
+    -- Defer the mutation too, so a later retry can still detect and save it.
+    local bindingSet = GetCurrentBindingSet()
+    if bindingSet ~= 1 and bindingSet ~= 2 then
+        retabFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+        retabFrame:RegisterEvent("UPDATE_BINDINGS")
+        return
+    end
+    -- SetBinding/SaveBindings may emit UPDATE_BINDINGS synchronously.
+    retabFrame:UnregisterEvent("UPDATE_BINDINGS")
+    local command = RetabOn() and "TARGETNEARESTENEMYPLAYER" or "TARGETNEARESTENEMY"
+    if GetBindingAction(RETAB_KEY) == command then return end
+    if SetBinding(RETAB_KEY, command) then
+        SaveBindings(bindingSet)
+    end
 end
 
 function module:UpdateRetab()
-	if not retabFrame then
-		retabFrame = CreateFrame("Frame")
-		retabFrame:SetScript("OnEvent", function(self, event)
-			if event == "PLAYER_REGEN_ENABLED" then
-				self:UnregisterEvent("PLAYER_REGEN_ENABLED")
-			end
-			module:UpdateRetab()
-		end)
-	end
-	if InCombatLockdown() then
-		retabFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
-		return
-	end
-	if not retabButton then
-		retabButton = CreateFrame("Button", RETAB_BUTTON_NAME, nil, "SecureActionButtonTemplate")
-		retabButton:RegisterForClicks("AnyDown")
-		retabButton:SetAttribute("type", "macro")
-		if SecureHandlerWrapScript then
-			SecureHandlerWrapScript(retabButton, "OnClick", retabButton, [[
-				if down then
-					self:SetAttribute("macrotext","/targetenemyplayer\n/targetlasttarget [noexists]")
-				end]])
-		end
-	end
-	if RetabOn() then
-		retabFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-		retabFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-		retabFrame:Show()
-	else
-		retabFrame:UnregisterEvent("PLAYER_ENTERING_WORLD")
-		retabFrame:UnregisterEvent("ZONE_CHANGED_NEW_AREA")
-	end
-	ApplyRetab()
+    if not retabFrame then
+        retabFrame = CreateFrame("Frame")
+        retabFrame:SetScript("OnEvent", function()
+            -- Read current settings when deferred work runs, not an old toggle value.
+            module:UpdateRetab()
+        end)
+    end
+    if RetabOn() then
+        retabFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    else
+        retabFrame:UnregisterEvent("PLAYER_ENTERING_WORLD")
+    end
+    ApplyRetab()
 end
 
 -- Apply position and scale based on DB and DragMode
@@ -3031,7 +2930,8 @@ function module:ApplySettings()
 	self:UpdateRetab()
 	local db = GetDB()
 	if not db or not db.enabled then return end
-	if db.frameType == "classic" then EnsureClassicTestTicker() end
+	if db.frameType == "classic" then EnsureClassicTestTicker()
+	elseif classicTestTicker then classicTestTicker:UnregisterAllEvents(); classicTestTicker:Hide() end
 	
 	-- Проверяем, не происходит ли сейчас drag или только что был drag - если да, не применяем позицию
 	-- Это предотвращает перезапись позиции во время drag и сразу после него
@@ -3265,6 +3165,7 @@ function module:Enable()
     local db = GetDB(); if not db or not db.enabled then return end
     if self:SyncArenaCVars() then return end
     if self.ArenaTimers then self.ArenaTimers:Refresh() end
+    self:ApplyTeamCountFilter()
     self:ApplyArenaPointer()
     self:ApplyPvpScoreboardClassNames()
 	arenaNumbersModuleActive = true
@@ -3394,6 +3295,7 @@ function module:Enable()
 end
 
 function module:Disable()
+    self:ApplyTeamCountFilter(true)
     if self.ArenaTimers then self.ArenaTimers:Disable() end
     self:UpdateClassicFontSize(true)
     self:DisableArenaPointer()
@@ -3401,6 +3303,7 @@ function module:Disable()
 	if self.Diminishings then self.Diminishings:Refresh() end
 	arenaNumbersModuleActive = false
 	self:HideArenaEnemyFrames()
+	if classicTestTicker then classicTestTicker:UnregisterAllEvents(); classicTestTicker:Hide() end
 	if self.ProcTrinkets then self.ProcTrinkets:Disable() end
 	self:HideArenaCombatIndicators()
 	self:HideClassicSpecVisuals()
@@ -3439,6 +3342,7 @@ function module:Disable()
 
 	if arenaPlateFrame then
 		arenaPlateFrame:Hide()
+		arenaPlateFrame:UnregisterAllEvents()
 	end
 	RestoreAllArenaPlates()
 	RefreshAllArenaNumberTargets()
@@ -3450,7 +3354,6 @@ function module:Disable()
 	retabModuleActive = false
 	if retabFrame then
 		retabFrame:UnregisterEvent("PLAYER_ENTERING_WORLD")
-		retabFrame:UnregisterEvent("ZONE_CHANGED_NEW_AREA")
 	end
 	ApplyRetab()
 end

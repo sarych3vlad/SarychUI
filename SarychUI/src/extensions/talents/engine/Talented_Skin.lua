@@ -1,15 +1,9 @@
---[[
-	Built-in skins for Talented (no ElvUI / ElvUI_AddOnSkins required).
-	Styles:
-	  ElvUI    — flat WHITE8X8 plate (mirrors ElvUI_AddOnSkins/talented.lua)
-	  SarychUI — Cooltip grain chrome matching SarychUI options window
-	Skipped if ElvUI_AddOnSkins is actively skinning Talented.
-]]
+-- SarychUI chrome for Talented, matching the options window.
+-- External AddOnSkins ownership is still respected to avoid conflicting hooks.
 
 local MEDIA = "Interface\\AddOns\\SarychUI\\media\\components\\extensions\\talents\\engine\\Media\\"
 local BLANK = [[Interface\BUTTONS\WHITE8X8]]
 local COOLTIP_BG = "Interface\\AddOns\\SarychUI\\media\\cooltip\\background"
-local TEX_CLOSE = MEDIA .. "Close.tga"
 local TEX_HIGHLIGHT = MEDIA .. "Highlight.tga"
 local TEX_MELLI = MEDIA .. "Melli.tga"
 -- Default WoW UI font (not ElvUI PT Sans Narrow)
@@ -17,7 +11,6 @@ local FONT_DEFAULT = "Fonts\\FRIZQT__.TTF"
 
 local L = LibStub and LibStub("AceLocale-3.0", true) and LibStub("AceLocale-3.0"):GetLocale("Talented")
 
-local TEX_COORDS = {0.08, 0.92, 0.08, 0.92}
 local FULL_TEX_COORDS = {0, 1, 0, 1}
 
 -- Runtime colors (filled by RefreshMedia for the active style)
@@ -28,13 +21,13 @@ local VALUE = {1, 0.82, 0}
 local TREE_HEADER_FILL = {0.12, 0.12, 0.12, 1}
 local TREE_FILL = {0.08, 0.08, 0.08, 1}
 
--- ElvUI-style defaults (restored when style = ElvUI)
-local ELVUI_BORDER = {0, 0, 0, 1}
-local ELVUI_BACKDROP = {0.1, 0.1, 0.1, 1}
-local ELVUI_BACKDROP_FADE = {0.06, 0.06, 0.06, 0.8}
-local ELVUI_VALUE = {1, 0.82, 0}
-local ELVUI_TREE_HEADER_FILL = {0.12, 0.12, 0.12, 1}
-local ELVUI_TREE_FILL = {0.08, 0.08, 0.08, 1}
+-- Fallback colors when the shared options theme is not available.
+local DEFAULT_BORDER = {0.20, 0.20, 0.20, 1}
+local DEFAULT_BACKDROP = {0.28, 0.28, 0.28, 1}
+local DEFAULT_BACKDROP_FADE = {0.34, 0.34, 0.34, 0.60}
+local DEFAULT_VALUE = {0.95, 0.78, 0.15, 1}
+local DEFAULT_TREE_HEADER_FILL = {0.28, 0.28, 0.28, 1}
+local DEFAULT_TREE_FILL = {0.32, 0.32, 0.32, 0.55}
 
 local COOLTIP_BD = {
 	bgFile = COOLTIP_BG,
@@ -69,15 +62,6 @@ local function ShouldSkip()
 		end
 	end
 	return false
-end
-
-local function GetSkinStyle()
-	local addons = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
-	local style = addons and addons.talents and addons.talents.skinStyle
-	if style == "ElvUI" then
-		return "ElvUI"
-	end
-	return "SarychUI"
 end
 
 local function CopyColor(dst, src, fallback)
@@ -178,64 +162,23 @@ local function RefreshMedia()
 	-- Keep 1px offsets like ElvUI when UIParent is already scaled; do not invent MULT.
 	MULT = 1
 
-	local style = GetSkinStyle()
-	if style == "SarychUI" then
-		local T = SarychUI and SarychUI.OptionsTheme
-		local c = T and T.colors
-		if c then
-			CopyColor(BORDER, c.border, ELVUI_BORDER)
-			CopyColor(BACKDROP, c.headerBg or c.buttonBg, ELVUI_BACKDROP)
-			CopyColor(BACKDROP_FADE, c.contentBg or c.panelBg or c.rootBg, ELVUI_BACKDROP_FADE)
-			CopyColor(VALUE, c.accent or c.title, ELVUI_VALUE)
-			CopyColor(TREE_HEADER_FILL, c.headerBg or c.navBg, ELVUI_TREE_HEADER_FILL)
-			CopyColor(TREE_FILL, c.panelBg or c.contentBg, ELVUI_TREE_FILL)
-		else
-			-- Theme not ready yet — Cooltip-like fallbacks matching options_theme.lua
-			CopyColor(BORDER, {0.20, 0.20, 0.20, 1})
-			CopyColor(BACKDROP, {0.28, 0.28, 0.28, 1})
-			CopyColor(BACKDROP_FADE, {0.34, 0.34, 0.34, 0.60})
-			CopyColor(VALUE, {0.95, 0.78, 0.15, 1})
-			CopyColor(TREE_HEADER_FILL, {0.28, 0.28, 0.28, 1})
-			CopyColor(TREE_FILL, {0.32, 0.32, 0.32, 0.55})
-		end
-		return
-	end
-
-	-- ElvUI style (default)
-	CopyColor(BORDER, ELVUI_BORDER)
-	CopyColor(BACKDROP, ELVUI_BACKDROP)
-	CopyColor(BACKDROP_FADE, ELVUI_BACKDROP_FADE)
-	CopyColor(VALUE, ELVUI_VALUE)
-	CopyColor(TREE_HEADER_FILL, ELVUI_TREE_HEADER_FILL)
-	CopyColor(TREE_FILL, ELVUI_TREE_FILL)
-
-	local E = GetElvUI()
-	if E then
-		-- Keep FrizQT; do not adopt ElvUI normFont / PT Sans Narrow
-		if E.mult then
-			MULT = E.mult
-		end
-		if E.media and E.media.bordercolor then
-			BORDER[1], BORDER[2], BORDER[3] = E.media.bordercolor[1] or 0, E.media.bordercolor[2] or 0, E.media.bordercolor[3] or 0
-			BORDER[4] = 1
-		end
-		if E.media and E.media.backdropcolor then
-			BACKDROP[1], BACKDROP[2], BACKDROP[3] = E.media.backdropcolor[1] or 0.1, E.media.backdropcolor[2] or 0.1, E.media.backdropcolor[3] or 0.1
-			BACKDROP[4] = 1
-		end
-		if E.media and E.media.backdropfadecolor then
-			BACKDROP_FADE[1] = E.media.backdropfadecolor[1] or 0.06
-			BACKDROP_FADE[2] = E.media.backdropfadecolor[2] or 0.06
-			BACKDROP_FADE[3] = E.media.backdropfadecolor[3] or 0.06
-			BACKDROP_FADE[4] = E.media.backdropfadecolor[4] or 0.8
-		end
-		if E.media and E.media.rgbvaluecolor then
-			VALUE[1], VALUE[2], VALUE[3] = E.media.rgbvaluecolor[1], E.media.rgbvaluecolor[2], E.media.rgbvaluecolor[3]
-			VALUE[4] = 1
-		end
-		if E.TexCoords then
-			TEX_COORDS[1], TEX_COORDS[2], TEX_COORDS[3], TEX_COORDS[4] = unpack(E.TexCoords)
-		end
+	local T = SarychUI and SarychUI.OptionsTheme
+	local c = T and T.colors
+	if c then
+		CopyColor(BORDER, c.border, DEFAULT_BORDER)
+		CopyColor(BACKDROP, c.headerBg or c.buttonBg, DEFAULT_BACKDROP)
+		CopyColor(BACKDROP_FADE, c.contentBg or c.panelBg or c.rootBg, DEFAULT_BACKDROP_FADE)
+		CopyColor(VALUE, c.accent or c.title, DEFAULT_VALUE)
+		CopyColor(TREE_HEADER_FILL, c.headerBg or c.navBg, DEFAULT_TREE_HEADER_FILL)
+		CopyColor(TREE_FILL, c.panelBg or c.contentBg, DEFAULT_TREE_FILL)
+	else
+		-- Theme not ready yet — Cooltip-like fallbacks matching options_theme.lua
+		CopyColor(BORDER, {0.20, 0.20, 0.20, 1})
+		CopyColor(BACKDROP, {0.28, 0.28, 0.28, 1})
+		CopyColor(BACKDROP_FADE, {0.34, 0.34, 0.34, 0.60})
+		CopyColor(VALUE, {0.95, 0.78, 0.15, 1})
+		CopyColor(TREE_HEADER_FILL, {0.28, 0.28, 0.28, 1})
+		CopyColor(TREE_FILL, {0.32, 0.32, 0.32, 0.55})
 	end
 end
 
@@ -248,14 +191,12 @@ local function Scale(x)
 	return v
 end
 
-local function RawSetFont(fs, font, fontSize, fontStyle)
+local function SetChromeFont(fs, font, fontSize, fontStyle)
 	if not fs then return end
-	local mt = getmetatable(fs)
-	local idx = mt and mt.__index
-	local setFont = (type(idx) == "table" and idx.SetFont) or fs.SetFont
+	local setFont = fs.SetFont
 	if type(setFont) ~= "function" then return end
-	local ok = pcall(setFont, fs, font, fontSize, fontStyle)
-	if not ok then
+	local ok, applied = pcall(setFont, fs, font, fontSize, fontStyle)
+	if not ok or applied == false then
 		pcall(setFont, fs, "Fonts\\FRIZQT__.TTF", fontSize or FONT_SIZE or 10, fontStyle or "")
 	end
 end
@@ -267,7 +208,7 @@ local function FontTemplate(fs, font, fontSize, fontStyle)
 	if fontStyle == nil then fontStyle = FONT_STYLE end
 	if type(fontSize) ~= "number" or fontSize < 1 then fontSize = FONT_SIZE or 10 end
 
-	RawSetFont(fs, font, fontSize, fontStyle)
+	SetChromeFont(fs, font, fontSize, fontStyle)
 	-- Match ElvUI Toolkit FontTemplate: shadow only when no outline
 	if fontStyle == "NONE" or fontStyle == "" or not fontStyle then
 		local s = (MULT and MULT > 0) and MULT or 1
@@ -334,23 +275,10 @@ local function SetTemplate(frame, template)
 		br, bg, bb, ba = unpack(BACKDROP_FADE)
 	end
 
-	if GetSkinStyle() == "SarychUI" then
-		-- Cooltip grain chrome (same as SarychUI options window)
-		local T = SarychUI and SarychUI.OptionsTheme
-		local bd = (T and T.Backdrop and T:Backdrop()) or COOLTIP_BD
-		frame:SetBackdrop(bd)
-	else
-		local edge = Scale(1)
-		if not edge or edge < 1 then edge = 1 end
-		frame:SetBackdrop({
-			bgFile = BLANK,
-			edgeFile = BLANK,
-			tile = false,
-			tileSize = 0,
-			edgeSize = edge,
-			insets = {left = 0, right = 0, top = 0, bottom = 0},
-		})
-	end
+	-- Cooltip grain chrome (same as SarychUI options window)
+	local T = SarychUI and SarychUI.OptionsTheme
+	local bd = (T and T.Backdrop and T:Backdrop()) or COOLTIP_BD
+	frame:SetBackdrop(bd)
 	frame:SetBackdropColor(br, bg, bb, ba or 1)
 	frame:SetBackdropBorderColor(er, eg, eb, ea or 1)
 end
@@ -420,7 +348,7 @@ local function ApplyThemeFlat(frame, bgKey, borderKey)
 end
 
 local function SetModifiedBackdrop(self)
-	if GetSkinStyle() == "SarychUI" and ApplyThemeFlat(self, "buttonHover", "accent") then
+	if ApplyThemeFlat(self, "buttonHover", "accent") then
 		return
 	end
 	if self.GetBackdropBorderColor then
@@ -429,7 +357,7 @@ local function SetModifiedBackdrop(self)
 end
 
 local function SetOriginalBackdrop(self)
-	if GetSkinStyle() == "SarychUI" and ApplyThemeFlat(self, "buttonBg", "borderSoft") then
+	if ApplyThemeFlat(self, "buttonBg", "borderSoft") then
 		return
 	end
 	if self.GetBackdropBorderColor then
@@ -449,11 +377,7 @@ local function HandleButton(button)
 	if button.SetPushedTexture then button:SetPushedTexture("") end
 	if button.SetDisabledTexture then button:SetDisabledTexture("") end
 
-	if GetSkinStyle() == "SarychUI" then
-		ApplyThemeFlat(button, "buttonBg", "borderSoft")
-	else
-		SetTemplate(button, "Default")
-	end
+	ApplyThemeFlat(button, "buttonBg", "borderSoft")
 	button:HookScript("OnEnter", SetModifiedBackdrop)
 	button:HookScript("OnLeave", SetOriginalBackdrop)
 
@@ -467,7 +391,6 @@ end
 local function StyleDropdownTrigger(button)
 	if not button then return end
 	HandleButton(button)
-	if GetSkinStyle() ~= "SarychUI" then return end
 
 	if not button.talentedDropArrow then
 		local T = GetTheme()
@@ -509,28 +432,6 @@ local function StyleButtonText(button)
 	if fs then FontTemplate(fs, nil, BUTTON_FONT_SIZE, "") end
 end
 
-local function HandleEditBox(frame)
-	if not frame or frame.backdrop then return end
-
-	if frame.DisableDrawLayer then
-		frame:DisableDrawLayer("BACKGROUND")
-	end
-
-	if frame.GetNumRegions then
-		for i = 1, frame:GetNumRegions() do
-			local region = select(i, frame:GetRegions())
-			if region and region.IsObjectType and region:IsObjectType("Texture") then
-				region:SetAlpha(0)
-			end
-		end
-	end
-
-	CreateBackdrop(frame, "Default")
-	if frame.backdrop then
-		frame.backdrop:SetFrameLevel(frame:GetFrameLevel())
-	end
-	FontTemplate(frame, nil, nil, "")
-end
 
 local function FixCheckBoxLayers(frame)
 	if not frame then return end
@@ -635,68 +536,19 @@ local function HandleCloseButton(f, point)
 	if f.SetHighlightTexture then f:SetHighlightTexture("") end
 	if f.SetDisabledTexture then f:SetDisabledTexture("") end
 
-	if GetSkinStyle() == "SarychUI" then
-		-- Same as options_window.lua: 22×22 Cooltip plate + FontString "X"
-		f:SetSize(18, 18)
-		f:SetHitRectInsets(0, 0, 0, 0)
-		ApplyThemeFlat(f, "buttonBg", "borderSoft")
-
-		if not f.talentedCloseX then
-			local T = GetTheme()
-			local font = (T and T.fonts and T.fonts.normal) or "GameFontHighlightSmall"
-			local x = f:CreateFontString(nil, "OVERLAY", font)
-			x:SetPoint("CENTER", 1, 0)
-			x:SetText("X")
-			if T and T.SetTextColor then
-				T:SetTextColor(x, "text")
-			else
-				x:SetTextColor(0.92, 0.92, 0.92, 1)
-			end
-			f.talentedCloseX = x
-		end
-
-		f:HookScript("OnEnter", function(btn)
-			ApplyThemeFlat(btn, "buttonHover", "accent")
-		end)
-		f:HookScript("OnLeave", function(btn)
-			ApplyThemeFlat(btn, "buttonBg", "borderSoft")
-		end)
-	else
-		if not f.Texture then
-			f.Texture = f:CreateTexture(nil, "OVERLAY")
-			f.Texture:SetPoint("CENTER")
-			f.Texture:SetTexture(TEX_CLOSE)
-			f.Texture:SetWidth(12)
-			f.Texture:SetHeight(12)
-			f:HookScript("OnEnter", function(btn)
-				if btn.Texture then btn.Texture:SetVertexColor(VALUE[1], VALUE[2], VALUE[3]) end
-			end)
-			f:HookScript("OnLeave", function(btn)
-				if btn.Texture then btn.Texture:SetVertexColor(1, 1, 1) end
-			end)
-			f:SetHitRectInsets(7, 6, 7, 6)
-		end
-	end
+	SarychUI.WindowChrome:ApplyCloseButton(f)
 
 	if point then
 		f:ClearAllPoints()
-		if GetSkinStyle() == "SarychUI" then
-			f:SetPoint("RIGHT", point, "RIGHT", -10, -1)
-		else
-			f:SetPoint("TOPRIGHT", point, "TOPRIGHT", 2, 3)
-		end
+		f:SetPoint("TOPRIGHT", point, "TOPRIGHT", 0, 0)
 	end
 	f.talentedSkinned = true
 end
 
--- ElvUI crops icon edges; SarychUI keeps full coords + default Quickslot chrome.
+-- Keep full icon coordinates and the default Quickslot chrome.
 local function ApplyIconTexCoords(tex)
 	if not tex or not tex.SetTexCoord then return end
-	if GetSkinStyle() == "SarychUI" then
-		tex:SetTexCoord(FULL_TEX_COORDS[1], FULL_TEX_COORDS[2], FULL_TEX_COORDS[3], FULL_TEX_COORDS[4])
-	else
-		tex:SetTexCoord(TEX_COORDS[1], TEX_COORDS[2], TEX_COORDS[3], TEX_COORDS[4])
-	end
+	tex:SetTexCoord(FULL_TEX_COORDS[1], FULL_TEX_COORDS[2], FULL_TEX_COORDS[3], FULL_TEX_COORDS[4])
 end
 
 local function CleanTalentButtonChrome(button)
@@ -853,11 +705,7 @@ local function ApplyTreeSolidBackground(tree)
 		fill = tree:CreateTexture(nil, "BACKGROUND")
 		tree.talentedSolidBg = fill
 	end
-	if GetSkinStyle() == "SarychUI" then
-		fill:SetTexture(COOLTIP_BG)
-	else
-		fill:SetTexture(BLANK)
-	end
+	fill:SetTexture(COOLTIP_BG)
 	fill:ClearAllPoints()
 	fill:SetAllPoints(tree)
 	fill:SetVertexColor(TREE_FILL[1], TREE_FILL[2], TREE_FILL[3], TREE_FILL[4])
@@ -1209,7 +1057,6 @@ local DF_HEADER = [[Interface\AddOns\SarychUI\media\textures\questtracker\QuestT
 local DF_TEX_W, DF_TEX_H = 1024, 512
 local DF_HDR = { l = 11, r = 571, t = 247, b = 317 }
 local DF_LINE = { l = 21, r = 656, t = 384, b = 395 }
-local DF_TITLE_BAR_H = 28
 
 local function IsDragonflightHeaderEnabled()
 	local addons = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
@@ -1218,10 +1065,7 @@ local function IsDragonflightHeaderEnabled()
 end
 
 local function GetTitleBarH()
-	if IsDragonflightHeaderEnabled() then
-		return DF_TITLE_BAR_H
-	end
-	return TITLE_BAR_H
+	return SarychUI.WindowChrome.titleHeight
 end
 
 local function SetDfSlice(tex, slice)
@@ -1396,18 +1240,10 @@ local function SyncEditModeButton(frame)
 	local label
 	if editing then
 		label = FinishEditLabel()
-		if GetSkinStyle() == "SarychUI" then
-			ApplyThemeFlat(btn, "buttonHover", "accent")
-		else
-			btn:SetBackdropBorderColor(VALUE[1], VALUE[2], VALUE[3], 1)
-		end
+		ApplyThemeFlat(btn, "buttonHover", "accent")
 	else
 		label = btn.talentedIdleText or Loc("Edit template", "Edit template")
-		if GetSkinStyle() == "SarychUI" then
-			ApplyThemeFlat(btn, "buttonBg", "borderSoft")
-		else
-			btn:SetBackdropBorderColor(BORDER[1], BORDER[2], BORDER[3], BORDER[4] or 1)
-		end
+		ApplyThemeFlat(btn, "buttonBg", "borderSoft")
 	end
 
 	btn:SetText(label)
@@ -1705,13 +1541,8 @@ local function LayoutMainChrome(frame, tabs)
 		frame.close.talentedHost = frame
 		frame.close:SetParent(titleBar)
 		frame.close:ClearAllPoints()
-		if GetSkinStyle() == "SarychUI" then
-			frame.close:SetSize(18, 18)
-			-- Match bags: DF header art hangs slightly under the bar.
-			frame.close:SetPoint("RIGHT", titleBar, "RIGHT", -10, -1)
-		else
-			frame.close:SetPoint("RIGHT", titleBar, "RIGHT", -4, -1)
-		end
+		SarychUI.WindowChrome:ApplyCloseButton(frame.close)
+		frame.close:SetPoint("TOPRIGHT", titleBar, "TOPRIGHT", 0, 0)
 		frame.close:SetFrameLevel(titleBar:GetFrameLevel() + 1)
 		frame.close.OnClick = function(self)
 			HideUIPanel(self.talentedHost or frame)
@@ -2913,7 +2744,7 @@ end
 ---------------------------------------------------------------------------
 -- Owned Talented menus (Actions / Templates / Lock).
 -- Private frames on UIParent — never touch shared DropDownList1/2.
--- Chrome: Cooltip (SarychUI) / SetTemplate (ElvUI). Hover: Blizzard gold HL.
+-- Cooltip chrome with Blizzard gold hover highlight.
 ---------------------------------------------------------------------------
 
 local MENU_ROW_H = 16
@@ -3000,14 +2831,12 @@ end
 
 local function ApplyPrivateMenuChrome(frame)
 	if not frame then return end
-	if GetSkinStyle() == "SarychUI" then
-		local T = GetTheme()
-		if T and T.ApplyFlat then
-			local menuBg = (T.colors and (T.colors.headerBg or T.colors.buttonBg)) or {0.28, 0.28, 0.28, 0.95}
-			local border = (T.colors and T.colors.accent) or VALUE
-			T:ApplyFlat(frame, menuBg, border)
-			return
-		end
+	local T = GetTheme()
+	if T and T.ApplyFlat then
+		local menuBg = (T.colors and (T.colors.headerBg or T.colors.buttonBg)) or {0.28, 0.28, 0.28, 0.95}
+		local border = (T.colors and T.colors.accent) or VALUE
+		T:ApplyFlat(frame, menuBg, border)
+		return
 	end
 	SetTemplate(frame, "Transparent")
 end

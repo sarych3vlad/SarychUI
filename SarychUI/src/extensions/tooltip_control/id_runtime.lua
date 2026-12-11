@@ -447,12 +447,24 @@ end
 
 -- Achievement Frame Tooltips
 local f = CreateFrame("frame")
-f:RegisterEvent("ADDON_LOADED")
-f:SetScript("OnEvent", function(_, _, what)
-	if what == "Blizzard_AchievementUI" then
-		for i,button in ipairs(AchievementFrameAchievementsContainer.buttons) do
+local achievementButtonsHooked, achievementCriteriaHooked = {}, {}
+local achievementCriteriaInstalled = false
+local function HideAchievementTooltip()
+	-- Do not hide another tooltip when this feature is disabled or has no context.
+	local ctx = SarychUI_IDTip_LastTooltip
+	if ctx.tooltip == GameTooltip and ctx.type == "achievement" then
+		GameTooltip:Hide()
+	end
+end
+
+local function InstallAchievementTooltips()
+	local container = AchievementFrameAchievementsContainer
+	if not container or type(container.buttons) ~= "table"
+		or type(AchievementButton_GetCriteria) ~= "function" then return false end
+	for _, button in ipairs(container.buttons) do
+		if not achievementButtonsHooked[button] then
 			button:HookScript("OnEnter", function()
-			if not IsEnabled() then return end
+			if not IsEnabled() or not button.id then return end
 			GameTooltip:SetOwner(button, "ANCHOR_NONE")
 			GameTooltip:SetPoint("TOPLEFT", button, "TOPRIGHT", 0, 0)
 			SaveContext(GameTooltip, "achievement", button.id, types.achievement, function()
@@ -462,14 +474,17 @@ f:SetScript("OnEvent", function(_, _, what)
 			addLine(GameTooltip, button.id, types.achievement, "achievement")
 			GameTooltip:Show()
 		end)
-			button:HookScript("OnLeave", function()
-			GameTooltip:Hide()
-		end)
-		
-		      local hooked = {}
+			button:HookScript("OnLeave", HideAchievementTooltip)
+			achievementButtonsHooked[button] = true
+		end
+	end
+	-- One global hook, shared by every achievement button and pooled criterion.
+	-- Installing it inside the button loop multiplied both dispatch and tooltip work.
+	if not achievementCriteriaInstalled then
       hooksecurefunc("AchievementButton_GetCriteria", function(index, renderOffScreen)
+        if not IsEnabled() then return end
         local frame = _G["AchievementFrameCriteria" .. (renderOffScreen and "OffScreen" or "") .. index]
-        if frame and not hooked[frame] then
+        if frame and not achievementCriteriaHooked[frame] then
           frame:HookScript("OnEnter", function(self)
             if not IsEnabled() then return end
             local button = self:GetParent() and self:GetParent():GetParent()
@@ -487,15 +502,22 @@ f:SetScript("OnEvent", function(_, _, what)
               GameTooltip:Show()
             end
           end)
-          frame:HookScript("OnLeave", function()
-            GameTooltip:Hide()
-          end)
-          hooked[frame] = true
+          frame:HookScript("OnLeave", HideAchievementTooltip)
+          achievementCriteriaHooked[frame] = true
         end
       end)
-    end
+		achievementCriteriaInstalled = true
+	end
+    return true
+end
+f:RegisterEvent("ADDON_LOADED")
+f:SetScript("OnEvent", function(self, _, what)
+	if what == "Blizzard_AchievementUI" and InstallAchievementTooltips() then
+		self:UnregisterEvent("ADDON_LOADED")
 	end
 end)
+-- Also support the achievement UI having loaded before this runtime.
+if InstallAchievementTooltips() then f:UnregisterEvent("ADDON_LOADED") end
 
 -- Quests
 hooksecurefunc("SelectQuestLogEntry", function(self)
@@ -507,7 +529,6 @@ local index = GetQuestLogSelection()
 	if not link then return end
 
 	local id = tonumber(link:match(":(%d+):"))
-	local f = CreateFrame("frame")
 		GameTooltip:SetOwner(QuestLogScrollFrame, "ANCHOR_NONE");
 		GameTooltip:SetPoint("TOPLEFT", QuestLogScrollFrame, "TOPRIGHT", 0, 0)
 		SaveContext(GameTooltip, "quest", id, types.quest, function()
@@ -516,9 +537,6 @@ local index = GetQuestLogSelection()
 		end)
 		addLine(GameTooltip, id, types.quest, "quest")
 		GameTooltip:Show()
-		f:HookScript("OnLeave", function()
-			GameTooltip:Hide()
-		end)
     end
 end)
 

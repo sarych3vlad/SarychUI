@@ -622,6 +622,32 @@ function Layout.EnsureContainerLayer(container, namePlate)
 	container:SetFrameLevel((unitFrame:GetFrameLevel() or 0) + 10)
 end
 
+-- Use the visible combo row as the base of the upper stack, not an additive
+-- offset from the old plate seat. Keep player -> center anchoring (no cycle):
+-- solve center's bottom so the player's bottom lands exactly above the combo.
+function Layout.AnchorCenterToCombo(container, namePlate)
+    local combo = SarychUI.ComboPointRow
+    local bar, gap
+    if combo and combo.GetAuraAnchor then bar, gap = combo.GetAuraAnchor(namePlate) end
+    if not container or not bar then return false end
+    local clearance = gap
+    local player = namePlate.playerFrame
+    if player and Layout.HasVisiblePlayerIcons(namePlate) then
+        local offsetY = _G.PlayerOffsetY or 0
+        if Layout.IsActive() then
+            local slot = Layout.GetSlotConfig(Layout.GetActiveLayoutProfile(), "player")
+            local _, y = Layout.CalculateOffset(container, slot, namePlate, "player", "centerContainer")
+            offsetY = y
+        end
+        -- Slightly tighter than the player-to-control gap, in the player's scale.
+        local playerScale = player:GetEffectiveScale()
+        clearance = (math.max(0, -offsetY) * .85 + player:GetHeight() - offsetY) * playerScale
+    end
+    container:ClearAllPoints()
+    container:SetPoint("BOTTOM", bar, "TOP", 0, clearance / container:GetEffectiveScale())
+    return true
+end
+
 function Layout.ApplySlotAnchor(container, namePlate, slotName, slotOverride)
 	if not container or not namePlate then return false end
 
@@ -663,6 +689,7 @@ function Layout.ApplySlotAnchor(container, namePlate, slotName, slotOverride)
 	Layout.EnsureContainerParent(container, parent)
 	Layout.EnsureContainerLayer(container, namePlate)
 	local x, y = Layout.CalculateOffset(anchor, slot, namePlate, slotName, anchorKey)
+    if slotName == "center" and Layout.AnchorCenterToCombo(container, namePlate) then return true end
 	if slotName == "center" and Layout.AnchorCenterToIcon(container, namePlate, x, y) then
 		return true
 	end
@@ -723,18 +750,24 @@ function Layout.UpdateElvUIAuraAnchor(namePlate, options)
 	if not profile then return end
 
 	local unitFrame = Layout.GetElvUIUnitFrame(namePlate)
+	-- Proportional anchors (including the player slot on centerContainer) need
+	-- the final responsive dimensions in this same pass, before SetPoint. An
+	-- early fallback paint still needs its size/scale before UnitFrame exists.
+	Layout.UpdatePlateResponsiveScale(namePlate, options)
 	if not unitFrame then return end
 	InstallHealthSizeSync(unitFrame)
 	InstallPlateLifecycleSync(namePlate, unitFrame)
 
 	local centerSlot = Layout.GetSlotConfig(profile, "center")
-	if options.hasVisiblePlayerIcons == false and centerSlot.noPlayerLift then
-		centerSlot = {}
-		for k, v in pairs(Layout.GetSlotConfig(profile, "center")) do
-			centerSlot[k] = v
-		end
-		centerSlot.offsetY = (centerSlot.offsetY or 0) - centerSlot.noPlayerLift
-	end
+	local extraLift = options.hasVisiblePlayerIcons
+        and SarychUI.Frameworks.AuraPlayerRowLift(_G.ICON_SIZE_PLAYER, _G.PLAYER_STANDARD_ICONS) or 0
+    local adjustment = options.hasVisiblePlayerIcons == false and -(centerSlot.noPlayerLift or 0) or extraLift
+    if adjustment ~= 0 then
+        local adjusted = {}
+        for k, v in pairs(centerSlot) do adjusted[k] = v end
+        adjusted.offsetY = (adjusted.offsetY or 0) + adjustment
+        centerSlot = adjusted
+    end
 
 	if namePlate.centerContainer then
 		if not Layout.ApplySlotAnchor(namePlate.centerContainer, namePlate, "center", centerSlot) then
@@ -762,8 +795,6 @@ function Layout.UpdateElvUIAuraAnchor(namePlate, options)
 			Layout.ApplySlotAnchor(namePlate.playerFrame, namePlate, "player")
 		end
 	end
-
-	Layout.UpdatePlateResponsiveScale(namePlate, options)
 end
 
 function Layout.ScheduleRefresh(namePlate)

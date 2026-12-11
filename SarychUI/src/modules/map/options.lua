@@ -21,7 +21,7 @@ local function RefreshNativeMap()
 end
 
 function module:GetOptions()
-    return {
+    local options = {
         type = "group",
         name = "ui.options_eb6028a6dc",
         desc = "ui.options_775b5d4be3",
@@ -59,6 +59,7 @@ function module:GetOptions()
             },
 			navigation = {
 				type = "group", name = "ui.map_navigation", order = 10, inline = true,
+				suiTitleAccent = true,
 				args = {
 					panButton = {
 						type = "select",
@@ -103,7 +104,7 @@ function module:GetOptions()
 					},
 					zoneInfo = {
 						type = "toggle",
-						name = L and (L["Map Zone Info"] or SarychUI:T("ui.options_3de165fe79")) or SarychUI:T("ui.options_3de165fe79"),
+						name = "ui.map_zone_tooltip_enable",
 						desc = L and (L["Map Zone Info Desc"] or SarychUI:T("ui.options_47bebc6a4b")) or SarychUI:T("ui.options_47bebc6a4b"),
 						order = 3,
 						width = "full",
@@ -121,7 +122,7 @@ function module:GetOptions()
 				},
 			},
 			appearance = {
-				type = "group", name = "ui.appearance_c407960b", order = 20, inline = true,
+				type = "group", name = "ui.map_behavior", order = 20, inline = true,
 				args = {
 					fadeOnMove = {
 						type = "toggle",
@@ -221,4 +222,85 @@ function module:GetOptions()
 			},
         },
     }
+    local navigation = options.args.navigation
+    local controls = navigation.args
+    navigation.type, navigation.inline, navigation.args = "header", nil, nil
+    options.args.panning = {
+        type = "group", name = "ui.map_panning", inline = true, order = 11,
+        args = { panButton = controls.panButton, panSpeed = controls.panSpeed },
+    }
+    options.args.zoneTooltip = {
+        type = "group", name = "ui.map_zone_tooltip", inline = true, order = 12,
+        args = { description = { type = "description", name = controls.zoneInfo.desc, order = 1 } },
+    }
+    options.childGroups = "tree"
+    options.suiTwoPane, options.suiTitleAccent, options.suiShowEnabledState = true, true, true
+    options.suiListSort = "order"
+    for order, entry in ipairs({
+        {"panning", "panningEnabled"}, {"zoneTooltip", "zoneInfo"},
+        {"appearance", "behaviorEnabled"}, {"fog", "revealFog"},
+    }) do
+        local key, flag = entry[1], entry[2]
+        local body = options.args[key]
+        local title = body.name
+        body.name, body.order = "", 1
+        local enabled = {
+            type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+            get = function() local db = DB(); return not db or db[flag] ~= false end,
+            set = function(_, value)
+                local db = DB(); if not db then return end
+                db[flag] = value and true or false
+                if flag == "behaviorEnabled" and SarychUI.Maps and SarychUI.Maps.worldmap then
+                    SarychUI.Maps.worldmap:SetScale()
+                    SarychUI.Maps.worldmap:SetPosition()
+                end
+                RefreshNativeMap()
+                RefreshMapOptions()
+                if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+            end,
+        }
+        options.args[key] = {
+            type = "group", name = title, order = order + 10,
+            suiDetailTitleSuffix = key == "panning" and "|TInterface\\TUTORIALFRAME\\UI-TUTORIAL-FRAME:22:22:0:0:512:512:8:80:122:203|t" or nil,
+            suiBodyDisabled = function() return not enabled.get() end,
+            args = { enabled = enabled, settings = body },
+        }
+        if key == "zoneTooltip" then
+            options.args[key].suiPurpose = body.args.description.name
+            options.args[key].args.settings = nil
+        end
+    end
+    options.args.allies = {
+        type = "group", name = "ui.map.allies", order = 15,
+        args = {
+            style = {
+                type = "select", name = "ui.map.ally_style", order = 1, width = "full",
+                values = function()
+                    return {
+                        blizzard = "|cFFFFD700" .. SarychUI:T("ui.map.ally_blizzard") .. "|r",
+                        class = SarychUI:T("ui.map.ally_class"),
+                    }
+                end,
+                get = function() local db = DB(); return db and db.allyStyle == "blizzard" and "blizzard" or "class" end,
+                set = function(_, value)
+                    local db = DB(); if not db then return end
+                    db.allyStyle = value == "blizzard" and "blizzard" or "class"
+                    RefreshNativeMap()
+                    RefreshMapOptions()
+                end,
+            },
+            combatFlash = {
+                type = "toggle", name = "ui.map.ally_combat_flash", order = 2, width = "full",
+                desc = "ui.map.ally_combat_flash_desc",
+                hidden = function() local db = DB(); return db and db.allyStyle == "blizzard" end,
+                get = function() local db = DB(); return not db or db.allyCombatFlash ~= false end,
+                set = function(_, value)
+                    local db = DB(); if not db then return end
+                    db.allyCombatFlash = value and true or false
+                    RefreshNativeMap()
+                end,
+            },
+        },
+    }
+    return options
 end

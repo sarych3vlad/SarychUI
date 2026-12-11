@@ -2,6 +2,10 @@
 SnowfallKeyPressEnabled = false;
 
 -- Function to check if addon is enabled
+local function IsBindingUIOpen()
+	return KeyBindingFrame and KeyBindingFrame:IsShown()
+end
+
 local function IsEnabled()
 	if SnowfallKeyPressEnabled == false then
 		return false;
@@ -12,7 +16,7 @@ local function IsEnabled()
 	return SnowfallKeyPressEnabled == true;
 end
 
-local s=string.match;local C=string.gsub;local c=pairs;local n=ipairs;local m=_G;local r;local a;local l;local B=false;local u={};local F={{command="^ACTIONBUTTON(%d+)$",attributes={{"type","macro"},{"actionbutton","%1"}}},{command="^MULTIACTIONBAR1BUTTON(%d+)$",attributes={{"type","click"},{"clickbutton","MultiBarBottomLeftButton%1"}}},{command="^MULTIACTIONBAR2BUTTON(%d+)$",attributes={{"type","click"},{"clickbutton","MultiBarBottomRightButton%1"}}},{command="^MULTIACTIONBAR3BUTTON(%d+)$",attributes={{"type","click"},{"clickbutton","MultiBarRightButton%1"}}},{command="^MULTIACTIONBAR4BUTTON(%d+)$",attributes={{"type","click"},{"clickbutton","MultiBarLeftButton%1"}}},{command="^SHAPESHIFTBUTTON(%d+)$",attributes={{"type","click"},{"clickbutton","ShapeshiftButton%1"}}},{command="^BONUSACTIONBUTTON(%d+)$",attributes={{"type","click"},{"clickbutton","PetActionButton%1"}}},{command="^MULTICASTSUMMONBUTTON(%d+)$",attributes={{"type","click"},{"multicastsummon","%1"}}},{command="^MULTICASTRECALLBUTTON1$",attributes={{"type","click"},{"clickbutton","MultiCastRecallSpellButton"}}},{command="^CLICK (.+):([^:]+)$",attributes={{"type","click"},{"clickbutton","%1"}}},{command="^MACRO (.+)$",attributes={{"type","macro"},{"macro","%1"}}},{command="^SPELL (.+)$",attributes={{"type","spell"},{"spell","%1"}}},{command="^ITEM (.+)$",attributes={{"type","item"},{"item","%1"}}},};local d=true;local o=CreateFrame("Frame");local T={["actionbar"]=true,["action"]=true,["pet"]=true,["multispell"]=true,["spell"]=true,["item"]=true,["macro"]=true,["cancelaura"]=true,["stop"]=true,["target"]=true,["focus"]=true,["assist"]=true,["maintank"]=true,["mainassist"]=true};local f={"A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z","0","1","2","3","4","5","6","7","8","9","`","-","=","[","]","\\",";","'",".",",","/","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12","BACKSPACE","DELETE","DOWN","END","ENTER","ESCAPE","HOME","INSERT","LEFT","NUMLOCK","NUMPAD0","NUMPAD1","NUMPAD2","NUMPAD3","NUMPAD4","NUMPAD5","NUMPAD6","NUMPAD7","NUMPAD8","NUMPAD9","NUMPADDECIMAL","NUMPADDIVIDE","NUMPADMINUS","NUMPADMULTIPLY","NUMPADPLUS","PAGEDOWN","PAGEUP","PAUSE","RIGHT","SCROLLLOCK","SPACE","TAB","UP","BUTTON3","BUTTON4","BUTTON5",};local h={"ALT","CTRL","SHIFT",};local S={};local function i(e,o,t,n)local r=t[o];if(not r)then
+local s=string.match;local C=string.gsub;local c=pairs;local n=ipairs;local m=_G;local r;local a;local l;local B=false;local appliedRuntimeEnabled;local u={};local F={{command="^ACTIONBUTTON(%d+)$",attributes={{"type","macro"},{"actionbutton","%1"}}},{command="^MULTIACTIONBAR1BUTTON(%d+)$",attributes={{"type","click"},{"clickbutton","MultiBarBottomLeftButton%1"}}},{command="^MULTIACTIONBAR2BUTTON(%d+)$",attributes={{"type","click"},{"clickbutton","MultiBarBottomRightButton%1"}}},{command="^MULTIACTIONBAR3BUTTON(%d+)$",attributes={{"type","click"},{"clickbutton","MultiBarRightButton%1"}}},{command="^MULTIACTIONBAR4BUTTON(%d+)$",attributes={{"type","click"},{"clickbutton","MultiBarLeftButton%1"}}},{command="^SHAPESHIFTBUTTON(%d+)$",attributes={{"type","click"},{"clickbutton","ShapeshiftButton%1"}}},{command="^BONUSACTIONBUTTON(%d+)$",attributes={{"type","click"},{"clickbutton","PetActionButton%1"}}},{command="^MULTICASTSUMMONBUTTON(%d+)$",attributes={{"type","click"},{"multicastsummon","%1"}}},{command="^MULTICASTRECALLBUTTON1$",attributes={{"type","click"},{"clickbutton","MultiCastRecallSpellButton"}}},{command="^CLICK (.+):([^:]+)$",attributes={{"type","click"},{"clickbutton","%1"}}},{command="^MACRO (.+)$",attributes={{"type","macro"},{"macro","%1"}}},{command="^SPELL (.+)$",attributes={{"type","spell"},{"spell","%1"}}},{command="^ITEM (.+)$",attributes={{"type","item"},{"item","%1"}}},};local d=true;local o=CreateFrame("Frame");local T={["actionbar"]=true,["action"]=true,["pet"]=true,["multispell"]=true,["spell"]=true,["item"]=true,["macro"]=true,["cancelaura"]=true,["stop"]=true,["target"]=true,["focus"]=true,["assist"]=true,["maintank"]=true,["mainassist"]=true};local f={"A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z","0","1","2","3","4","5","6","7","8","9","`","-","=","[","]","\\",";","'",".",",","/","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12","BACKSPACE","DELETE","DOWN","END","ENTER","ESCAPE","HOME","INSERT","LEFT","NUMLOCK","NUMPAD0","NUMPAD1","NUMPAD2","NUMPAD3","NUMPAD4","NUMPAD5","NUMPAD6","NUMPAD7","NUMPAD8","NUMPAD9","NUMPADDECIMAL","NUMPADDIVIDE","NUMPADMINUS","NUMPADMULTIPLY","NUMPADPLUS","PAGEDOWN","PAGEUP","PAUSE","RIGHT","SCROLLLOCK","SPACE","TAB","UP","BUTTON3","BUTTON4","BUTTON5",};local h={"ALT","CTRL","SHIFT",};local S={};local function i(e,o,t,n)local r=t[o];if(not r)then
 table.insert(n,e);return;end
 local o=o+1;i(e,o,t,n);i(e..r.."-",o,t,n);end
 i("",1,h,S);local function i(n,o)local e,t;e=string.gsub(n,"^.*%-(.+)","%1",1);t=string.gsub(o,"^.*%-(.+)","%1",1);if(e<t)then
@@ -145,21 +149,28 @@ end
 function l()if(InCombatLockdown())then
 o:RegisterEvent("PLAYER_REGEN_ENABLED");return;end
 o:UnregisterEvent("PLAYER_REGEN_ENABLED");
-d=false;if(not IsEnabled() or not SnowfallKeyPressSV.enable)then
-o:UnregisterEvent("UPDATE_BINDINGS");ClearOverrideBindings(o);for t,o in c(u)do
+d=false;if(not IsEnabled() or not SnowfallKeyPressSV.enable or IsBindingUIOpen())then
+-- Keep listening while the editor is open: edits must not reinstate proxies.
+if(not IsEnabled() or not SnowfallKeyPressSV.enable)then o:UnregisterEvent("UPDATE_BINDINGS");end
+ClearOverrideBindings(o);for t,o in c(u)do
 for n,e in n(o.normals)do
 SetOverrideBinding(e.owner,false,t,e.command);end
 for n,e in n(o.prioritys)do
 SetOverrideBinding(e.owner,true,t,e.command);end
 end
-d=true;B=true;return;end
+d=true;B=true;appliedRuntimeEnabled=false;return;end
 boundKeyColor=not boundKeyColor;local r,e;for t in c(a)do
-r=GetBindingAction(t);if(r)then
+r=GetBindingAction(t);if(r and r~="")then
 e=u[t];if(not e)then
 e={normals={},prioritys={}};u[t]=e;end
-e.color=boundKeyColor;e.command=r;S(o,false,t,r,e);if(e.override)then
+e.color=boundKeyColor;
+-- Keep existing secure proxies when the binding has not changed. A re-enable
+-- must still restore overrides cleared by the disabled runtime.
+if(B or e.command~=r or not e.override)then
+e.command=r;S(o,false,t,r,e);if(e.override)then
 for n,e in n(e.normals)do
 SetOverrideBinding(e.owner,false,t,e.override);end
+end
 end
 end
 end
@@ -183,7 +194,7 @@ S(e.owner,true,t,e.command,e);end
 end
 end
 end
-d=true;end
+d=true;appliedRuntimeEnabled=true;end
 local function T(t,e)local n;for n,o in c(e.normals)do
 if(o.owner==t)then
 return table.remove(e.normals,n);end
@@ -203,7 +214,7 @@ if(not r)then
 local e=T(o,e);if(e)then
 f(e.button);end
 return;end
-local t=T(o,e)or{owner=o};t.command=r;t.override=nil;if(a[n]and IsEnabled() and SnowfallKeyPressSV.enable)then
+local t=T(o,e)or{owner=o};t.command=r;t.override=nil;if(a[n]and IsEnabled() and SnowfallKeyPressSV.enable and not IsBindingUIOpen())then
 if(InCombatLockdown())then
 B=true;else
 d=false;S(o,l,n,r,t);d=true;end
@@ -250,24 +261,44 @@ o:UnregisterAllEvents();o:SetScript("OnEvent",l);if(IsEnabled())then
 o:RegisterEvent("UPDATE_BINDINGS");end
 end
 function SnowfallKeyPress_ApplyEmbeddedRuntime(enable)
-	SnowfallKeyPressEnabled = enable and true or false
+	enable = enable and true or false
+	SnowfallKeyPressEnabled = enable
 	t()
+	if not SnowfallKeyPressSV then return false end
+	SnowfallKeyPressSV.enable = enable
 	if enable then
-		if SnowfallKeyPressSV then
-			SnowfallKeyPressSV.enable = true
-		end
 		o:RegisterEvent("UPDATE_BINDINGS")
-		if SnowfallKeyPressSV then
-			l()
-		end
 	else
-		if SnowfallKeyPressSV then
-			SnowfallKeyPressSV.enable = false
-		end
 		o:UnregisterEvent("UPDATE_BINDINGS")
-		if SnowfallKeyPressSV then
-			l()
-		end
 	end
+	-- Initialize and Enable share this entry point. Only a successful apply
+	-- satisfies the state; combat-deferred changes must still reach l().
+	if appliedRuntimeEnabled == enable then return false end
+	l()
+	return true
 end
 o:SetScript("OnEvent",t);o:RegisterEvent("ADDON_LOADED");
+
+-- Blizzard_BindingUI is load-on-demand. Its conflict warning must see native
+-- commands instead of our transient CLICK proxies. Pause only the runtime;
+-- closing the window rebuilds from the current (saved or cancelled) bindings.
+local function InstallBindingUIHooks()
+	if not KeyBindingFrame then return false end
+	local function RefreshBindingRuntime()
+		if r and a then l() end
+	end
+	KeyBindingFrame:HookScript("OnShow", RefreshBindingRuntime)
+	KeyBindingFrame:HookScript("OnHide", RefreshBindingRuntime)
+	if IsBindingUIOpen() then RefreshBindingRuntime() end
+	return true
+end
+if not InstallBindingUIHooks() then
+	local loader = CreateFrame("Frame")
+	loader:RegisterEvent("ADDON_LOADED")
+	loader:SetScript("OnEvent", function(self, _, addon)
+		if addon == "Blizzard_BindingUI" and InstallBindingUIHooks() then
+			self:UnregisterEvent("ADDON_LOADED")
+			self:SetScript("OnEvent", nil)
+		end
+	end)
+end

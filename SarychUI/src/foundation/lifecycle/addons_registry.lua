@@ -5,7 +5,6 @@ local format = string.format
 local tinsert, tremove = table.insert, table.remove
 local pairs, ipairs = pairs, ipairs
 
-local ADDON_NAME = "SarychUI"
 
 -- AddOn registry
 SarychUI.addons = SarychUI.addons or {}

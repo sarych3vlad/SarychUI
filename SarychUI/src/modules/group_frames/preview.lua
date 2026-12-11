@@ -9,7 +9,7 @@ local samples = {
     { SarychUI:T("ui.options_047fc6fcde"), "ROGUE", "ENERGY" }, { SarychUI:T("ui.options_a7c3a865fc"), "SHAMAN", "MANA" },
     { SarychUI:T("ui.options_c690f9f1ef"), "HUNTER", "MANA" }, { SarychUI:T("ui.options_a0ec787cf6"), "WARLOCK", "MANA" },
     { SarychUI:T("ui.options_41ef8737e1"), "DEATHKNIGHT", "RUNIC_POWER" },
-    { SarychUI:T("ui.options_73b4a59c4e"), "PRIEST", "MANA" },
+    { SarychUI:T("ui.options_73b4a59c4e"), "PRIEST", "MANA", "NightElf" },
 }
 local sampleRoles = { "TANK", "HEALER", "DAMAGER", "HEALER", "DAMAGER",
     "HEALER", "DAMAGER", "DAMAGER", "TANK", "HEALER" }
@@ -21,22 +21,26 @@ local function RandomizeTestSamples(count)
     local bag = {}
     for index = 2, count do
         if #bag == 0 then
-            for sampleIndex = 1, #samples do bag[sampleIndex] = sampleIndex end
+            for sampleIndex = 1, #samples do
+                -- Slot two demonstrates a Night Elf priest. Reserve that class
+                -- in the first bag so the remaining samples stay nonduplicated.
+                if index ~= 2 or sampleIndex ~= 10 then bag[#bag + 1] = sampleIndex end
+            end
             for i = #bag, 2, -1 do
                 local j = math.random(i)
                 bag[i], bag[j] = bag[j], bag[i]
             end
         end
-        testSamples[index] = table.remove(bag)
+        testSamples[index] = index == 2 and 10 or table.remove(bag)
     end
 end
 local function TestSample(index)
-    local sampleIndex = testSamples[index] or ((index - 2) % #samples) + 1
+    local sampleIndex = index == 2 and 10 or testSamples[index] or ((index - 2) % #samples) + 1
     return samples[sampleIndex], sampleRoles[sampleIndex]
 end
 
 local defaultPortraits = {
-    "Interface\\CharacterFrame\\TemporaryPortrait-Male-Human",
+    "Interface\\CharacterFrame\\TemporaryPortrait-Male-NightElf",
     "Interface\\CharacterFrame\\TemporaryPortrait-Male-NightElf",
     "Interface\\CharacterFrame\\TemporaryPortrait-Male-Human",
     "Interface\\CharacterFrame\\TemporaryPortrait-Male-Human",
@@ -75,7 +79,7 @@ function module:GetCooldownPreviewFrames(contexts)
             local key = index == 1 and UnitGUID("player") or "sui:group-test:" .. index
             result[key] = {
                 token = "player", class = index == 1 and select(2, UnitClass("player")) or sample[2],
-                race = index == 1 and select(2, UnitRace("player")) or "Human", test = index ~= 1, player = index == 1,
+                race = index == 1 and select(2, UnitRace("player")) or sample[4] or "Human", test = index ~= 1, player = index == 1,
                 frame = frame, kind = classic and "blizzard" or "compact",
             }
         end
@@ -149,6 +153,8 @@ end
 
 local function RefreshDefaultPartyLayers(frame)
     local enabled = SarychUI.UnitFrameLayers:IsEnabled()
+    local profile = GetActiveRaidProfile and GetActiveRaidProfile()
+    enabled = enabled and (not profile or GetRaidProfileOption(profile, "displayHealPrediction"))
     if enabled and not frame.myHealPredictionBar and UnitFrameLayers_AttachHealPrediction then
         UnitFrameLayers_AttachHealPrediction(frame, true, true)
     end
@@ -182,12 +188,20 @@ function module:ShowDefaultPartyPreview()
         end
     end
     local visible = math.min(4, math.max(1, (self.testCount or 2) - 1))
+    local spacing = SarychUI.db.profile.modules.group_frames.classicFrameSpacing or 12
+    local db = SarychUI.db.profile.modules.group_frames
+    host:SetScale(db.classicFrameScaleEnabled == false and 1 or db.classicFrameScale or 1)
+    host:SetHeight(visible * 53 + math.max(0,visible-1) * spacing)
     for index, frame in ipairs(self.defaultPartySamples) do
+        frame:ClearAllPoints()
+        frame:SetPoint("TOPLEFT",host,"TOPLEFT",0,-(index-1)*(53+spacing))
         SarychUI.Compat.Widgets.SetShown(frame, index <= visible)
         if index <= visible then
             local sample = TestSample(index + 1)
             frame.name:SetText(sample[1])
             local color = RAID_CLASS_COLORS and RAID_CLASS_COLORS[sample[2]]
+            local profile = GetActiveRaidProfile and GetActiveRaidProfile()
+            if profile and not GetRaidProfileOption(profile, "useClassColors") then color = nil end
             SarychUI.UnitFrameLayers:SetBarColor(frame, frame.healthBar,
                 color and color.r or 0, color and color.g or 0.85, color and color.b or 0)
             local power = PowerBarColor and PowerBarColor[sample[3]]
@@ -219,18 +233,26 @@ local roleOrder = { MAINTANK = 1, MAINASSIST = 2, TANK = 3,
 local function TestOrder(count, mode)
     local entries = {}
     for index = 1, count do
+        if CRF_GetFilterGroup(math.ceil(index / 5)) then
         if index == 1 then
-            entries[index] = { sourceIndex = index, player = true,
+            entries[#entries + 1] = { sourceIndex = index, player = true,
                 name = UnitName("player") or SarychUI:T("ui.player_f54f58cf"),
                 role = SarychUI.Compat.UnitGroupRoles and SarychUI.Compat.UnitGroupRoles("player") or "NONE" }
         else
             local sample, role = TestSample(index)
-            entries[index] = { sourceIndex = index, name = sample[1], role = role }
+            entries[#entries + 1] = { sourceIndex = index, name = sample[1], role = role }
+        end
         end
     end
     local db = SarychUI.db and SarychUI.db.profile.modules.group_frames
     local custom = db and db.sortOrder or "NONE"
-    if custom == "HIDE" or custom == "MINIMAL_TOP" then table.remove(entries, 1) end
+    if custom == "HIDE" or custom == "MINIMAL_TOP" then
+        if mode == "discrete" then
+            if entries[1] and entries[1].player then entries[1].hidden = true end
+        else
+            if entries[1] and entries[1].player then table.remove(entries, 1) end
+        end
+    end
     if mode == "discrete" then return entries end
     local profile = GetActiveRaidProfile and GetActiveRaidProfile()
     local sortBy = profile and GetRaidProfileOption(profile, "sortBy") or "group"
@@ -593,6 +615,10 @@ function module:LayoutTestFrames(container)
     local width = DefaultCompactUnitFrameSetupOptions.width or 72
     local height = DefaultCompactUnitFrameSetupOptions.height or 36
     local groupCount = math.ceil(count / 5)
+    local groupIds = {}
+    for id = 1, math.ceil((self.testCount or 0) / 5) do
+        if CRF_GetFilterGroup(id) then groupIds[#groupIds + 1] = id end
+    end
     FlowContainer_PauseUpdates(container)
     -- Reuse the original buttons. Only the visible members and the five
     -- members needed by the native group border are touched on each layout.
@@ -610,7 +636,10 @@ function module:LayoutTestFrames(container)
             frame = EnsureFlatFrame(pool, i, container)
         else frame = pool[i] end
 
-        if frame and i <= count then
+        if frame and i <= count and ordered[i].hidden then
+            DeactivateTestFrame(frame)
+            DefaultCompactUnitFrameSetup(frame)
+        elseif frame and i <= count then
             local entry = ordered[i]
             frame._suiTestIndex = entry.sourceIndex
             if frame._suiTestSourceIndex ~= entry.sourceIndex then
@@ -677,7 +706,7 @@ function module:LayoutTestFrames(container)
         FlowContainer_SetMaxPerLine(container, nil)
         for groupIndex = 1, groupCount do
             local group = self.testGroups[groupIndex]
-            group.title:SetFormattedText(GROUP_NUMBER, groupIndex)
+            group.title:SetFormattedText(GROUP_NUMBER, groupIds[groupIndex] or groupIndex)
             CompactRaidGroup_UpdateBorder(group)
             group:Show()
             FlowContainer_AddObject(container, group)
@@ -790,13 +819,26 @@ auraTicker:SetScript("OnUpdate", function(self, elapsed)
 end)
 auraTicker:Hide()
 
+function module:StopTestMode()
+    self.pendingTestCount, self.pendingTest = nil, nil
+    self:HideTest()
+end
+
 function module:HideTest()
-    if not self.testCount then return end
-    if InCombatLockdown() then self.pendingTestHide = true; return end
+    if not self.testCount and not self.pendingTestHide then return end
+    if InCombatLockdown() then
+        self.testCount = nil
+        self.pendingTestHide = true
+        auraTicker:Hide()
+        if self.testModeLabel then self.testModeLabel:Hide() end
+        return
+    end
+    self.pendingTestHide = nil
     self:HideDefaultPartyPreview()
     if self.HideMinimalPlayerHealth then self:HideMinimalPlayerHealth() end
     if self.testModeLabel then self.testModeLabel:Hide() end
     self.testCount = nil
+    if self.ApplyClassicCastbars then self:ApplyClassicCastbars() end
     self.testContainerShown = nil
     auraTicker:Hide()
     for _, frame in pairs(self.testFlatFrames or {}) do DeactivateTestFrame(frame) end
@@ -840,9 +882,12 @@ function module:RefreshTest()
         manager:Show()
         if SarychUI.Compat.RaidOptionsFrame_UpdatePartyFrames then SarychUI.Compat.RaidOptionsFrame_UpdatePartyFrames() end
         self:ShowDefaultPartyPreview()
+        if self.ApplyClassicParty then self:ApplyClassicParty() end
         if self.RefreshMinimalPlayerHealth then self:RefreshMinimalPlayerHealth() end
         ShowTestModeLabel(self.defaultPartyPreview)
         self:ApplyQuickControls()
+        CompactRaidFrameManager_UpdateOptionsFlowContainer(manager)
+        CompactRaidFrameManager_UpdateContainerLockVisibility(manager)
     RefreshCooldowns()
         return
     end
@@ -854,6 +899,7 @@ function module:RefreshTest()
     CompactRaidFrameManager_UpdateOptionsFlowContainer(manager)
     CompactRaidFrameManager_UpdateLabel(manager)
     CompactRaidFrameManager_UpdateHeaderInfo(manager)
+    CompactRaidFrameManager_UpdateFilterInfo(manager)
     CompactRaidFrameContainer_TryUpdate(manager.container)
     CompactRaidFrameManager_UpdateContainerVisibility()
     ShowTestModeLabel(manager.container)

@@ -7,7 +7,7 @@ A.records = {
     [53] = { nameplates = { ["priority"] = 2, ["type"] = "cast" } },
     [56] = { lossOfControl = 12 },
     [66] = { bigDebuffs = { ["type"] = "buffs_offensive" }, nameplates = { ["priority"] = 2, ["type"] = "buffs_offensive" } },
-    [71] = { bigDebuffs = { ["nounitFrames"] = true, ["type"] = "buffs_other" }, nameplates = { ["priority"] = 4, ["type"] = "buffs_other" } },
+    [71] = { bigDebuffs = { ["nounitFrames"] = true, ["type"] = "buffs_other" }, nameplates = { ["priority"] = 5, ["type"] = "buffs_other" } },
     [72] = { bigDebuffs = { ["duration"] = 6, ["type"] = "interrupts" }, nameplates = { ["priority"] = 1, ["type"] = "interrupts" } },
     [75] = { nameplates = { ["priority"] = 1, ["type"] = "cast" } },
     [101] = { lossOfControl = 12 },
@@ -73,8 +73,8 @@ A.records = {
     [2070] = { bigDebuffs = { ["parent"] = 51724 }, lossOfControl = 30 },
     [2094] = { bigDebuffs = { ["type"] = "cc" }, lossOfControl = 2, nameplates = { ["priority"] = 1, ["type"] = "cc" } },
     [2139] = { bigDebuffs = { ["duration"] = 8, ["type"] = "interrupts" }, nameplates = { ["priority"] = 1, ["type"] = "interrupts" } },
-    [2457] = { bigDebuffs = { ["nounitFrames"] = true, ["type"] = "buffs_other" }, nameplates = { ["priority"] = 2, ["type"] = "buffs_other" } },
-    [2458] = { bigDebuffs = { ["nounitFrames"] = true, ["type"] = "buffs_other" }, nameplates = { ["priority"] = 3, ["type"] = "buffs_other" } },
+    [2457] = { bigDebuffs = { ["nounitFrames"] = true, ["type"] = "buffs_other" }, nameplates = { ["priority"] = 5, ["type"] = "buffs_other" } },
+    [2458] = { bigDebuffs = { ["nounitFrames"] = true, ["type"] = "buffs_other" }, nameplates = { ["priority"] = 5, ["type"] = "buffs_other" } },
     [2565] = { bigDebuffs = { ["type"] = "buffs_defensive" }, nameplates = { ["priority"] = 5, ["type"] = "buffs_defensive" } },
     [2637] = { bigDebuffs = { ["parent"] = 18658 }, lossOfControl = 10, nameplates = { ["priority"] = 3, ["type"] = "cc" } },
     [2647] = { lossOfControl = 12 },
@@ -605,7 +605,9 @@ A.records = {
     [20019] = { lossOfControl = 4 },
     [20066] = { bigDebuffs = { ["type"] = "cc" }, lossOfControl = 14, nameplates = { ["priority"] = 3, ["type"] = "cc" } },
     [20170] = { bigDebuffs = { ["type"] = "cc" }, lossOfControl = 12, nameplates = { ["priority"] = 5, ["type"] = "cc" } },
-    [20184] = { bigDebuffs = { ["type"] = "snare" } },
+    [20184] = { bigDebuffs = { ["type"] = "snare" }, nameplates = { ["priority"] = 1, ["type"] = "other" } },
+    [20185] = { nameplates = { ["priority"] = 1, ["type"] = "other" } },
+    [20186] = { nameplates = { ["priority"] = 1, ["type"] = "other" } },
     [20230] = { bigDebuffs = { ["type"] = "buffs_defensive" }, nameplates = { ["highlight"] = 1, ["priority"] = 6, ["type"] = "buffs_defensive" } },
     [20253] = { bigDebuffs = { ["parent"] = 47995 }, lossOfControl = 12, nameplates = { ["priority"] = 5, ["type"] = "cc" } },
     [20271] = { nameplates = { ["priority"] = 3, ["type"] = "cast" } },
@@ -991,6 +993,7 @@ A.records = {
     [31718] = { lossOfControl = 12 },
     [31733] = { lossOfControl = 12 },
     [31755] = { lossOfControl = 12 },
+    [31803] = { nameplates = { ["highlight"] = 1, ["glowType"] = "border", ["highlightColor"] = "blue", ["priority"] = 1, ["type"] = "other" } },
     [31819] = { lossOfControl = 12 },
     [31821] = { bigDebuffs = { ["type"] = "buffs_defensive" }, nameplates = { ["priority"] = 3, ["type"] = "buffs_defensive" } },
     [31843] = { lossOfControl = 12 },
@@ -2486,4 +2489,67 @@ function A:CreateView(view)
         if record[view] ~= nil then result[id] = Copy(record[view]) end
     end
     return result
+end
+
+-- Nameplates expose one setting per ranked spell within each category. Keep the shared
+-- catalog intact: other aura consumers still need their explicit rank records.
+local nameplateRankCategories = {
+    cc=true, silence=true, interrupts=true, roots=true, snare=true,
+    disarm=true, immunities=true, buffs_defensive=true, buffs_offensive=true,
+    buffs_other=true, other=true,
+}
+function A:CreateNameplateView()
+    local data, aliases, groups = self:CreateView("nameplates"), {}, {}
+    for id, entry in pairs(data) do
+        if nameplateRankCategories[entry.type] then
+            local name, rank = GetSpellInfo(id)
+            if name then
+                local family, seen = id, {}
+                while not seen[family] do
+                    seen[family] = true
+                    local record = self.records[family]
+                    local parent = record and record.bigDebuffs and record.bigDebuffs.parent
+                    if not parent or not data[parent] or data[parent].type ~= entry.type
+                        or GetSpellInfo(parent) ~= name then break end
+                    family = parent
+                end
+                local category = groups[entry.type]
+                if not category then category = {}; groups[entry.type] = category end
+                local list = category[name] or {}
+                category[name] = list
+                list[#list+1] = {id=id, family=family, rank=tonumber((rank or ""):match("%d+"))}
+            end
+        end
+    end
+    for _, category in pairs(groups) do
+        for _, list in pairs(category) do
+            table.sort(list, function(a, b)
+                if (a.rank or 0) ~= (b.rank or 0) then return (a.rank or 0) > (b.rank or 0) end
+                if (a.id == a.family) ~= (b.id == b.family) then return a.id == a.family end
+                return a.id > b.id
+            end)
+            for index, entry in ipairs(list) do
+                for i=1,index-1 do
+                    local candidate = list[i]
+                    -- Equal names alone can also describe unrelated NPC effects.
+                    if (entry.rank and candidate.rank) or entry.family == candidate.family then
+                        aliases[entry.id] = aliases[candidate.id] or candidate.id
+                        data[entry.id] = nil
+                        break
+                    end
+                end
+            end
+        end
+    end
+    -- Also recognize catalog ranks absent from the original nameplate list,
+    -- so saved overrides or adding their ID cannot recreate duplicate rows.
+    for id, record in pairs(self.records) do
+        local parent = record.bigDebuffs and record.bigDebuffs.parent
+        local target = parent and (aliases[parent] or parent)
+        if not data[id] and not aliases[id] and target and data[target] and nameplateRankCategories[data[target].type] then
+            local name = GetSpellInfo(id)
+            if name and name == GetSpellInfo(target) then aliases[id] = target end
+        end
+    end
+    return data, aliases
 end

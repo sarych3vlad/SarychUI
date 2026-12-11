@@ -5,7 +5,6 @@ local format = string.format
 local tinsert, tremove = table.insert, table.remove
 local ipairs = ipairs
 
-local ADDON_NAME = "SarychUI"
 
 -- Register a new module
 function SarychUI:RegisterModule(name, moduleData)

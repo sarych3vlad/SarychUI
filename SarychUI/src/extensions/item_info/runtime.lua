@@ -5,8 +5,9 @@ local scheduler = SarychUI.UpdateScheduler
 local events = CreateFrame("Frame")
 local tips, hover, targetRequest = {}, nil, nil
 local inspectLabel, inspectBackground, personalLabel, personalBackground
-local ticking, lastInspect = false, -10
+local ticking = false
 local Tick, SyncTicker, AttachInspect
+local itemRefreshKey = {}
 
 local function Setting(key)
     return owner.running and owner:IsScoreEnabled() and owner.settings and owner.settings[key] == 1
@@ -86,13 +87,12 @@ local function RequestTarget(now)
     local request = targetRequest
     if not request or request.requests >= 2 or UnitGUID("target") ~= request.guid
         or UnitIsUnit("target", "player") or InspectVisible()
-        or (Examiner and Examiner:IsShown()) or InCombatLockdown()
-        or now - lastInspect < 2 then return end
+        or (Examiner and Examiner:IsShown()) or InCombatLockdown() then return end
     -- UnitPopup's INSPECT entry uses interaction distance 1 in native FrameXML.
     if not CanInspect("target") and not CheckInteractDistance("target", 1) then return end
-    request.requests = request.requests + 1
-    lastInspect = now
-    NotifyInspect("target")
+    if SarychUI.Inspection:Request("target", 2, request.guid) then
+        request.requests = request.requests + 1
+    end
 end
 
 local function BeginTargetRequest(background)
@@ -161,7 +161,7 @@ local function PaintLabel(label, unit, background)
     end
 end
 
-local function RefreshInspect()
+local function RefreshInspectBody()
     if not inspectLabel then return end
     if Setting("Inspect") then
         inspectLabel:Show()
@@ -173,10 +173,15 @@ local function RefreshInspect()
     else inspectBackground:Hide() end
 end
 
+local RefreshInspect = RefreshInspectBody
+
 local function RefreshPersonal()
     if not personalLabel then return end
     if owner.running and owner:IsScoreEnabled() then
         personalLabel:Show()
+        -- The character OnShow refreshes current equipment. Loading unrelated
+        -- item metadata must not repaint a hidden character window.
+        if PaperDollFrame and not PaperDollFrame:IsVisible() then return end
         PaintLabel(personalLabel, "player", personalBackground)
         local text = personalLabel:GetText()
         if text and text ~= "" then personalBackground:Show()
@@ -194,9 +199,7 @@ end
 function owner:CreateEquipmentStrip(parent)
     -- Shared gold strip for score badges and the source window header.
     local background = parent:CreateTexture(nil, "ARTWORK")
-    background:SetTexture([[Interface\AddOns\SarychUI\media\textures\questtracker\QuestTracker]])
-    background:SetTexCoord(19/1024, 581/1024, 326/512, 382/512)
-    background:SetAlpha(0.9)
+    SarychUI.WindowChrome:ApplyGoldStrip(background)
     return background
 end
 
@@ -250,9 +253,13 @@ AttachInspect = function()
     owner.inspectLabel = inspectLabel
     owner.inspectBackground = inspectBackground
     owner.inspectHost = host
-    InspectPaperDollFrame:HookScript("OnShow", function() RaiseInspectScore(); RefreshInspect(); SyncTicker() end)
+    local function InspectOnShowBody()
+        RaiseInspectScore(); RefreshInspect(); SyncTicker()
+    end
+    local InspectOnShow = InspectOnShowBody
+    InspectPaperDollFrame:HookScript("OnShow", InspectOnShow)
     InspectPaperDollFrame:HookScript("OnHide", function() SyncTicker() end)
-    InspectFrame:HookScript("OnShow", function() RaiseInspectScore(); RefreshInspect(); SyncTicker() end)
+    InspectFrame:HookScript("OnShow", InspectOnShow)
     InspectFrame:HookScript("OnHide", function() SyncTicker() end)
     RefreshInspect()
 end
@@ -301,6 +308,8 @@ end
 function owner:SyncEquipmentTicker() SyncTicker() end
 
 function owner:RefreshEquipmentViews()
+    if scheduler and scheduler.CancelQueued then scheduler:CancelQueued(itemRefreshKey) end
+    self:ResetPendingItemInfoFallbacks()
     self.unitSnapshots = {}
     if self.Sources and self.Sources.enabled then self.Sources:Refresh() end
     AttachInspect()
@@ -320,7 +329,12 @@ function owner:RefreshEquipmentViews()
     self.unitSnapshots = nil
 end
 
+local function FlushEquipmentViews()
+    if owner.running then owner:RefreshEquipmentViews() end
+end
+
 function owner:SetEquipmentRuntime(enabled)
+    if scheduler and scheduler.CancelQueued then scheduler:CancelQueued(itemRefreshKey) end
     self.running = enabled and true or false
     events:UnregisterAllEvents()
     if enabled then
@@ -337,7 +351,17 @@ function owner:SetEquipmentRuntime(enabled)
     self:RefreshEquipmentViews()
 end
 
-events:SetScript("OnEvent", function(_, event, unit)
+local function HandleEquipmentEvent(event, unit)
+    if event == "GET_ITEM_INFO_RECEIVED" then
+        -- Keep stale-token protection immediate even for unrelated item IDs.
+        if hover and GameTooltip:IsShown() then
+            local current = TooltipUnit(GameTooltip)
+            if not current or UnitGUID(current) ~= hover.guid then
+                ClearLine(GameTooltip); hover = nil; SyncTicker()
+            end
+        end
+        if owner.IsPendingItemInfo and not owner:IsPendingItemInfo(unit) then return end
+    end
     if owner.Sources and owner.Sources.enabled then owner.Sources:OnEquipmentEvent(event, unit) end
     if event == "ADDON_LOADED" then
         if unit == "Blizzard_InspectUI" then AttachInspect(); SyncTicker() end
@@ -357,8 +381,13 @@ events:SetScript("OnEvent", function(_, event, unit)
             and UnitGUID(hover.unit) == hover.guid then PaintUnit(GameTooltip, hover.unit) end
     else
         -- Notifications also complete a tooltip whose short polling window ended.
-        owner:RefreshEquipmentViews()
+        if scheduler and scheduler.Queue then
+            scheduler:Queue(itemRefreshKey, FlushEquipmentViews)
+        else owner:RefreshEquipmentViews() end
     end
+end
+events:SetScript("OnEvent", function(_, event, unit)
+    HandleEquipmentEvent(event, unit)
 end)
 owner.events = events
 
@@ -373,9 +402,6 @@ for _, tip in ipairs({GameTooltip, ItemRefTooltip, ShoppingTooltip1, ShoppingToo
     end)
 end
 GameTooltip:HookScript("OnTooltipSetUnit", UnitTooltip)
--- Observe other inspect users only to share the request throttle. Never clear
--- inspection data or send extra requests from inventory item tooltips.
-hooksecurefunc("NotifyInspect", function() lastInspect = GetTime() end)
 if PaperDollFrame then
     -- The native stats panel occupies the area above the weapon slots. Its
     -- child-frame background covers text drawn on PaperDollFrame itself.

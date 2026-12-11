@@ -11,39 +11,8 @@ local function trimProfileName(name)
 	return gsub(name, "^%s*(.-)%s*$", "%1")
 end
 
-local function cloneProfileTable(src)
-	if type(src) ~= "table" then
-		return src
-	end
-	local dest = {}
-	for k, v in pairs(src) do
-		if type(v) == "table" then
-			dest[k] = cloneProfileTable(v)
-		else
-			dest[k] = v
-		end
-	end
-	return dest
-end
-
--- Overlay wins on conflicts. Used so Sarych (2K) stays a 2K layout on top of current product defaults.
-local function overlayProfileTable(base, overlay)
-	if type(overlay) ~= "table" then
-		return cloneProfileTable(base)
-	end
-	if type(base) ~= "table" then
-		return cloneProfileTable(overlay)
-	end
-	local dest = cloneProfileTable(base)
-	for k, v in pairs(overlay) do
-		if type(v) == "table" and type(dest[k]) == "table" then
-			dest[k] = overlayProfileTable(dest[k], v)
-		else
-			dest[k] = cloneProfileTable(v)
-		end
-	end
-	return dest
-end
+local cloneProfileTable = SarychUI.ProfileData.Copy
+local overlayProfileTable = SarychUI.ProfileData.Overlay
 
 local SARYCH_2K_PRODUCT_DEFAULTS_REV = 16
 
@@ -247,24 +216,7 @@ end
 
 -- AceDB strips unchanged defaults from SV; merge them back so linked snapshots
 -- always contain required keys like profile.general.
-local function mergeMissingDefaults(dest, default)
-	if type(default) ~= "table" then
-		return dest
-	end
-	if type(dest) ~= "table" then
-		dest = {}
-	end
-	for k, v in pairs(default) do
-		if k ~= "*" and k ~= "**" then
-			if type(v) == "table" then
-				dest[k] = mergeMissingDefaults(dest[k], v)
-			elseif dest[k] == nil then
-				dest[k] = v
-			end
-		end
-	end
-	return dest
-end
+local mergeMissingDefaults = SarychUI.ProfileData.Fill
 
 local function NormalizeENPProfileData(data)
 	if type(data) ~= "table" then
@@ -479,6 +431,11 @@ function SarychUI:InvalidateModuleProfileCaches()
 	end
 end
 
+function SarychUI:SelectProfileForApply(name)
+	self._pendingProfileSelection = name
+	self:NotifyProfileOptionsChanged()
+end
+
 function SarychUI:NotifyProfileOptionsChanged()
 	if self.IsPlayerInCombat and self:IsPlayerInCombat() then
 		self._pendingOptionsRefresh = true
@@ -580,6 +537,7 @@ function SarychUI:SaveCurrentProfileAs(name)
 	end
 
 	profiles[name] = cloneProfileTable(source)
+	self:SetImportedProfile(name, self:IsImportedProfile(currentKey))
 	self:SyncLegacyProfileStorage()
 
 	-- Switch to the saved copy so the new profile is selected with current settings
@@ -620,16 +578,37 @@ function SarychUI:EnsureBuiltinProfiles()
 			local outdated = type(applied) ~= "number" or applied < rev
 			if missing or outdated then
 				local copy = resolveBuiltinProfile(name, data)
+				-- AceDB may already have cached the active template during startup.
+				-- Keep that live reference in sync when a bundled revision changes.
+				local active = self.db and rawget(self.db, "profile")
+				if active and self.db:GetCurrentProfile() == name then
+					for key in pairs(active) do active[key] = nil end
+					for key, value in pairs(copy) do active[key] = value end
+					copy = active
+				end
 				SarychUIDB.profiles[name] = copy
 				if type(liveProfiles) == "table" then
-					liveProfiles[name] = resolveBuiltinProfile(name, data)
+					liveProfiles[name] = copy
 				end
 				SarychUIDB.global.builtinProfileRevisions[name] = rev
 			end
 		end
 	end
-	if self.ApplySarych2KProductDefaultsToStoredProfiles then
-		self:ApplySarych2KProductDefaultsToStoredProfiles()
+end
+
+function SarychUI:IsImportedProfile(name)
+	local global = self.db and self.db.global or (SarychUIDB and SarychUIDB.global)
+	return global and global.importedProfiles and global.importedProfiles[name] == true or false
+end
+
+function SarychUI:SetImportedProfile(name, imported)
+	local global = self.db and self.db.global or (SarychUIDB and SarychUIDB.global)
+	if not global or not name then return end
+	if imported then
+		global.importedProfiles = global.importedProfiles or {}
+		global.importedProfiles[name] = true
+	elseif global.importedProfiles then
+		global.importedProfiles[name] = nil
 	end
 end
 
@@ -639,7 +618,12 @@ function SarychUI:GetBuiltinProfileDisplayName(name)
 	end
 	local meta = self.BuiltinProfileMeta and self.BuiltinProfileMeta[name]
 	if type(meta) == "table" and type(meta.displayName) == "string" and meta.displayName ~= "" then
-		return meta.displayName
+		local label = self.T and self:T(meta.displayName) or meta.displayName
+		return meta.golden and ("|cffffd200" .. label .. "|r") or label
+	end
+	if self:IsImportedProfile(name) then
+		-- Same pale blue as enabled editable rows in free action panels (.72, .84, .94).
+		return "|cffb8d6f0" .. name .. "|r"
 	end
 	return name
 end
@@ -884,7 +868,7 @@ end
 -- True while the active profile is the Sarych (2K) template or a clone made from it.
 function SarychUI:IsSarych2KProfileContext()
 	local cur = self.db and self.db.GetCurrentProfile and self.db:GetCurrentProfile()
-	return self:GetProfileBuiltinSource(cur) == "Sarych"
+	return self:IsBuiltinProfile("Sarych") and self:GetProfileBuiltinSource(cur) == "Sarych"
 end
 
 -- If somehow still sitting on a builtin profile, fork to the character profile
@@ -1215,7 +1199,7 @@ function SarychUI:CustomizeProfileOptions(profileOpts)
 				cur = SarychUI.db:GetCurrentProfile()
 			end
 			local label = (SarychUI.T and SarychUI:T("Текущий профиль:")) or "Текущий профиль:"
-			return "|cffffd200" .. label .. "|r  " .. tostring(cur or "?")
+			return "|cffffd200" .. label .. "|r  " .. tostring(SarychUI:GetBuiltinProfileDisplayName(cur) or "?")
 		end
 	else
 		args.current = {
@@ -1225,7 +1209,7 @@ function SarychUI:CustomizeProfileOptions(profileOpts)
 			name = function()
 				local cur = SarychUI.db and SarychUI.db.GetCurrentProfile and SarychUI.db:GetCurrentProfile() or "?"
 				local label = (SarychUI.T and SarychUI:T("Текущий профиль:")) or "Текущий профиль:"
-				return "|cffffd200" .. label .. "|r  " .. tostring(cur)
+				return "|cffffd200" .. label .. "|r  " .. tostring(SarychUI:GetBuiltinProfileDisplayName(cur))
 			end,
 		}
 	end
@@ -1295,7 +1279,6 @@ function SarychUI:CustomizeProfileOptions(profileOpts)
 		return not next(ListOtherProfiles())
 	end
 
-	local pendingProfile
 	local pendingProfileInfo
 
 	-- 2) Выбрать профиль
@@ -1309,13 +1292,13 @@ function SarychUI:CustomizeProfileOptions(profileOpts)
 		args.choose.suiSkipWritableProfile = true
 		args.choose.values = ListAllProfiles
 		args.choose.get = function()
-			return pendingProfile
+			return self._pendingProfileSelection
 				or (SarychUI.db and SarychUI.db.GetCurrentProfile and SarychUI.db:GetCurrentProfile())
 				or nil
 		end
 		local oldSet = args.choose.set
 		args.choose.set = function(info, value)
-			pendingProfile = value
+			self._pendingProfileSelection = value
 			pendingProfileInfo = info
 		end
 
@@ -1339,9 +1322,16 @@ function SarychUI:CustomizeProfileOptions(profileOpts)
 			name = "Применить",
 			desc = "Применить выбранный профиль.",
 			order = 21,
+			suiButtonStyle = {
+				borderGlow = "blizzard",
+				borderGlowShown = function()
+					local selected = self._pendingProfileSelection
+					return selected ~= nil and self.db and selected ~= self.db:GetCurrentProfile()
+				end,
+			},
 			suiSkipWritableProfile = true,
 			func = function(info)
-				local value = pendingProfile
+				local value = self._pendingProfileSelection
 				if type(value) ~= "string" or value == "" then
 					return
 				end
@@ -1353,7 +1343,7 @@ function SarychUI:CustomizeProfileOptions(profileOpts)
 				SarychUI._suppressProfileReloadPopup = true
 				local ok, err = pcall(ApplySelectedProfile, pendingProfileInfo or info, value)
 				SarychUI._suppressProfileReloadPopup = nil
-				pendingProfile = nil
+				self._pendingProfileSelection = nil
 				pendingProfileInfo = nil
 				RefreshProfileUI()
 				if not ok then
@@ -1496,12 +1486,32 @@ function SarychUI:CustomizeProfileOptions(profileOpts)
 				profilesBox = {
 					type = "group",
 					name = "Профили",
+					suiTitleAccent = true,
 					order = 1,
 					inline = true,
 					suiSelectWithButton = true,
-					suiPanelDecorIcon = [[Interface\PVPFrame\Icons\PVP-Banner-Emblem-93]],
+					suiPanelDecorIcon = [[Interface\GLUES\CHARACTERCREATE\UI-CharacterCreate-Races.blp]],
+					suiPanelDecorIconWidth = 512,
+					suiPanelDecorIconHeight = 256,
+					suiPanelDecorIconOffsetX = 55,
 					args = args,
 				},
+			},
+		},
+	}
+
+	profileOpts.args.manage.args.profileTransferActions = {
+		type = "group", name = "", inline = true, suiTwoCol = true, order = 2,
+		args = {
+			export = {
+				type = "execute", name = "ui.options_dd5016c829", order = 1,
+				suiSkipWritableProfile = true,
+				func = function() self:ShowProfileExport(self._pendingProfileSelection or self.db:GetCurrentProfile()) end,
+			},
+			import = {
+				type = "execute", name = "ui.options_3f8c55176b", order = 2,
+				suiSkipWritableProfile = true,
+				func = function() self:ShowProfileImport() end,
 			},
 		},
 	}
@@ -1631,6 +1641,7 @@ function SarychUI:OnProfileShutdown(event, db)
 end
 
 function SarychUI:OnProfileChanged(event, db, newProfileKey)
+	self._pendingProfileSelection = nil
 	local oldSignature = self._profileSwitchOldSignature
 	self._profileSwitchOldSignature = nil
 	local newSignature = self:GetProfileReloadSignature(self:GetActiveProfile())
@@ -1679,7 +1690,9 @@ function SarychUI:OnProfileCopied(event, db, sourceProfileKey)
 end
 
 function SarychUI:OnProfileReset(event, db)
-	if self.ResetLinkedAddonProfiles then
+	if self.SeedStandardProfile then
+		self:SeedStandardProfile(self.db.profile)
+	elseif self.ResetLinkedAddonProfiles then
 		self:ResetLinkedAddonProfiles()
 	end
 	self:ApplyCurrentProfile({
@@ -1688,7 +1701,7 @@ function SarychUI:OnProfileReset(event, db)
 		reason = "profile reset",
 		fullProfileApply = true,
 		applyAddons = true,
-		applyLinkedAddons = false,
+		applyLinkedAddons = true,
 	})
 end
 
@@ -1698,6 +1711,9 @@ function SarychUI:RegisterProfileCallbacks()
 	end
 
 	local sui = self
+	self.db.RegisterCallback(self, "OnNewProfile", function(event, db)
+		if sui.SeedStandardProfile then sui:SeedStandardProfile(db.profile) end
+	end)
 	self.db.RegisterCallback(self, "OnProfileShutdown", function(event, db)
 		sui:OnProfileShutdown(event, db)
 	end)
@@ -1709,6 +1725,10 @@ function SarychUI:RegisterProfileCallbacks()
 	end)
 	self.db.RegisterCallback(self, "OnProfileReset", function(event, db)
 		sui:OnProfileReset(event, db)
+	end)
+	self.db.RegisterCallback(self, "OnProfileDeleted", function(event, db, name)
+		sui:SetImportedProfile(name, false)
+		if sui._pendingProfileSelection == name then sui._pendingProfileSelection = nil end
 	end)
 
 	if not self._linkedProfileLogoutFrame then

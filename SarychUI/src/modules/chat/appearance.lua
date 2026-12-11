@@ -19,7 +19,20 @@ end
 local function sarChat_GetSetting(key, default)
     local db = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules.chat
     if not db then return default end
+    if (db.chatButtonsAppearanceEnabled == 0 or db.chatButtonsAppearanceEnabled == false)
+        and (key == "friendsButtonModEnabled" or key == "hideChatBottomButtonEnabled"
+            or key == "hideChatScrollButtonsEnabled" or key == "hideChatFrameButtonEnabled"
+            or key == "hideChatButtonFrameTextureEnabled") then
+        return 0
+    end
     return db[key] or default
+end
+
+local function ButtonAppearanceActive()
+    local db = SarychUI and SarychUI.db and SarychUI.db.profile
+        and SarychUI.db.profile.modules and SarychUI.db.profile.modules.chat
+    return not db or (db.chatButtonsAppearanceEnabled ~= 0
+        and db.chatButtonsAppearanceEnabled ~= false)
 end
 
 -- Экспортируем функцию для использования в модуле
@@ -379,6 +392,8 @@ _G.BB_ApplyBottomButtonSetting = BB_ApplyAll
 -- Настройка (ваша система)
 ---------------------------
 local function FB_Enabled()
+    if SarychUI.ChatEdgeLayout and SarychUI.ChatEdgeLayout:IsEnabled() then return true end
+    if not ButtonAppearanceActive() then return false end
     if type(GetSetting) == "function" then
         local ok,v = pcall(GetSetting, "hideChatFrameButtonEnabled", 1)
         if ok then return v == 1 end
@@ -447,13 +462,22 @@ end
 local function FB_AnchorToEditBox(btn, eb)
     if not (btn and eb) then return end
     btn:ClearAllPoints()
-    btn:SetPoint("RIGHT", eb, "LEFT", 3, 0)                 -- рядом с EditBox
+    local edge = SarychUI.ChatEdgeLayout
+    if edge and edge:IsEnabled() and edge:MenuOnRight(eb) then
+        btn:SetPoint("LEFT", eb, "RIGHT", -3, 0)
+    else
+        btn:SetPoint("RIGHT", eb, "LEFT", 3, 0)
+    end
     btn:SetFrameStrata(eb:GetFrameStrata() or "HIGH")
     btn:SetFrameLevel((eb:GetFrameLevel() or 0) + 10)
 end
 
 local function FB_ShowNearEditBox(btn, eb)
     if not (btn and eb) then return end
+    if sarChat_GetSetting("chatFrameButtonOnInputEnabled", 1) ~= 1 then
+        if btn.Hide then btn:Hide() end
+        return
+    end
     FB_SaveOriginalPoints(btn)
     FB_AnchorToEditBox(btn, eb)
     if btn.SetAlpha    then btn:SetAlpha(1) end
@@ -474,6 +498,7 @@ local function FB_RestoreDefault(btn)
 end
 
 local function FB_AreScrollButtonsHidden()
+    if not ButtonAppearanceActive() then return false end
     if type(GetSetting) == "function" then
         local ok, v = pcall(GetSetting, "hideChatScrollButtonsEnabled", 1)
         if ok then return tonumber(v) == 1 end
@@ -556,7 +581,7 @@ end
 local function FB_Resync()
     local btn = FB_GetMenuButton(); if not btn then return end
     -- Во время Alt-override только показываем кнопку (позиция задаётся стеком ButtonFrame)
-    if _G.FB_AltOverride then
+    if _G.FB_AltOverride and not (SarychUI.ChatEdgeLayout and SarychUI.ChatEdgeLayout:IsEnabled()) then
         FB_ShowMenuForAlt(btn)
         return
     end
@@ -584,6 +609,11 @@ local FB_AltRegistered = false
 _G.FB_AltOverride = false
 
 local function FB_OnAltChanged(isAltPressed)
+    if SarychUI.ChatEdgeLayout and SarychUI.ChatEdgeLayout:IsEnabled() then
+        _G.FB_AltOverride = false
+        FB_Resync()
+        return
+    end
     if not FB_AltModeEnabled() then return end
     -- Модуль активен?
     local db = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules.chat
@@ -634,13 +664,6 @@ end
 ---------------------------
 -- Применение
 ---------------------------
-local function FB_ApplyForFrame(frame)
-    if not frame then return end
-    local btn = FB_GetMenuButton(); if not btn then return end
-    local eb = frame.editBox or _G[frame:GetName().."EditBox"]
-    FB_HookEditBox(eb)
-    FB_Resync()
-end
 
 local function FB_ApplyAll()
     local btn = FB_GetMenuButton(); if not btn then return end
@@ -760,7 +783,8 @@ local function SB_GetSetting(key, default)
     return default
 end
 local function SB_Enabled()
-    return tonumber(SB_GetSetting("hideChatScrollButtonsEnabled", 1)) == 1
+    return ButtonAppearanceActive()
+        and tonumber(SB_GetSetting("hideChatScrollButtonsEnabled", 1)) == 1
 end
 
 -- Достаём ссылки на Up/Down для данного ChatFrame
@@ -1033,13 +1057,6 @@ end
 -- АНИМАЦИИ ЧАТА (задержки/фейды)
 -- ========================================
 
--- Blizzard defaults (из FloatingChatFrame.lua)
-local BLIZZ_DEFAULT_ANIM = {
-    CHAT_TAB_SHOW_DELAY   = 0.2,  -- задержка перед показом вкладок
-    CHAT_TAB_HIDE_DELAY   = 1.0,  -- задержка перед скрытием вкладок
-    CHAT_FRAME_FADE_TIME  = 0.15, -- длительность фейд-ин
-    CHAT_FRAME_FADE_OUT_TIME = 2.0, -- длительность фейд-аут
-}
 
 -- Кэш оригинальных значений Blizzard
 local _origAnim = {}
@@ -1117,30 +1134,16 @@ local function ApplyChatAnimations()
     end
 end
 
--- Инициализация и «повтор», как делали для внешнего вида
+-- Apply on actual lifecycle/window changes, not every rendered startup frame.
 local function InitializeChatAnimations()
     local f = CreateFrame("Frame")
     f:RegisterEvent("PLAYER_LOGIN")
     f:RegisterEvent("PLAYER_ENTERING_WORLD")
     f:RegisterEvent("UPDATE_CHAT_WINDOWS")
-    f:SetScript("OnEvent", function(self)
+    f:SetScript("OnEvent", function(self, event)
         SnapshotBlizzAnim()
         ApplyChatAnimations()
-        -- лёгкий повтор ~3 сек на случай поздних перерисовок
-        local t = 0
-        self:SetScript("OnUpdate", function(_, e)
-            t = t + e
-            if t < 3 then
-                ApplyChatAnimations()
-            else
-                self:SetScript("OnUpdate", nil)
-            end
-        end)
-    end)
-
-    SuiTimer.After(1, function()
-        SnapshotBlizzAnim()
-        ApplyChatAnimations()
+        if event == "PLAYER_LOGIN" then self:UnregisterEvent(event) end
     end)
 end
 
@@ -1158,30 +1161,48 @@ InitializeChatAnimations()
 local MODULE = "chat"
 local TAB_FLASH_HIGHLIGHT_TEX = "Interface\\PaperDollInfoFrame\\UI-Character-Tab-Highlight"
 
--- Дефолты Blizzard из FloatingChatFrame.lua
-local BLIZZ_DEFAULT_ALPHAS = {
-  CHAT_FRAME_TAB_SELECTED_MOUSEOVER_ALPHA = 1.0,
-  CHAT_FRAME_TAB_SELECTED_NOMOUSE_ALPHA   = 0.4,
-  CHAT_FRAME_TAB_ALERTING_MOUSEOVER_ALPHA = 1.0,
-  CHAT_FRAME_TAB_ALERTING_NOMOUSE_ALPHA   = 1.0,
-  CHAT_FRAME_TAB_NORMAL_MOUSEOVER_ALPHA   = 0.6,
-  CHAT_FRAME_TAB_NORMAL_NOMOUSE_ALPHA     = 0.2,
-}
-
-local CUSTOM_ALPHAS = {
-  CHAT_FRAME_TAB_SELECTED_MOUSEOVER_ALPHA = 1,
-  CHAT_FRAME_TAB_SELECTED_NOMOUSE_ALPHA   = 0,
-  CHAT_FRAME_TAB_ALERTING_MOUSEOVER_ALPHA = 1,
-  CHAT_FRAME_TAB_ALERTING_NOMOUSE_ALPHA   = 1,
-  CHAT_FRAME_TAB_NORMAL_MOUSEOVER_ALPHA   = 1,
-  CHAT_FRAME_TAB_NORMAL_NOMOUSE_ALPHA     = 0,
-}
-
+-- Native alpha globals and tab.mouseOverAlpha/noMouseAlpha are inputs to
+-- FrameXML, including dock updates reached by vehicle transitions. Never write
+-- them from addon code, even when restoring the default numbers.
 local tabsStyleHooksInstalled = false
 local tabsStyleFrame
+local customTabAlpha = false
+local tabAlphaStates = setmetatable({}, { __mode = "k" })
 
-local function ApplyAlphaSet(t)
-  for k, v in pairs(t) do _G[k] = v end
+local function NativeTabAlphaRange(chatFrame, tab)
+  local kind = "NORMAL"
+  if not chatFrame.isDocked or (FCFDock_GetSelectedWindow
+      and chatFrame == FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK)) then
+    kind = "SELECTED"
+  elseif tab.alerting then
+    kind = "ALERTING"
+  end
+  return _G["CHAT_FRAME_TAB_" .. kind .. "_NOMOUSE_ALPHA"],
+      _G["CHAT_FRAME_TAB_" .. kind .. "_MOUSEOVER_ALPHA"]
+end
+
+local function StyleTabAlpha(chatFrame, tab)
+  if not tab or not tab.SetAlpha then return end
+  local state = tabAlphaStates[tab]
+  if not state then
+    state = {}
+    tabAlphaStates[tab] = state
+    hooksecurefunc(tab, "SetAlpha", function(_, alpha)
+      if state.applying then return end
+      if not customTabAlpha then return end
+      local low, high = NativeTabAlphaRange(chatFrame, tab)
+      if type(low) ~= "number" or type(high) ~= "number" then return end
+      -- Map Blizzard's fade interval onto the custom 0..1 interval. Alerting
+      -- tabs retain their full alpha. Only the rendered alpha is changed.
+      local value = high > low and math.max(0, math.min(1, (alpha - low) / (high - low))) or 1
+      state.applying = true
+      tab:SetAlpha(value)
+      state.applying = false
+    end)
+  end
+  local low, high = NativeTabAlphaRange(chatFrame, tab)
+  local alpha = chatFrame.hasBeenFaded and high or low
+  if type(alpha) == "number" then tab:SetAlpha(alpha) end
 end
 
 local function GetChatTabParts(indexOrTab)
@@ -1285,28 +1306,25 @@ local function SetTabBordersVisible(visible)
 end
 
 local function RefreshAllTabAlphas()
-  for i = 1, (_G.NUM_CHAT_WINDOWS or 10) do
-    local cf = _G["ChatFrame" .. i]
-    if cf and cf.GetName then
-      if _G.FCFTab_UpdateAlpha then
-        _G.FCFTab_UpdateAlpha(cf)
-      else
-        local tab = _G[cf:GetName() .. "Tab"]
-        if tab then tab:SetAlpha(tab.noMouseAlpha or 1) end
-      end
-    end
+  local seen = {}
+  local function Refresh(cf)
+    if not cf or seen[cf] or not cf.GetName then return end
+    seen[cf] = true
+    StyleTabAlpha(cf, _G[cf:GetName() .. "Tab"])
   end
+  for i = 1, (_G.NUM_CHAT_WINDOWS or 10) do Refresh(_G["ChatFrame" .. i]) end
+  for _, name in ipairs(_G.CHAT_FRAMES or {}) do Refresh(_G[name]) end
 end
 
 local function ApplyTabsStyle_On()
-  ApplyAlphaSet(CUSTOM_ALPHAS)
+  customTabAlpha = true
   SetTabBordersVisible(false)
   RefreshAllTabAlphas()
   RepairAllChatTabFlashHighlights()
 end
 
 local function ApplyTabsStyle_Off()
-  ApplyAlphaSet(BLIZZ_DEFAULT_ALPHAS)
+  customTabAlpha = false
   SetTabBordersVisible(true)
   RefreshAllTabAlphas()
   RepairAllChatTabFlashHighlights()
@@ -1317,7 +1335,8 @@ local function ApplyTabsStyle()
             and SarychUI.db.profile.modules and SarychUI.db.profile.modules[MODULE]
   if not db or db.enabled == 0 then return end
 
-  if db.tabsStyleEnabled == 1 then
+  if db.chatButtonsAppearanceEnabled ~= 0 and db.chatButtonsAppearanceEnabled ~= false
+      and db.tabsStyleEnabled == 1 then
     ApplyTabsStyle_On()
   else
     ApplyTabsStyle_Off()
@@ -1374,27 +1393,11 @@ local function InitializeTabsStyle()
   f:RegisterEvent("PLAYER_LOGIN")
   f:RegisterEvent("PLAYER_ENTERING_WORLD")
   f:RegisterEvent("UPDATE_CHAT_WINDOWS")
-  f:SetScript("OnEvent", function(self)
+  f:SetScript("OnEvent", function(self, event)
     ApplyTabsStyle()
-    -- Light follow-up: repair flash geometry only (avoid Hide/Show thrash).
-    local t, since = 0, 0
-    self:SetScript("OnUpdate", function(_, elapsed)
-      t = t + elapsed
-      if t >= 3 then
-        self:SetScript("OnUpdate", nil)
-        return
-      end
-      since = since + elapsed
-      if since >= 0.25 then
-        since = 0
-        RepairAllChatTabFlashHighlights()
-      end
-    end)
+    if event == "PLAYER_LOGIN" then self:UnregisterEvent(event) end
   end)
-
-  if SuiTimer and SuiTimer.After then
-    SuiTimer.After(1, ApplyTabsStyle)
-  end
+  -- Late resize/flash/dock changes are handled by InstallTabsStyleHooks.
 end
 
 local function EnableTabsStyle()
@@ -1467,7 +1470,8 @@ end
 -- все 4 галки включены и модуль чата активен?
 local function AllFourOnAndModuleEnabled()
     local db = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules.chat
-    if not (db and db.enabled) then return false end
+    if not (db and db.enabled) or db.chatButtonsAppearanceEnabled == 0
+        or db.chatButtonsAppearanceEnabled == false then return false end
     for i=1,#SETTINGS_KEYS do
         if tonumber(CFG_Get(SETTINGS_KEYS[i], 1)) ~= 1 then return false end
     end
@@ -1506,16 +1510,6 @@ local function TintButtonFrameRegions(bf, r, g, b, a)
 end
 
 -- скрыть: только альфа=0 на всех текстурах (сохраняем цвет как есть)
-local function HideButtonFrameRegions(bf)
-    if not bf or not bf.GetNumRegions then return end
-    local n = SafeForLimit(bf:GetNumRegions(), 0)
-    for j = 1, n do
-        local tex = select(j, bf:GetRegions())
-        if tex and tex.IsObjectType and tex:IsObjectType("Texture") then
-            if tex.SetAlpha then tex:SetAlpha(0) end
-        end
-    end
-end
 
 -- Полное отключение отображения текстур
 local function ForceHideButtonFrameRegions(bf)

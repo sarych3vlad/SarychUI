@@ -203,6 +203,60 @@ function SarychUI:HideTransferTextWindow()
 	end
 end
 
+-- Profile strings share the existing dialog controls and visual style.
+local profileImportWindow
+function SarychUI:ShowProfileExport(name)
+	self:ShowTransferTextWindow(T("ui.profiles.export"), T("ui.profiles.working"))
+	local f = EnsureTextWindow()
+	self.ProfileTransfer.Run(function(checkpoint)
+		return self.ProfileTransfer.Export(name, checkpoint)
+	end, function(text, err)
+		f.box:SetText(text or T(err))
+		if f:IsShown() then f.box:SetFocus(); f.box:HighlightText() end
+	end)
+end
+
+function SarychUI:ShowProfileImport()
+	if not profileImportWindow then
+		local f = CreateBaseWindow("SarychUIProfileImport", 350)
+		f.heading:SetText(T("ui.profiles.import"))
+		local _, box = CreateEditBox(f, BOX_TOP, 210)
+		box:SetMaxLetters(300001)
+		f.box = box
+		local status = MakeFontString(f, "normal")
+		status:SetPoint("TOPLEFT", EDGE, -255)
+		status:SetPoint("TOPRIGHT", -EDGE, -255)
+		status:SetText(T("ui.profiles.import_help"))
+		local close = MakeButton(f, T("ui.options_4ae50d3073"), 96)
+		close:SetPoint("BOTTOMRIGHT", -EDGE, EDGE)
+		close:SetScript("OnClick", function() f:Hide() end)
+		local apply = MakeButton(f, T("ui.options_3f8c55176b"), 140)
+		f.apply, f.status = apply, status
+		apply:SetPoint("RIGHT", close, "LEFT", -8, 0)
+		apply:SetScript("OnClick", function()
+			local text = box:GetText()
+			apply:Disable()
+			status:SetText(T("ui.profiles.working"))
+			SarychUI.ProfileTransfer.Run(function(checkpoint)
+				return SarychUI.ProfileTransfer.Import(text, checkpoint)
+			end, function(name, err)
+				apply:Enable()
+				if name then
+					box:ClearFocus()
+					box:SetText("")
+					status:SetText(T("ui.profiles.import_help"))
+					f:Hide()
+				else
+					status:SetText(T(err))
+				end
+			end)
+		end)
+		profileImportWindow = f
+	end
+	profileImportWindow:Show()
+	profileImportWindow.box:SetFocus()
+end
+
 -----------------------------------------------------------------------
 -- Import window with category checks
 -----------------------------------------------------------------------
@@ -286,7 +340,7 @@ local function ResetConfirmPopupLabels()
 	end
 end
 
-local function ConfirmImport(from, labels, onYes, wipeMacros)
+local function ConfirmImport(from, labels, onYes, wipeMacros, onCancel)
 	local msg = T("ui.options_e5723ee98a"):format(
 		from,
 		table.concat(labels, ", ")
@@ -295,7 +349,10 @@ local function ConfirmImport(from, labels, onYes, wipeMacros)
 		msg = msg .. "\n\n|cffffd100" .. T("ui.options_5db35ebed5") .. "|r"
 	end
 	if SarychUI.ShowReloadPopup then
-		SarychUI:ShowReloadPopup(msg, ResetConfirmPopupLabels, function()
+		SarychUI:ShowReloadPopup(msg, function()
+			ResetConfirmPopupLabels()
+			if onCancel then onCancel() end
+		end, function()
 			ResetConfirmPopupLabels()
 			if onYes then
 				onYes()
@@ -425,9 +482,6 @@ local function EnsureEquipRemapWindow()
 	cancel:SetScript("OnClick", function()
 		CloseEquipDropdown()
 		f:Hide()
-		if f.onCancel then
-			f.onCancel()
-		end
 	end)
 
 	local ok = MakeButton(f, T("ui.options_3f75368ab9"), 110)
@@ -444,13 +498,20 @@ local function EnsureEquipRemapWindow()
 				end
 			end
 		end
+		local onContinue = f.onContinue
+		f.onCancel, f.onContinue = nil, nil
 		f:Hide()
-		if f.onContinue then
-			f.onContinue(remap)
+		if onContinue then
+			onContinue(remap)
 		end
 	end)
 
-	f:SetScript("OnHide", CloseEquipDropdown)
+	f:SetScript("OnHide", function(self)
+		CloseEquipDropdown()
+		local onCancel = self.onCancel
+		self.onCancel, self.onContinue = nil, nil
+		if onCancel then onCancel() end
+	end)
 	f:SetScript("OnShow", function(self)
 		if SarychUI.RaiseStaticPopupAboveConfig then
 			SarychUI:RaiseStaticPopupAboveConfig(self)
@@ -801,6 +862,7 @@ local function ShowEquipRemapDialog(data, onContinue, onCancel)
 		return
 	end
 	local f = EnsureEquipRemapWindow()
+	if f:IsShown() then f:Hide() end
 	f.onContinue = onContinue
 	f.onCancel = onCancel
 	PopulateEquipRemapRows(f, rows, false)
@@ -851,7 +913,6 @@ local function applyImport(window)
 		return
 	end
 	local from = type(data.character) == "string" and data.character or "?"
-	local needsMacros = selected.macros or selected.actions
 	local function afterRemap(remap)
 		remap = type(remap) == "table" and remap or {}
 		if next(remap) and Transfer.ApplyEquipRemap then
@@ -862,8 +923,47 @@ local function applyImport(window)
 			runImport(window, data, selected, remap)
 		end, wipeMacros)
 	end
-	if needsMacros then
+	if selected.macros then
 		ShowEquipRemapDialog(data, afterRemap, function() end)
+	else
+		afterRemap({})
+	end
+end
+
+-- Saved action profiles share macro/equipment handling, without the text input
+-- or reload prompt used by the broader game-settings import.
+function SarychUI:ApplySavedTransferProfile(data, selected, targetGroup, isCurrent, done)
+	local function cancel()
+		if isCurrent() then done(false) end
+	end
+	local function afterRemap(remap)
+		if not isCurrent() then return end
+		if next(remap) then Transfer.ApplyEquipRemap(data, remap) end
+		local function apply()
+			if not isCurrent() then return end
+			local function complete(ok, err)
+				if not isCurrent() then return end
+				if err then SarychUI:Print(err) end
+				done(ok)
+			end
+			local ok, err, waiting = Transfer.ApplyActionProfile(data, selected, targetGroup, remap, complete, isCurrent)
+			if not waiting then complete(ok, err) end
+		end
+		if selected.macros and Transfer.MacrosWillReplace(data) then
+			local labels = {}
+			for _, category in ipairs(Transfer.CATEGORIES) do
+				if selected[category.key] then labels[#labels + 1] = T(category.label) end
+			end
+			if selected.talents then labels[#labels + 1] = T("ui.transfer_profiles.talents") end
+			ConfirmImport(data.character, labels, apply, true, cancel)
+		else
+			apply()
+		end
+	end
+	-- Restoring macro references on action bars does not opt into editing
+	-- equipment commands. Only the explicit macros category opens this step.
+	if selected.macros then
+		ShowEquipRemapDialog(data, afterRemap, cancel)
 	else
 		afterRemap({})
 	end
@@ -877,26 +977,10 @@ local function createCheck(window, index, category)
 	row:SetPoint("TOPLEFT", window.summary, "BOTTOMLEFT", column * COLUMN_WIDTH, -4 - rowIndex * CHECK_LINE)
 	row:EnableMouse(true)
 
-	local box = CreateFrame("Button", nil, row)
+	local box = CreateFrame("CheckButton", nil, row)
 	box:SetSize(16, 16)
 	box:SetPoint("LEFT", row, "LEFT", 0, 0)
-	if theme then
-		theme:ApplyFlat(box, theme.colors.inputBg, theme.colors.border)
-	else
-		ApplyTheme(box, "inputBg")
-	end
-
-	local mark = box:CreateTexture(nil, "OVERLAY")
-	mark:SetTexture("Interface\\Buttons\\WHITE8X8")
-	mark:SetPoint("TOPLEFT", 3, -3)
-	mark:SetPoint("BOTTOMRIGHT", -3, 3)
-	if theme and theme.colors.checkOn then
-		local c = theme.colors.checkOn
-		mark:SetVertexColor(c[1], c[2], c[3], 1)
-	else
-		mark:SetVertexColor(1, 0.82, 0.2, 1)
-	end
-	mark:Hide()
+	local mark = SarychUI.WindowChrome:ApplyCheckbox(box, row)
 
 	local label = MakeFontString(row, "normal")
 	label:SetPoint("LEFT", box, "RIGHT", 6, 0)
@@ -914,11 +998,7 @@ local function createCheck(window, index, category)
 	row._enabled = true
 
 	local function ApplyVisual()
-		if row._checked and row._enabled then
-			mark:Show()
-		else
-			mark:Hide()
-		end
+		SarychUI.WindowChrome:SetCheckboxState(box, row._checked, not row._enabled)
 	end
 
 	function row:GetChecked()
@@ -938,7 +1018,6 @@ local function createCheck(window, index, category)
 		self._enabled = true
 		if theme then
 			theme:SetTextColor(self.label, "text")
-			theme:ApplyFlat(self.box, theme.colors.inputBg, theme.colors.border)
 		end
 		ApplyVisual()
 	end
@@ -948,7 +1027,6 @@ local function createCheck(window, index, category)
 		self._checked = false
 		if theme then
 			theme:SetTextColor(self.label, "disabled")
-			theme:ApplyFlat(self.box, theme.colors.inputBg, theme.colors.disabled or theme.colors.border)
 		else
 			self.label:SetTextColor(0.5, 0.5, 0.5, 1)
 		end
@@ -1057,67 +1135,6 @@ local function ShowImport(initialText)
 	end
 end
 
-local CLASS_CIRCLES = [[Interface\TargetingFrame\UI-Classes-Circles]]
-
-local function ClassIconSpec(class)
-	local coords = class and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[class]
-	if not coords then
-		return nil
-	end
-	return { texture = CLASS_CIRCLES, coords = coords }
-end
-
-local function BuildBuiltinPresetArgs(startOrder)
-	local args = {}
-	local presets = SarychUI.TransferBuiltinPresets
-	if type(presets) ~= "table" or #presets == 0 then
-		return args
-	end
-	args.presetsHeader = {
-		type = "header",
-		name = T("ui.options_7dc8a1bc9c"),
-		order = startOrder,
-	}
-	for i = 1, #presets do
-		local preset = presets[i]
-		local name = preset.name or preset.key or ("preset_" .. i)
-		local dateText = type(preset.date) == "string" and preset.date ~= "" and preset.date or nil
-		local title = "|cffffffff" .. tostring(name) .. "|r"
-		if dateText then
-			title = title .. "  |cff9a9aa2" .. dateText .. "|r"
-		end
-		local classIcon = ClassIconSpec(preset.class)
-		local specIcon = preset.specIcon
-		args["preset_" .. (preset.key or i)] = {
-			type = "group",
-			name = "",
-			order = startOrder + 10 + i,
-			inline = true,
-			args = {
-				summary = {
-					type = "description",
-					name = title,
-					-- Right edge: Import (fit width). Icons sit just left of it.
-					suiRightIcon = specIcon,
-					suiRightIcon2 = classIcon,
-					suiRightIconSize = 24,
-					suiRightButton = {
-						name = T("ui.options_3f8c55176b"),
-						desc = T("ui.options_7adc7732f4"),
-						func = function()
-							ShowImport(type(preset.code) == "string" and preset.code or "")
-						end,
-					},
-					order = 1,
-					width = "full",
-					suiFullRow = true,
-				},
-			},
-		}
-	end
-	return args
-end
-
 -----------------------------------------------------------------------
 -- AceConfig options group for Profiles > Transfer
 -----------------------------------------------------------------------
@@ -1166,10 +1183,10 @@ function SarychUI:BuildTransferOptions()
 
 	local args = {
 		desc = {
-			type = "description",
+			type = "header",
 			order = 1,
-			width = "full",
-			name = T("ui.options_1e71b53caa"),
+			name = T("ui.options_07ec2991ae"),
+			suiTitleAccent = true,
 		},
 		-- Left half: bordered title+checkboxes+button. Right half: decor icon.
 		-- Title "Что скопировать" is drawn inside the left panel above the toggles.
@@ -1212,12 +1229,18 @@ function SarychUI:BuildTransferOptions()
 				},
 			},
 		},
+		saveCharacter = {
+			type = "execute", order = 25, width = "full",
+			name = "ui.transfer_profiles.save", suiSkipWritableProfile = true,
+			disabled = function() return InCombatLockdown() end,
+			func = function() SarychUI:SaveTransferActionProfile() end,
+		},
+		actionProfiles = {
+			type = "description", name = "", order = 30,
+			suiPreview = "TransferActionProfiles", width = "full",
+			hidden = function() return #Transfer.GetActionProfileOrder() == 0 end,
+		},
 	}
-
-	local presetArgs = BuildBuiltinPresetArgs(30)
-	for key, opt in pairs(presetArgs) do
-		args[key] = opt
-	end
 
 	return {
 		type = "group",

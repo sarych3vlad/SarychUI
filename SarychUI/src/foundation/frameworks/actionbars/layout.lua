@@ -1,5 +1,157 @@
 local Framework = SarychUI.ActionBars
 
+local PAGE_ARROW_MEDIA = "Interface\\AddOns\\SarychUI\\media\\mainmenubar\\central_multilevel\\uiactionbar2x_"
+local PAGE_ARROW_COORDS = {
+    up = { Normal = {359, 393, 833, 861}, Pushed = {453, 487, 679, 707}, Highlight = {453, 487, 709, 737} },
+    down = { Normal = {463, 497, 605, 633}, Pushed = {463, 497, 545, 573}, Highlight = {463, 497, 575, 603} },
+}
+
+-- Shared by live central/free panels and their settings previews, even before
+-- a style adapter is constructed. DragonUI's 512x1024 atlas, shown at 14x12.
+function Framework:PaintPageArrow(texture, direction, state)
+    local coords = PAGE_ARROW_COORDS[direction][state or "Normal"]
+    texture:SetTexture(PAGE_ARROW_MEDIA)
+    texture:SetTexCoord(coords[1] / 512, coords[2] / 512, coords[3] / 1024, coords[4] / 1024)
+    texture:SetSize(14, 12)
+end
+
+local function PlacePageControl(region, point, relative, relativePoint, x, y)
+    region:ClearAllPoints()
+    region:SetPoint(point, relative, relativePoint, x, y)
+end
+
+-- Central multilevel page controls: 32x32 buttons, 22px between arrows,
+-- and the native page number anchored to the lower button. Callers may
+-- supply their placement wrapper to preserve native-frame restore state.
+function Framework:LayoutPageControls(up, down, number, holder, x, y, relativePoint, place)
+    place = place or PlacePageControl
+    relativePoint = relativePoint or "TOPLEFT"
+    if up then place(up, "TOPLEFT", holder, relativePoint, x, y) end
+    if down then place(down, "TOPLEFT", holder, relativePoint, x, y - 22) end
+    if number and down then place(number, "CENTER", down, "CENTER", -1, 12) end
+end
+
+-- Screen coordinates at rest, carried by FrameXML's player/vehicle slide.
+-- Custom positions must never cancel the transient animation offset.
+function Framework:GetPlayerBarAnchor()
+    if not MainMenuBar then return UIParent end
+    local anchor = self.playerBarAnchor
+    if not anchor then
+        if InCombatLockdown() then return end
+        anchor = CreateFrame("Frame", "SarychUI_PlayerBarAnchor", MainMenuBar)
+        anchor:SetPoint("BOTTOM", MainMenuBar, "BOTTOM", 0, 0)
+        anchor:EnableMouse(false)
+        self.playerBarAnchor = anchor
+    end
+    if not InCombatLockdown() then
+        local scale = UIParent:GetEffectiveScale() / MainMenuBar:GetEffectiveScale()
+        if anchor:GetScale() ~= scale then anchor:SetScale(scale) end
+        local width, height = UIParent:GetWidth(), UIParent:GetHeight()
+        if anchor:GetWidth() ~= width or anchor:GetHeight() ~= height then anchor:SetSize(width, height) end
+    end
+    return anchor
+end
+
+-- Side bars use FrameXML's horizontal ActionBar_Slide, not MenuBar_Slide.
+-- MainMenuBar supplies visibility only; the explicit anchor follows the right
+-- bar even when panel 3 itself is disabled in the free layout.
+function Framework:GetSideBarAnchor()
+    if not MultiBarRight or not MainMenuBar then return UIParent end
+    local anchor = self.sideBarAnchor
+    if not anchor then
+        if InCombatLockdown() then return end
+        anchor = CreateFrame("Frame", "SarychUI_SideBarAnchor", MainMenuBar)
+        anchor:SetPoint("BOTTOMRIGHT", MultiBarRight, "BOTTOMRIGHT", 0, -98)
+        anchor:EnableMouse(false)
+        self.sideBarAnchor = anchor
+    end
+    if not InCombatLockdown() then
+        anchor:SetScale(UIParent:GetEffectiveScale() / MainMenuBar:GetEffectiveScale())
+        anchor:SetSize(UIParent:GetWidth(), UIParent:GetHeight())
+    end
+    return anchor
+end
+
+-- BFA and central layouts share this tray geometry, independently of artwork.
+-- New styles can reuse it or supply another preset to the same helpers.
+Framework.AuxiliaryLayouts = {
+    bottomRight = {
+        rightInset = 6, bottom = 46, bagScale = 0.95,
+        firstBag = { point = "BOTTOMLEFT", relativePoint = "BOTTOM", x = -55.7, y = 0 },
+        bagOffsets = { -33.5, -67, -101 },
+        microX = -233, microY = -62.9,
+        microSpacing = -3,
+    },
+}
+
+local function ScreenWidth()
+    return (GetScreenWidth and GetScreenWidth()) or (UIParent and UIParent:GetWidth()) or 1024
+end
+
+function Framework:GetAuxiliaryDefaultPoint(group, preset)
+    local x, y = ScreenWidth()/2 - preset.rightInset, preset.bottom
+    if group == "micro" then
+        local backpack = MainMenuBarBackpackButton
+        return "BOTTOMLEFT", MainMenuBar or UIParent, "BOTTOM",
+            x - backpack:GetWidth()/2 + preset.microX, y + backpack:GetHeight()/2 + preset.microY
+    end
+    return "BOTTOMRIGHT", MainMenuBar or UIParent, "BOTTOM", x, y
+end
+
+function Framework:LayoutBagSlots(owner, preset, extraGap)
+    local delta = (extraGap or 0) / preset.bagScale
+    local firstBag = CharacterBag0Slot
+    if MainMenuBarBackpackButton and firstBag then
+        local anchor = preset.firstBag
+        firstBag:ClearAllPoints()
+        firstBag:SetPoint(owner:GetBackpackSlotPoint(firstBag, anchor.point, anchor.relativePoint, anchor.x - delta, anchor.y))
+    end
+    if firstBag then
+        for index, x in ipairs(preset.bagOffsets) do
+            local bag = _G["CharacterBag" .. index .. "Slot"]
+            if bag then
+                bag:ClearAllPoints()
+                bag:SetPoint("CENTER", firstBag, "CENTER", x - index * delta, 0)
+            end
+        end
+    end
+end
+
+-- FrameXML also needs this small restore after vehicle art closes, when a full
+-- bar layout may still be blocked. Only touch the micro root if it is safe.
+function Framework:PositionAuxiliaryMicroMenu(owner, preset)
+    local micro, backpack = CharacterMicroButton, MainMenuBarBackpackButton
+    if not micro or not backpack then return false end
+    if InCombatLockdown() and micro.IsProtected and micro:IsProtected() then return false end
+    owner:SetAuxiliaryLayoutPoint("micro", micro, self:GetAuxiliaryDefaultPoint("micro", preset))
+    return true
+end
+
+function Framework:LayoutAuxiliary(owner, style, save)
+    if not style.active or InCombatLockdown() or self:VehicleLayoutBlocked() then return end
+    local preset = style.auxiliaryLayout
+    -- Capture original scales before either the preset or user scaling changes
+    -- them. Styles that restore native frames can provide their snapshot hook.
+    for index = 0, 3 do
+        local bag = _G["CharacterBag" .. index .. "Slot"]
+        if bag then
+            if save then save(bag) end
+            bag:SetScale(preset.bagScale)
+        end
+    end
+    local backpack, firstBag = MainMenuBarBackpackButton, CharacterBag0Slot
+    if save then
+        if backpack then save(backpack) end
+        if CharacterMicroButton then save(CharacterMicroButton) end
+    end
+    if owner.ApplyAuxiliaryGroupScales then owner:ApplyAuxiliaryGroupScales() end
+    if backpack then
+        owner:SetAuxiliaryLayoutPoint("bags", backpack, self:GetAuxiliaryDefaultPoint("bags", preset))
+    end
+    self:LayoutBagSlots(owner, preset)
+    self:PositionAuxiliaryMicroMenu(owner, preset)
+end
+
 function Framework:HasTotemBar()
     return HasMultiCastActionBar and HasMultiCastActionBar()
 end

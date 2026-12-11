@@ -128,7 +128,7 @@ function Core:Render()
     if not main then return end
     self.selectedTab = main.key
     local test = self.options.args.test
-    local testButton = {type = "execute", name = "Режим настройки", func = function()
+    local testButton = {type = "execute", name = "ui.configure_mode", func = function()
         local info = {"test", option = test, handler = test.handler}
         if type(test.func) == "string" then test.handler[test.func](test.handler, info)
         else test.func(info) end
@@ -190,7 +190,7 @@ function Core:Open(options)
     self.options = options
     if not self.window then
         self.window = SUI.CreateOptionsWindowInstance({
-            frameName = "SarychUIAuraTrackingOptions", title = "Отслеживание аур",
+            frameName = "SarychUIAuraTrackingOptions", title = SUI:T("ui.cc.location.auraTracking"),
             positionKey = "auraTrackingOptions", getCore = function() return Core end,
         })
         local window = self.window

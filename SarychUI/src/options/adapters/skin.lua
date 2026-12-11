@@ -10,7 +10,6 @@ local COMPACT_RAID_DROPDOWN_PREFIXES = {
 }
 
 local DEFAULT_DROPDOWN_CHECK_TEXTURE = "Interface\\Buttons\\UI-CheckBox-Check"
-local RADIO_CHECK_TEXTURE = "Interface\\AddOns\\SarychUI\\media\\components\\modules\\group_frames\\engine\\CompactRaidFrame\\Media\\COMMON\\UI-DropDownRadioChecks"
 
 local CONFIG_TITLE_Y_ON_HEADER = -19
 

@@ -50,28 +50,6 @@ local function GetModuleSettings(moduleName)
 end
 
 -- Универсальная функция для анимации множественных элементов
-local function AnimateMultipleElements(elements, duration, fromA, toA, animationType)
-    if not elements or #elements == 0 then return end
-    
-    -- Обрабатываем все элементы за один проход
-    for _, element in ipairs(elements) do
-        if element and element:IsVisible() then
-            if UIFrameFadeRemoveFrame then UIFrameFadeRemoveFrame(element) end
-            if duration > 0 and fromA ~= toA then
-                AnimateAlpha(element, duration, fromA, toA)
-            else
-                element:SetAlpha(toA)
-            end
-        end
-    end
-    
-    -- Сбрасываем флаг анимации для соответствующего типа
-    if animationType and toA == 1 then
-        SuiTimer.After(duration, function()
-            animationFlags[animationType] = false
-        end)
-    end
-end
 
 -- Hotkey alpha has one owner: src/modules/action_bars/panelText.lua.  This combat
 -- coordinator only tells it that the combat state changed; it never writes a
@@ -100,6 +78,8 @@ end
 function CombatAnimations:FadeOutPageNumbers(fadeTime)
     local settings = GetModuleSettings("mainmenubar")
     if not settings then return end
+    local owner = SarychUI.modules and SarychUI.modules.mainmenubar
+    if owner and owner.GetAppearanceSetting and not owner:GetAppearanceSetting("hidePageNumbers", false) then return end
     
     -- Проверяем иерархию настроек для номеров страниц
     local hidePageNumbers = settings.hidePageNumbers
@@ -125,6 +105,8 @@ end
 function CombatAnimations:FadeInPageNumbers()
     local settings = GetModuleSettings("mainmenubar")
     if not settings then return end
+    local owner = SarychUI.modules and SarychUI.modules.mainmenubar
+    if owner and owner.GetAppearanceSetting and not owner:GetAppearanceSetting("hidePageNumbers", false) then return end
     
     -- Проверяем иерархию настроек для номеров страниц
     local hidePageNumbers = settings.hidePageNumbers

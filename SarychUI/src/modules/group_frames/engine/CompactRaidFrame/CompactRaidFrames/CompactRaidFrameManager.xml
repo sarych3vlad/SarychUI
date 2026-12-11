@@ -201,7 +201,8 @@
           </Layer>
         </Layers>
         <Frames>
-          <Button name="$parentMover" parentKey="mover">
+          <!-- Edit handles must remain clickable above overlapping panels. -->
+          <Button name="$parentMover" parentKey="mover" frameStrata="TOOLTIP">
             <Size x="32" y="16" />
             <Anchors>
               <Anchor point="BOTTOMLEFT" relativeTo="$parent" relativePoint="TOPLEFT">
@@ -233,7 +234,7 @@
             </Scripts>
             <NormalTexture file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\Raid-Move-Up" />
           </Button>
-          <Button name="$parentResizer" parentKey="resizer">
+          <Button name="$parentResizer" parentKey="resizer" frameStrata="TOOLTIP">
             <Size x="32" y="16" />
             <Anchors>
               <Anchor point="BOTTOM" relativeTo="$parent">
@@ -274,7 +275,6 @@
             self:GetNormalTexture():SetDrawLayer("OVERLAY");
           </OnLoad>
           <OnClick>
-            if UnitAffectingCombat("player") then return DEFAULT_CHAT_FRAME:AddMessage(COMPACT_UNIT_FRAME_COMBATLOCK_FUNC); end
             CompactRaidFrameManager_Toggle(self:GetParent());
           </OnClick>
           <OnMouseDown>
@@ -537,6 +537,34 @@
                 </Scripts>
                 <NormalTexture file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\Buttons\UI-GroupLoot-Pass-Up" />
               </Button>
+            </Frames>
+          </Frame>
+          <Frame name="$parentMagnetismOptions" parentKey="magnetismOptions" hidden="true">
+            <Size x="200" y="32" />
+            <Frames>
+              <CheckButton name="$parentToggle" parentKey="toggle" inherits="SarychUICUF_UICheckButtonTemplate">
+                <Size x="24" y="24" />
+                <Anchors>
+                  <Anchor point="LEFT" x="18" y="0" />
+                </Anchors>
+                <Layers>
+                  <Layer level="ARTWORK">
+                    <FontString name="$parentText" inherits="GameFontNormalSmall" parentKey="text" justifyH="LEFT">
+                      <Size x="148" y="30" />
+                      <Anchors>
+                        <Anchor point="LEFT" relativePoint="RIGHT" x="-2" y="0" />
+                      </Anchors>
+                    </FontString>
+                  </Layer>
+                </Layers>
+                <HitRectInsets>
+                  <AbsInset left="0" right="-146" top="0" bottom="0" />
+                </HitRectInsets>
+                <Scripts>
+                  <OnShow function="CompactRaidFrameManager_UpdateMagnetismToggle" />
+                  <OnClick function="CompactRaidFrameManager_MagnetismToggle_OnClick" />
+                </Scripts>
+              </CheckButton>
             </Frames>
           </Frame>
           <Frame name="$parentLeaderOptions" parentKey="leaderOptions" hidden="true">

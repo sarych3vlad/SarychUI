@@ -8,16 +8,61 @@ local MANA = 0
 local IS_DRUID = module.PLAYER_CLASS == "DRUID"
 local plate, health, power, mana
 
+local idleUntil = 0
+local lastH, lastMaxH, lastP, lastMaxP, lastType, lastM, lastMaxM
+local lastCombat, lastDead
+local function MovedAwayFromRest(value, previous, restsAtZero)
+ if previous == nil then return true end
+ if restsAtZero then return value > previous end
+ return value < previous
+end
+local function ObserveValues()
+ local h, mh = UnitHealth("player"), UnitHealthMax("player")
+ local pt = UnitPowerType("player")
+ local p, mp = UnitPower("player"), UnitPowerMax("player")
+ local m, mm = UnitPower("player", MANA), UnitPowerMax("player", MANA)
+ local combat = UnitAffectingCombat("player") and true or false
+ local dead = UnitIsDeadOrGhost("player") and true or false
+ -- Recovery must not continually extend the out-of-combat visibility window.
+ -- This is a value-direction rule, not a claim about the source of a heal.
+ local changed = MovedAwayFromRest(h, lastH) or mh ~= lastMaxH
+ if module:Flag("plate", "showPower", true) then
+  changed = changed or MovedAwayFromRest(p, lastP, pt == 1 or pt == 6)
+   or mp ~= lastMaxP or pt ~= lastType
+ end
+ if IS_DRUID and module:Flag("plate", "druidMana", true) and pt ~= MANA then
+  changed = changed or MovedAwayFromRest(m, lastM) or mm ~= lastMaxM
+ end
+ if changed or (lastCombat and not combat) or (lastDead and not dead) then idleUntil = GetTime() + 3 end
+ lastH, lastMaxH, lastP, lastMaxP, lastType = h, mh, p, mp, pt
+ lastM, lastMaxM, lastCombat = m, mm, combat
+ lastDead = dead
+end
+
+local function IsInVehicle()
+ return (UnitInVehicle and UnitInVehicle("player"))
+  or (UnitHasVehicleUI and UnitHasVehicleUI("player")) or false
+end
+
 local function IsWanted()
-	if module:Flag("plate", "alwaysShow", false) then
-		return true
-	end
-	-- На входе в мир /reload max HP ещё 0 — не считаем это «изменением», иначе вспышка.
-	local maxH = UnitHealthMax("player")
-	if not maxH or maxH <= 0 then
-		return false
-	end
-	return UnitAffectingCombat("player") or UnitHealth("player") < maxH
+ if IsInVehicle() then return false end
+ if UnitIsDeadOrGhost("player") then return false end
+ if module:Flag("plate", "alwaysShow", false) then return true end
+ local maxH = UnitHealthMax("player")
+ if not maxH or maxH <= 0 then return false end
+ if UnitAffectingCombat("player") then return true end
+ local changed = UnitHealth("player") < maxH
+ if module:Flag("plate", "showPower", true) then
+  local pt = UnitPowerType("player")
+  local p, mp = UnitPower("player"), UnitPowerMax("player")
+  -- Rage/runic power are idle at zero; mana/energy/focus at full.
+  changed = changed or (mp > 0 and ((pt == 1 or pt == 6) and p > 0
+   or (pt ~= 1 and pt ~= 6 and p < mp)))
+ end
+ if IS_DRUID and module:Flag("plate", "druidMana", true) and UnitPowerType("player") ~= MANA then
+  changed = changed or UnitPower("player", MANA) < UnitPowerMax("player", MANA)
+ end
+ return changed and GetTime() < idleUntil
 end
 
 -- Shared with runes / other companions that follow plate visibility.
@@ -25,13 +70,26 @@ function module:IsPlayerPanelWanted()
 	return IsWanted()
 end
 
-local function NotifyVisibility(shown, alpha)
-	if module.SyncRunesToPlateVisibility then
-		module:SyncRunesToPlateVisibility(shown, alpha)
-	end
-	if module.SyncTotemsToPlateVisibility then
-		module:SyncTotemsToPlateVisibility(shown, alpha)
-	end
+local function UpdateVisibility()
+ if not plate then return end
+ -- Policy and projection changes share one reversible alpha transition.
+ -- Keep the last anchor while fading if the projection becomes unavailable.
+ local wanted = not plate._nativeProjectionHidden and IsWanted() and true or false
+ if plate._wanted == wanted then return end
+ plate._wanted = wanted
+ UIFrameFadeRemoveFrame(plate)
+ if wanted and not plate:IsShown() then plate:SetAlpha(0); plate:Show() end
+ local target = wanted and 1 or 0
+ local duration = module:Num("plate", "fadeTime", 0.5)
+ local function Finish()
+  if not plate._wanted then plate:Hide() end
+ end
+ if duration <= 0 or plate:GetAlpha() == target or not plate:IsShown() then
+  plate:SetAlpha(target); Finish()
+ else
+  UIFrameFade(plate, {mode = wanted and "IN" or "OUT", timeToFade = duration,
+   startAlpha = plate:GetAlpha(), endAlpha = target, finishedFunc = Finish})
+ end
 end
 
 local function HealthColor()
@@ -79,11 +137,10 @@ local function UpdatePower()
 		power._ptoken = ptoken
 		module:SetBarColor(power, module:PowerRGB(ptype, ptoken))
 	end
-	power:SetValue(cur)
 	power.text:SetText(module:FormatValue(cur))
-	-- UnitFrameLayers: feedback glow / full-power pulse / cast cost prediction
-	if module.OnPlatePowerUpdate then
-		module:OnPlatePowerUpdate(power, cur, maxP, ptype)
+	-- UFL owns the visual value while enabled; text always shows actual power.
+	if not (module.OnPlatePowerUpdate and module:OnPlatePowerUpdate(power, cur, maxP, ptype)) then
+		power:SetValue(cur)
 	end
 end
 
@@ -107,10 +164,10 @@ end
 
 local function Layout()
 	if not plate then return end
-	local w = module:Num("plate", "width", 150)
-	local hh = module:Num("plate", "healthHeight", 14)
-	local ph = module:Num("plate", "powerHeight", 6)
-	local gap = module:Num("plate", "gap", 0)
+	local w = module:Num("plate", "width", 130)
+	local hh = module:Num("plate", "healthHeight", 4.8)
+	local ph = module:Num("plate", "powerHeight", 4.8)
+	local gap = module:Num("plate", "gap", 1)
 	local showPower = module:Flag("plate", "showPower", true)
 	local showMana = ManaWanted()
 	local manaH = math.max(math.floor(ph * 0.5), 2)
@@ -134,17 +191,9 @@ local function Ensure()
 	if plate then return end
 	plate = CreateFrame("Frame", "SarychUIPlayerPlate", UIParent)
 	plate:SetFrameStrata("MEDIUM")
-	plate:SetBackdrop({
-		bgFile = [[Interface\Buttons\WHITE8X8]],
-		edgeFile = [[Interface\Buttons\WHITE8X8]],
-		edgeSize = 1,
-		insets = { left = 1, right = 1, top = 1, bottom = 1 },
-	})
-	plate:SetBackdropColor(0, 0, 0, 0.55)
-	plate:SetBackdropBorderColor(0, 0, 0, 1)
 	health = module:MakeBar(plate)
-	power = module:MakeBar(plate)
-	mana = module:MakeBar(plate)
+	power = module:MakeBar(plate, true)
+	mana = module:MakeBar(plate, true)
 	mana.text:Hide()
 	module:SetBarColor(mana, module:PowerRGB(MANA))
 
@@ -155,7 +204,7 @@ local function Ensure()
 	local healthBg = plate:CreateTexture(nil, "BACKGROUND")
 	healthBg:SetTexture([[Interface\Buttons\WHITE8X8]])
 	healthBg:SetAllPoints(health)
-	healthBg:SetVertexColor(0.1, 0.1, 0.1, 0.85)
+	healthBg:SetVertexColor(0.2, 0.2, 0.2, 0.85)
 	health.bg:Hide()
 	health.bg = healthBg
 	plate.unit = "player"
@@ -166,6 +215,7 @@ local function Ensure()
 	module:RegisterDrag("playerPlate", plate, "plate", "Панель игрока")
 	plate:Hide()
 	plate:SetScript("OnUpdate", function(self, elapsed)
+        ObserveValues()
 		local curH, curP = UnitHealth("player"), UnitPower("player")
 		if curH ~= self._h then
 			self._h = curH
@@ -186,52 +236,34 @@ local function Ensure()
 				UpdateMana()
 			end
 		end
-		if IsWanted() then
-			self:SetAlpha(1)
-			NotifyVisibility(true, 1)
-			return
-		end
-		local fade = module:Num("plate", "fadeTime", 0.5)
-		local a = fade > 0 and self:GetAlpha() - elapsed / fade or 0
-		if a > 0 then
-			self:SetAlpha(a)
-			NotifyVisibility(true, a)
-		else
-			self:Hide()
-			NotifyVisibility(false, 0)
-		end
+        UpdateVisibility()
 	end)
 end
 
 local function ShowIfWanted()
-	if not IsWanted() then
-		if plate then
-			plate:SetAlpha(1)
-			plate:Hide()
-		end
-		NotifyVisibility(false, 0)
-		return
-	end
-	Ensure()
-	plate._h, plate._p, plate._m = nil, nil, nil
-	plate:SetAlpha(1)
-	plate:Show()
-	NotifyVisibility(true, 1)
-	UpdateHealth()
-	UpdatePower()
-	UpdateMana()
+ Ensure()
+ ObserveValues()
+ UpdateHealth()
+ UpdatePower()
+ UpdateMana()
+ UpdateVisibility()
 end
 
 function module:RefreshPlayerPanelVisibility()
 	ShowIfWanted()
 end
 
+function module:RefreshPlateTextures()
+	if not plate then return end
+	for _, bar in ipairs({health, power, mana}) do self:ApplyBarTexture(bar) end
+end
+
 function module:RefreshPlate()
 	Ensure()
+	self:RefreshPlateTextures()
 	if self.AttachPlatePrediction then
 		self:AttachPlatePrediction(plate, health, power)
 	end
-	plate:Hide()
 	Layout()
 	module:ApplyPoint(plate, "plate")
 	local showText = module:Flag("plate", "showText", true)
@@ -269,44 +301,40 @@ function module:RefreshPlate()
 
 	if not self._plateEvents then
 		self._plateEvents = CreateFrame("Frame")
-		self._plateEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
-		self._plateEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
-		self._plateEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
-		self._plateEvents:RegisterEvent("UNIT_HEALTH")
-		self._plateEvents:RegisterEvent("UNIT_MAXHEALTH")
-		self._plateEvents:RegisterEvent("UNIT_DISPLAYPOWER")
-		self._plateEvents:SetScript("OnEvent", function(_, event, unit)
-			if event == "PLAYER_REGEN_DISABLED" then
-				ShowIfWanted()
-			elseif event == "UNIT_DISPLAYPOWER" and unit == "player" then
-				Layout()
-				ShowIfWanted()
-			elseif event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
-				if unit == "player" then
-					if event == "UNIT_MAXHEALTH" and module.OnPlateMaxHealthUpdate then
-						module:OnPlateMaxHealthUpdate()
-					end
-					ShowIfWanted()
-				end
-			else
-				ShowIfWanted()
-			end
-		end)
+        self._plateEvents:SetScript("OnUpdate", function()
+            if module.TickNativeResources then module:TickNativeResources(); UpdateVisibility() end
+        end)
+        for _, event in ipairs({"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD",
+            "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "UNIT_HEALTH", "UNIT_MAXHEALTH",
+            "UNIT_DISPLAYPOWER", "UNIT_MANA", "UNIT_MAXMANA", "UNIT_RAGE", "UNIT_MAXRAGE",
+            "UNIT_ENERGY", "UNIT_MAXENERGY", "UNIT_FOCUS", "UNIT_MAXFOCUS",
+            "UNIT_RUNIC_POWER", "UNIT_MAXRUNIC_POWER", "UNIT_ENTERED_VEHICLE", "UNIT_EXITED_VEHICLE"}) do
+            self._plateEvents:RegisterEvent(event)
+        end
+        self._plateEvents:SetScript("OnEvent", function(_, event, unit)
+            if event:match("^UNIT_") and unit ~= "player" then return end
+            if event == "UNIT_DISPLAYPOWER" then Layout() end
+            if event == "UNIT_MAXHEALTH" and module.OnPlateMaxHealthUpdate then module:OnPlateMaxHealthUpdate() end
+            ShowIfWanted()
+        end)
 	end
 end
 
 function module:DisablePlate()
+	if self.StopNativeResources then self:StopNativeResources() end
 	module:StopDrag("playerPlate")
 	if self.DisablePlatePrediction then
 		self:DisablePlatePrediction()
 	end
 	if plate then
+        UIFrameFadeRemoveFrame(plate)
+        plate._wanted = nil
 		plate:Hide()
 	end
-	NotifyVisibility(false, 0)
 	if self._plateEvents then
 		self._plateEvents:UnregisterAllEvents()
 		self._plateEvents:SetScript("OnEvent", nil)
+		self._plateEvents:SetScript("OnUpdate", nil)
 		self._plateEvents = nil
 	end
 end

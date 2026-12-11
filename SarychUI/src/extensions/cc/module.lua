@@ -23,8 +23,38 @@ local function getSetting(key, default)
     return default
 end
 
-local function PartyAbilityExempt(frame)
-    return frame and frame.__sary_partyAbility and getSetting("partyAbilitiesExempt", true)
+-- Keep the existing bar settings in place so saved dimensions and profiles survive
+-- the move from castbar settings to the shared GCD page.
+function module:GetGCDConfig()
+    local modules = SarychUI.db.profile.modules
+    modules.castbar = modules.castbar or {}
+    modules.castbar.gcd = modules.castbar.gcd or {}
+    return modules.castbar.gcd
+end
+
+function module:IsGCDBarEnabled()
+    return isEnabledFlag and getSetting("enabled", true) and self:GetGCDConfig().enabled == true
+end
+
+-- The same ray artwork and rotation are used by circular cooldowns elsewhere.
+-- Only our own hosts receive textures; native protected cooldowns are untouched.
+function module:PaintGCDEdge(host, anchor, remainingFraction)
+    if not host.gcdEdgeTexture then
+        host.gcdEdgeTexture = host:CreateTexture(nil, "OVERLAY")
+        host.gcdEdgeTexture:SetBlendMode("ADD")
+    end
+    SarychUI.TextureCooldown.SetCircularEdge(host.gcdEdgeTexture, anchor, math.pi * 2 * remainingFraction)
+    host.gcdEdgeTexture:Show()
+end
+
+local function RefreshGCDBar()
+    local castbar = SarychUI.modules.castbar
+    if castbar and castbar.ApplyAttackTimers then castbar:ApplyAttackTimers() end
+end
+
+local function SizeExempt(frame)
+    return frame and ((frame.__sary_partyAbility and getSetting("partyAbilitiesExempt", true))
+        or (frame.__sary_personalResource and getSetting("personalResourcesExempt", true)))
 end
 
 local function WithinDisplayLimit(remaining)
@@ -51,8 +81,8 @@ end
 -- locations are resolved by CooldownText; disabling one never hides its timer.
 module.TimerContexts = {
     "actionBars", "petBar", "forms", "spellbook", "items", "playerAuras",
-    "unitAuras", "groupAuras", "auraTracking", "trackedCooldowns", "arena",
-    "diminishings", "petLifetime", "internalCooldowns", "castbar", "other",
+    "unitAuras", "groupAuras", "auraTracking", "trackedCooldowns", "personalResources", "arena",
+    "diminishings", "petLifetime", "internalCooldowns", "castbar", "nameplateGCD", "other",
 }
 local timerContexts = setmetatable({}, { __mode = "k" })
 function module:SetTimerContext(frame, context)
@@ -64,16 +94,19 @@ function module:GetTimerContext(frame)
     for _ = 1, 6 do
         if not frame then break end
         if timerContexts[frame] then return timerContexts[frame] end
+        if frame.__sary_nameplateGCD then return "nameplateGCD" end
         if frame.__sary_petLifetime then return "petLifetime" end
         if frame.__sary_arenaDR then return "diminishings" end
         if frame.__sary_arenaTrinket then return "arena" end
         if frame.__sary_partyAbility then return "trackedCooldowns" end
+        if frame.__sary_personalResource then return "personalResources" end
         local name = frame.GetName and frame:GetName() or ""
         if name:match("^PetActionButton") then return "petBar" end
         if name:match("^ShapeshiftButton") then return "forms" end
         if name:match("^SpellButton") then return "spellbook" end
         if name:match("^ActionButton") or name:match("^MultiBar") or name:match("^BonusActionButton")
-            or name:match("^VehicleMenuBarActionButton") or name:match("^SarychUIActionButton") then return "actionBars" end
+            or name:match("^VehicleMenuBarActionButton") or name:match("^SarychUIActionButton")
+            or name:match("^SarychUI_CreatedBar") then return "actionBars" end
         if name:match("^ContainerFrame") or name:match("^Character.*Slot") then return "items" end
         if name:match("^BuffButton") or name:match("^DebuffButton") or name:match("^TempEnchant") then return "playerAuras" end
         if name:match("^TargetFrame") or name:match("^FocusFrame") or name:match("^PetFrame") then return "unitAuras" end
@@ -121,7 +154,7 @@ function module:UpdateTimerText(text, remaining, duration, owner, preserveAppear
         and remaining > 0
         and WithinDisplayLimit(remaining)
         and (periodic or duration > SarychUI.CooldownText.MinimumDuration(getSetting("minDuration")))
-    if allowed and not PartyAbilityExempt(owner) then
+    if allowed and not SizeExempt(owner) then
         allowed = size >= getSetting("minIconSize", 23)
             and owner:GetEffectiveScale() / UIParent:GetEffectiveScale() >= getSetting("minScale", 0.5)
     end
@@ -149,6 +182,8 @@ end
 local ccState = setmetatable({}, { __mode = "k" })
 local activeCountdowns = setmetatable({}, { __mode = "k" })
 local actionCountdowns = setmetatable({}, { __mode = "k" })
+local freeCountdownHosts = {}
+local freeGCDEdgeHosts = {}
 
 -- Addon folder names are stable profile keys; titles are only display labels.
 -- The client discovers installed addons at startup, including load-on-demand ones.
@@ -183,7 +218,7 @@ local function NamedAddonOwner(frame)
         if not frame or frame == UIParent then break end
         -- Explicit SUI contexts take precedence over a foreign ancestor.
         if timerContexts[frame] or frame.__sary_partyAbility or frame.__sary_arenaTrinket
-            or frame.__sary_arenaDR or frame.__sary_petLifetime then return "SarychUI" end
+            or frame.__sary_arenaDR or frame.__sary_petLifetime or frame.__sary_nameplateGCD then return "SarychUI" end
         local name = frame.GetName and frame:GetName()
         if name then
             if name:lower():match("^sarychui") then return "SarychUI" end
@@ -247,6 +282,7 @@ local function ClearCountdown(state, frame)
     state.duration = nil
     state.nextUpdate = nil
     HideCountdown(state)
+    if state.edgeHost then state.edgeHost:Hide() end
 end
 
 local ensureText
@@ -279,6 +315,39 @@ local function CountdownTextureAlpha(frame)
     local alpha = texture and texture.GetAlpha and texture:GetAlpha() or 1
     if owner.GetEffectiveAlpha then return alpha * owner:GetEffectiveAlpha() end
     return alpha * (owner:GetAlpha() or 1)
+end
+
+local function UpdateGCDEdge(frame, state, now)
+    if not isEnabledFlag or not getSetting("gcdEdge", false) or not state.start or state.duration > 1.5 then
+        if state.edgeHost then state.edgeHost:Hide() end
+        return
+    end
+    local owner = frame:GetParent()
+    local context = module:GetTimerContext(frame)
+    local visible = state.start + state.duration > now
+        and (context == "actionBars" or context == "petBar" or context == "forms")
+        and owner and owner:IsVisible() and frame:IsVisible()
+        and not frame.__sary_cc_noCount and not frame.__sary_controlAura
+        and AddonTimerAllowed(state)
+    if not visible then
+        if state.edgeHost then state.edgeHost:Hide() end
+        return
+    end
+    local host = state.edgeHost
+    if not host then
+        host = table.remove(freeGCDEdgeHosts) or CreateFrame("Frame", nil, UIParent)
+        host:ClearAllPoints()
+        host:SetAllPoints(frame)
+        host:EnableMouse(false)
+        state.edgeHost = host
+    end
+    local strata, level = frame:GetFrameStrata(), frame:GetFrameLevel() + 1
+    if host:GetFrameStrata() ~= strata then host:SetFrameStrata(strata) end
+    if host:GetFrameLevel() ~= level then host:SetFrameLevel(level) end
+    local alpha = CountdownTextureAlpha(frame)
+    if host:GetAlpha() ~= alpha then host:SetAlpha(alpha) end
+    module:PaintGCDEdge(host, host, min(1, (state.start + state.duration - now) / state.duration))
+    host:Show()
 end
 
 -- Per-frame update
@@ -316,9 +385,12 @@ local function cooldown_OnUpdate(frame, elapsed, now)
         return
     end
 
-    if not PartyAbilityExempt(frame) then
+    if not SizeExempt(frame) then
         local minIconSize = getSetting("minIconSize", 23)
-        if frame:GetWidth() < minIconSize or frame:GetHeight() < minIconSize then
+        -- Dedicated nameplate GCD icons are intentionally compact (22 by
+        -- default). Their visibility follows the GCD toggle, not this generic
+        -- small-icon filter; scale and the other timer settings still apply.
+        if not frame.__sary_nameplateGCD and (frame:GetWidth() < minIconSize or frame:GetHeight() < minIconSize) then
             HideCountdown(state)
             state.nextUpdate = 0
             return
@@ -379,23 +451,35 @@ ensureText = function(frame)
     -- Owned, unprotected icons carry text anchored to their cooldown. Parent
     -- it to the icon so hiding/dimming only the sweep (e.g. DR) does not dim
     -- the digits. Blizzard widgets retain the detached, non-tainting path.
-    state.attached = (frame.__sary_partyAbility or frame.__sary_arenaTrinket or frame.__sary_arenaDR or frame.__sary_petLifetime)
+    state.attached = (frame.__sary_partyAbility or frame.__sary_arenaTrinket or frame.__sary_arenaDR or frame.__sary_petLifetime or frame.__sary_nameplateGCD)
         and not (frame.IsProtected and frame:IsProtected()) or false
-    local host = CreateFrame("Frame", nil, state.attached and parent or UIParent)
+    local hostParent = state.attached and parent or UIParent
+    local host = state.host or table.remove(freeCountdownHosts)
+    if not host then
+        host = CreateFrame("Frame", nil, hostParent)
+        host.countdownText = host:CreateFontString(nil, "OVERLAY")
+    elseif host:GetParent() ~= hostParent then
+        host:SetParent(hostParent)
+    end
+    host:ClearAllPoints()
     host:SetAllPoints(frame)
     host:SetAlpha(1)
     host:EnableMouse(false)
     state.host = host
     SyncCountdownLayer(frame, state)
 
-    local text = host:CreateFontString(nil, "OVERLAY")
+    local text = host.countdownText
+    text:ClearAllPoints()
     text:SetPoint("CENTER", host, "CENTER", 0, 1)
+    text:SetAlpha(1)
 
     local fontPath = ResolveFontPath(getSetting("font", "Friz Quadrata TT"))
     local fontFlags = getSetting("fontFlags", "OUTLINE")
     local fontSizeLarge = getSetting("fontSizeLarge", 12)
     local adjustedSize = max(fontSizeLarge * scale, 1)
     text:SetFont(fontPath, adjustedSize, fontFlags)
+    -- A newly created FontString has no inherited font in the 3.3.5 client.
+    text:SetText("")
 
     local color = getSetting("defaultColor", {1, 1, 1, 1})
     text:SetTextColor(color[1], color[2], color[3], color[4] or 1)
@@ -407,12 +491,25 @@ ensureText = function(frame)
 end
 
 -- Central SetCooldown bridge
+local COOLDOWN_CLOCK_WRAP = 2^32 / 1000
 local function handleSetCooldown(frame, start, duration, enable, native)
 	if not frame then return end
     local state = State(frame)
     state.native = native and true or nil
+    state.nativeCaptureSkipped = nil
     if enable == 0 or type(start) ~= "number" or type(duration) ~= "number"
-        or start <= 0 or duration <= 0 or start + duration <= GetTime() then
+        or start == 0 or duration <= 0 then
+        ClearCountdown(state, frame)
+        return
+    end
+    local now = GetTime()
+    -- A cooldown begun before the current uptime can have a negative start.
+    -- The client may expose it as unsigned milliseconds (about 49.7 days ahead).
+    -- Unwrap the timestamp only; actual multi-day durations remain unchanged.
+    if start > now + COOLDOWN_CLOCK_WRAP / 2 then
+        start = start - COOLDOWN_CLOCK_WRAP
+    end
+    if start + duration <= now then
         ClearCountdown(state, frame)
         return
     end
@@ -422,6 +519,7 @@ local function handleSetCooldown(frame, start, duration, enable, native)
         state.duration = duration
         state.nextUpdate = 0
     end
+    return state
 end
 
 -- Observe the shared native method, not CooldownFrame_SetTimer or individual
@@ -437,12 +535,13 @@ local function InstallNativeCapture()
     hooksecurefunc(methods, "SetCooldown", function(frame, start, duration)
         -- Owners with their own timer can opt out. Explicit SarychUI_NotifyCooldown
         -- calls remain authoritative for SUI views that deliberately use this flag.
-        if frame.noCooldownCount or frame.__sary_cc_noCount then return end
-        if type(start) == "number" and type(duration) == "number"
-            and start > 0 and duration > 0 and start + duration > GetTime() then
-            CaptureAddonOwner(frame, State(frame))
+        if frame.noCooldownCount or frame.__sary_cc_noCount then
+            local state = ccState[frame]
+            if state then state.nativeCaptureSkipped = true end
+            return
         end
-        handleSetCooldown(frame, start, duration, 1, true)
+        local state = handleSetCooldown(frame, start, duration, 1, true)
+        if state then CaptureAddonOwner(frame, state) end
     end)
     nativeCaptureInstalled = true
 end
@@ -465,18 +564,29 @@ local INVENTORY_SLOT_NAMES = {
     "RangedSlot", "TabardSlot",
 }
 local inventorySlotIDs = {}
+local function ActionIdentity(button)
+    local framework = SarychUI.ActionBars
+    local stored = framework and framework.storedButtons and framework.storedButtons[button]
+    if stored then return stored.enabled and stored.get() or nil end
+    return button and button.action
+end
 local function CaptureActionButton(button, cooldown)
     if not cooldown then return end
     local state = State(cooldown)
     module:SetTimerContext(cooldown, "actionBars")
     state.button = button
     actionCountdowns[cooldown] = button and state or nil
-    local action = button and button.action
+    local action = ActionIdentity(button)
     if state.action ~= action then
         ClearCountdown(state, cooldown)
         state.action = action
     end
-    if button and button.action and button.action > 0 and GetActionCooldown then
+    local framework = SarychUI.ActionBars
+    if framework and framework.storedButtons and framework.storedButtons[button] then
+        local start, duration, enable = 0, 0, 0
+        if action then start, duration, enable = framework:GetButtonCooldown(button) end
+        handleSetCooldown(cooldown, start, duration, enable, true)
+    elseif button and button.action and button.action > 0 and GetActionCooldown then
         local start, duration, enable = GetActionCooldown(button.action)
         -- The action API is authoritative. A reset can turn a long cooldown
         -- into zero (or only the GCD) before its old end time is reached.
@@ -486,7 +596,7 @@ local function CaptureActionButton(button, cooldown)
     end
 end
 
-local function CaptureCooldownSources()
+local function CaptureCooldownSources(reconstructSpellbook)
     if not isEnabledFlag then return end
     for p = 1, #BAR_PREFIXES do
         local prefix = BAR_PREFIXES[p]
@@ -502,6 +612,9 @@ local function CaptureCooldownSources()
             CaptureActionButton(button, button.cooldown or button.Cooldown
                 or _G["SarychUIActionButton" .. i .. "Cooldown"])
         end
+    end
+    for _, button in ipairs(SarychUI.ActionBars and SarychUI.ActionBars.extraButtons or {}) do
+        CaptureActionButton(button, button.cooldown or _G[button:GetName() .. "Cooldown"])
     end
     local bars = SarychUI and SarychUI.FrostAtomBars
     if bars and bars.IsActive and bars.IsActive() and bars.ForEachStyledButton then
@@ -534,8 +647,15 @@ local function CaptureCooldownSources()
             if button and cooldown then
                 local id = SpellBook_GetSpellID(button:GetID())
                 if id and button:IsShown() and cooldown:IsShown() then
-                    local start, duration, enable = GetSpellCooldown(id, SpellBookFrame.bookType)
-                    handleSetCooldown(cooldown, start, duration, enable, true)
+                    local state = ccState[cooldown]
+                    -- Native button painting already captured positive values.
+                    -- Rebuild on settings/enable, missing capture, or an owner
+                    -- opt-out that skipped an intervening native update.
+                    if reconstructSpellbook or not nativeCaptureInstalled or not state
+                        or not state.native or not state.start or state.nativeCaptureSkipped then
+                        local start, duration, enable = GetSpellCooldown(id, SpellBookFrame.bookType)
+                        handleSetCooldown(cooldown, start, duration, enable, true)
+                    end
                 else
                     handleSetCooldown(cooldown, 0, 0)
                 end
@@ -597,12 +717,13 @@ local driver = CreateFrame("Frame")
 local activeCheckElapsed = 0
 driver:Hide()
 driver:SetScript("OnEvent", function(self)
-    self.refreshPending = true
+    self.refreshPending = self.refreshPending or true
 end)
 driver:SetScript("OnUpdate", function(_, elapsed)
     if driver.refreshPending then
+        local reconstructSpellbook = driver.refreshPending == "reconstructSpellbook"
         driver.refreshPending = nil
-        CaptureCooldownSources()
+        CaptureCooldownSources(reconstructSpellbook)
     end
     activeCheckElapsed = activeCheckElapsed + elapsed
     local refreshActions = activeCheckElapsed >= 0.5
@@ -611,14 +732,15 @@ driver:SetScript("OnUpdate", function(_, elapsed)
     end
     for frame, state in pairs(actionCountdowns) do
         -- Keep the per-frame page/form guard, including idle action slots.
-        if refreshActions or state.action ~= state.button.action then
+        if refreshActions or state.action ~= ActionIdentity(state.button) then
             CaptureActionButton(state.button, frame)
         end
     end
     if next(activeCountdowns) then
         local now = GetTime()
-        for frame in pairs(activeCountdowns) do
+        for frame, state in pairs(activeCountdowns) do
             cooldown_OnUpdate(frame, elapsed, now)
+            UpdateGCDEdge(frame, state, now)
         end
     end
 end)
@@ -636,7 +758,15 @@ function SarychUI_ReleaseCooldown(frame)
     local state = frame and ccState[frame]
     if not state then return end
     ClearCountdown(state, frame)
-    if state.host then state.host:ClearAllPoints() end
+    if state.edgeHost then
+        state.edgeHost:ClearAllPoints()
+        freeGCDEdgeHosts[#freeGCDEdgeHosts + 1] = state.edgeHost
+    end
+    if state.host then
+        state.host:ClearAllPoints()
+        if state.host:GetParent() ~= UIParent then state.host:SetParent(UIParent) end
+        freeCountdownHosts[#freeCountdownHosts + 1] = state.host
+    end
     timerContexts[frame] = nil
     ccState[frame] = nil
     actionCountdowns[frame] = nil
@@ -670,9 +800,10 @@ InstallNativeCapture()
 
 function module:ApplySettings()
     isEnabledFlag = DB() and DB().enabled ~= false
+    RefreshGCDBar()
     if hooksInstalled then
         if isEnabledFlag then
-            driver.refreshPending = true
+            driver.refreshPending = "reconstructSpellbook"
             driver:Show()
         else
             driver:Hide()
@@ -680,6 +811,7 @@ function module:ApplySettings()
     end
     for _, state in pairs(ccState) do
         state.nextUpdate = 0
+        if state.edgeHost and (not isEnabledFlag or not getSetting("gcdEdge", false)) then state.edgeHost:Hide() end
         if not isEnabledFlag or not AddonTimerAllowed(state)
             or (state.start and not WithinDisplayLimit(state.start + state.duration - GetTime())) then
             HideCountdown(state)
@@ -702,9 +834,11 @@ end
 
 function module:Disable()
     isEnabledFlag = false
+    RefreshGCDBar()
     driver:Hide()
     for _, state in pairs(ccState) do
         HideCountdown(state)
+        if state.edgeHost then state.edgeHost:Hide() end
         state.nextUpdate = 0
     end
 

@@ -33,10 +33,10 @@ local function DebuffColor(region, state)
 	if Style:GetDebuffOriginalColor() then
 		local color = state.originalColor
 		local _, _, _, a = Style.GetColor()
-		state.vertexSetter(region, color[1] or 1, color[2] or 1, color[3] or 1,
+		SarychUI.Frameworks.SetVertexColorIfChanged(region, state.vertexSetter, color[1] or 1, color[2] or 1, color[3] or 1,
 			(color[4] or 1) * a)
 	else
-		state.vertexSetter(region, Style:GetBorderColor())
+		SarychUI.Frameworks.SetVertexColorIfChanged(region, state.vertexSetter, Style:GetBorderColor())
 	end
 end
 
@@ -88,27 +88,28 @@ function Style:StyleAuraButton(button)
 		end
 		border.SetVertexColor = function(region, r, g, b, a)
 			if Style.enabled then
-				state.originalColor = { r, g, b, a or 1 }
+				local color = state.originalColor
+				color[1], color[2], color[3], color[4] = r, g, b, a or 1
 				if state.isDebuff then
 					return DebuffColor(region, state)
 				end
-				return state.vertexSetter(region, Style:GetBorderColor())
+				return SarychUI.Frameworks.SetVertexColorIfChanged(region, state.vertexSetter, Style:GetBorderColor())
 			end
 			return state.vertexSetter(region, r, g, b, a)
 		end
 	end
 	if black then
-		state.textureSetter(border, BorderTexture(state))
-		border:SetTexCoord(0, 1, 0, 1)
-		border:ClearAllPoints()
-		border:SetAllPoints(button)
+		local texture = BorderTexture(state)
+		if border:GetTexture() ~= texture then state.textureSetter(border, texture) end
+		if not SarychUI.Frameworks.TextureCoordsMatch(border, 0, 1, 0, 1) then border:SetTexCoord(0, 1, 0, 1) end
+		SarychUI.Frameworks.SetRegionInset(border, button, 0)
 	end
 	if isDebuff then
 		DebuffColor(border, state)
 	else
-		state.vertexSetter(border, self:GetBorderColor())
+		SarychUI.Frameworks.SetVertexColorIfChanged(border, state.vertexSetter, self:GetBorderColor())
 	end
-	if black then border:Show() end
+	if black and not border:IsShown() then border:Show() end
 end
 
 function Style:ApplyAuras()

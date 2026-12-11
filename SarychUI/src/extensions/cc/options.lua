@@ -51,6 +51,32 @@ local function SetAndPreview(key, value)
     end
 end
 
+local function RefreshGCDOptions()
+    if SarychUI.GcdCooldownPreview then
+        SarychUI.GcdCooldownPreview:ClearLiveValue("minDuration")
+        SarychUI.GcdCooldownPreview:RefreshAll()
+    end
+    if SarychUI.CastbarTimerPreview then SarychUI.CastbarTimerPreview:RefreshAll() end
+    if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+end
+
+local function GCDField(key, name, order, min, max, step, default, percent)
+    return {
+        type = "range", name = name, order = order, width = "full",
+        min = min, max = max, step = step, isPercent = percent,
+        get = function()
+            local value = module:GetGCDConfig()[key]
+            if value == nil then return default end
+            return value
+        end,
+        set = function(_, value)
+            module:GetGCDConfig()[key] = value
+            module:ApplySettings()
+            RefreshGCDOptions()
+        end,
+    }
+end
+
 local function timerToggleGet(key)
     return function()
         return GetSetting(key, 1) == 1 or GetSetting(key, 1) == true
@@ -84,7 +110,8 @@ end
 
 function module:GetOptions()
     local addonOptions = {}
-    for order, addon in ipairs(self:GetTimerAddons()) do
+    local timerAddons = self:GetTimerAddons()
+    for order, addon in ipairs(timerAddons) do
         local key = addon.name
         addonOptions[key] = {
             type = "toggle", name = addon.title, order = order,
@@ -98,8 +125,8 @@ function module:GetOptions()
             end,
         }
     end
-    if #self:GetTimerAddons() == 0 then
-        addonOptions.empty = { type = "description", name = "ui.cc.addon_timers_empty", order = 1 }
+    if #timerAddons == 0 then
+        addonOptions.empty = { type = "description", name = "ui.cc.addon_timers_empty", order = 1, width = "full" }
     end
     local locationOptions = {
         help = { type = "description", name = "ui.cc.tenths_locations_help", order = 0, width = "full" },
@@ -108,7 +135,7 @@ function module:GetOptions()
         local key = context
         locationOptions[key] = {
             type = "toggle", name = "ui.cc.location." .. key, order = order,
-            get = function() return SarychUI.CooldownText.IsTenthsLocationEnabled(GetSetting("tenthsLocations", {}), key) end,
+            get = function() return not SarychUI.CooldownText.IsTenthsLocationEnabled(GetSetting("tenthsLocations", {}), key) end,
             set = function(_, value)
                 local locations = {}
                 for k, v in pairs(GetSetting("tenthsLocations", {})) do locations[k] = v end
@@ -246,6 +273,13 @@ function module:GetOptions()
                                     SetAndPreview("defaultColor", {r, g, b, a})
                                 end,
                             },
+                            compactMinutes = {
+                                type = "toggle", name = "ui.cc.compact_minutes",
+                                desc = "ui.cc.compact_minutes_desc",
+                                order = 6.5, width = "full", suiFullRow = true,
+                                get = function() return GetSetting("compactMinutes", false) end,
+                                set = function(_, value) SetAndApply("compactMinutes", value) end,
+                            },
                             lastFiveSecondsRed = {
                                 type = "toggle", name = "ui.cc.last_five_red",
                                 order = 7, width = "full", suiFullRow = true,
@@ -341,30 +375,14 @@ function module:GetOptions()
                                         get = function() return GetSetting("partyAbilitiesExempt", true) and true or false end,
                                         set = function(_, v) SetAndApply("partyAbilitiesExempt", v and true or false) end,
                                     },
+                                    personalResourcesExempt = {
+                                        type = "toggle", name = "ui.cc.personal_resources_exempt",
+                                        desc = "ui.cc.personal_resources_exempt_desc",
+                                        order = 4, width = "full", suiFullRow = true,
+                                        get = function() return GetSetting("personalResourcesExempt", true) and true or false end,
+                                        set = function(_, v) SetAndApply("personalResourcesExempt", v and true or false) end,
+                                    },
                                 },
-                            },
-                            gcdPreview = {
-                                type = "description",
-                                name = "",
-                                order = 4,
-                                width = "full",
-                                suiFullRow = true,
-                                suiPreview = "GcdCooldownPreview",
-                            },
-                            hideOnGCD = {
-                                type = "toggle",
-                                name = L and (L["Hide_On_GCD"] or SarychUI:T("ui.options_d12d271510")) or SarychUI:T("ui.options_d12d271510"),
-                                desc = L and (L["Hide_On_GCD_Desc"] or SarychUI:T("ui.options_5572e0e356")) or SarychUI:T("ui.options_5572e0e356"),
-                                order = 5,
-                                width = "full",
-                                suiFullRow = true,
-                                get = function() return SarychUI.CooldownText.MinimumDuration(GetSetting("minDuration")) >= 1.5 end,
-                                set = function(_, v)
-                                    SetAndApply("minDuration", v and 1.5 or 0)
-                                    if SarychUI.GcdCooldownPreview and SarychUI.GcdCooldownPreview.SetLiveValue then
-                                        SarychUI.GcdCooldownPreview:SetLiveValue("minDuration", v and 1.5 or 0)
-                                    end
-                                end,
                             },
                             timerLimitEnabled = {
                                 type = "toggle", name = "ui.cc.timer_limit_enabled",
@@ -388,11 +406,60 @@ function module:GetOptions()
                 },
             },
 
+            gcd = {
+                type = "group", name = "GCD", order = 2,
+                args = {
+                    preview = {
+                        type = "description", name = "", order = 0, width = "full",
+                        suiPreview = "GcdCooldownPreview",
+                    },
+                    timer = {
+                        type = "toggle", name = "ui.cc.gcd_timer", order = 1, width = "full",
+                        get = function() return SarychUI.CooldownText.MinimumDuration(GetSetting("minDuration")) < 1.5 end,
+                        set = function(_, value)
+                            SetAndApply("minDuration", value and 0 or 1.5)
+                            RefreshGCDOptions()
+                        end,
+                    },
+                    edge = {
+                        type = "toggle", name = "ui.cc.gcd_edge", desc = "ui.cc.gcd_edge_desc", order = 2, width = "full",
+                        get = function() return GetSetting("gcdEdge", false) == true end,
+                        set = function(_, value)
+                            SetAndApply("gcdEdge", value)
+                            RefreshGCDOptions()
+                        end,
+                    },
+                    barTitle = {
+                        type = "header", name = "ui.cc.gcd_bar_display", order = 3, suiTitleAccent = true,
+                        suiHeaderAction = {
+                            type = "toggle", name = "ui.enable_a54eaf37",
+                            get = function() return module:GetGCDConfig().enabled == true end,
+                            set = function(_, value)
+                                module:GetGCDConfig().enabled = value
+                                module:ApplySettings()
+                                RefreshGCDOptions()
+                            end,
+                        },
+                    },
+                    bar = {
+                        type = "group", name = "", order = 4, inline = true,
+                        hidden = function() return module:GetGCDConfig().enabled ~= true end,
+                        args = {
+                            preview = { type = "description", name = "", order = 0, width = "full", suiPreview = "CastbarTimerPreview" },
+                            width = GCDField("width", "ui.attack.relative_width", 1, .2, 1, .05, 1, true),
+                            height = GCDField("height", "ui.attack.height", 2, 2, 12, 1, 4),
+                            offsetY = GCDField("offsetY", "ui.y_offset_f7f3fdd7", 3, -60, 20, 1, 0),
+                            alpha = GCDField("alpha", "ui.attack.opacity", 4, .1, 1, .05, 1, true),
+                        },
+                    },
+                },
+            },
+
             -- Timers (invite / arena countdown; castbar timers live under Кастбар)
             timers = {
                 type = "group",
                 name = "ui.timers_46d928b9",
-                order = 2,
+                order = 3,
                 disabled = function() return not isEnabled() end,
                 args = {
                     countdownBox = {
@@ -448,9 +515,10 @@ function module:GetOptions()
                 },
             },
             addonManagement = {
-                type = "group", name = "ui.cc.addon_management", order = 3,
+                type = "group", name = "ui.cc.addon_management", order = 4,
+                suiBorderless = #timerAddons == 0,
                 disabled = function() return not isEnabled() end,
-                args = {
+                args = #timerAddons == 0 and addonOptions or {
                     addons = {
                         type = "group", name = "ui.cc.addon_timers", order = 1, inline = true, suiTwoCol = true,
                         args = addonOptions,

@@ -20,50 +20,36 @@ end
 
 local module = getModule()
 
-local originalTextStyle = setmetatable({}, { __mode = "k" })
+local originalTextFonts = setmetatable({}, { __mode = "k" })
+
+-- Shared by live buttons and the preview; visibility has its own controls.
+function module:ApplyButtonTextFont(region, prefix, restore)
+    if not region or not region.GetFont or not region.SetFont then return end
+    local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
+        and SarychUI.db.profile.modules.mainmenubar
+    local enabled = not restore and db and db.enabled and db.buttonTextStyleEnabled
+    local original = originalTextFonts[region]
+    if enabled then
+        if not original then
+            original = { region:GetFont() }
+            originalTextFonts[region] = original
+        end
+        local media = SarychUI.Media
+        local path = media and media.GetFont and media.GetFont(db[prefix .. "Font"] or "Friz Quadrata TT")
+        local outline = db[prefix .. "FontOutline"] or (prefix == "macro" and "OUTLINE" or "NONE")
+        region:SetFont(path or original[1] or "Fonts\\FRIZQT__.TTF",
+            db[prefix .. "FontSize"] or 12, outline == "NONE" and "" or outline)
+    elseif original then
+        region:SetFont(original[1], original[2], original[3] or "")
+        originalTextFonts[region] = nil
+    end
+end
 
 local function TextMode(db, enabledKey, legacyKey, modeKey)
     local enabled = db[enabledKey]
     if enabled == nil then enabled = db[modeKey] == "custom" or db[legacyKey] end
     if not enabled then return "default" end
-    return db[modeKey] or "hide"
-end
-
-local function ApplyTextStyle(region, mode, fontName, fontSize, outline, color)
-    if not region or not region.GetFont or not region.SetFont then return end
-    local original = originalTextStyle[region]
-    if not original and mode ~= "custom" then return end
-    if not original then
-        local path, size, flags = region:GetFont()
-        local r, g, b, a = region:GetTextColor()
-        original = { path, size, flags, r, g, b, a }
-        originalTextStyle[region] = original
-    end
-    if mode == "custom" then
-        local media = SarychUI.Media
-        local path
-        if media and media.GetFont and fontName then
-            local ok, found = pcall(media.GetFont, fontName)
-            if ok then path = found end
-        end
-        region:SetFont(path or original[1] or "Fonts\\FRIZQT__.TTF", fontSize or original[2] or 12,
-            outline == "NONE" and "" or (outline or ""))
-        if color then region:SetTextColor(color[1], color[2], color[3], color[4] or 1) end
-    else
-        region:SetFont(original[1] or "Fonts\\FRIZQT__.TTF", original[2] or 12, original[3] or "")
-        if color then region:SetTextColor(original[4] or 1, original[5] or 1, original[6] or 1, original[7] or 1) end
-        originalTextStyle[region] = nil
-    end
-end
-
-local function StyleHotkey(region, db)
-    ApplyTextStyle(region, TextMode(db, "hotkeyTextEnabled", "hideHotkeysEnabled", "hotkeyTextMode"),
-        db.hotkeyFont, db.hotkeyFontSize, db.hotkeyFontOutline)
-end
-
-local function StyleMacro(region, db)
-    ApplyTextStyle(region, TextMode(db, "macroTextEnabled", "hideMacroNames", "macroTextMode"),
-        db.macroFont, db.macroFontSize, db.macroFontOutline, db.macroFontColor or { 1, 1, 1, 1 })
+    return db[legacyKey] and "hide" or "default"
 end
 
 -- Never cache addon data directly on protected Blizzard action buttons. Even
@@ -212,8 +198,17 @@ end
 -- Named HotKey FontStrings never change identity, so the name concatenation and
 -- _G lookups are done once instead of on every hotkey pass.
 local hotkeyRegions
+local extraHotkeys = 0
 local function GetHotkeyRegions()
-    if hotkeyRegions then return hotkeyRegions end
+    if hotkeyRegions then
+        local extras = SarychUI.ActionBars and SarychUI.ActionBars.extraButtons or {}
+        for i = extraHotkeys + 1, #extras do
+            local region = _G[extras[i]:GetName() .. "HotKey"]
+            if region then hotkeyRegions[#hotkeyRegions + 1] = region end
+        end
+        extraHotkeys = #extras
+        return hotkeyRegions
+    end
     hotkeyRegions = {}
     for p = 1, #BAR_PREFIXES do
         local prefix = BAR_PREFIXES[p]
@@ -224,7 +219,7 @@ local function GetHotkeyRegions()
             end
         end
     end
-    return hotkeyRegions
+    return GetHotkeyRegions()
 end
 
 local function SetHotkeyAlpha(hotkey, alpha, fadeTime, force, restamp)
@@ -361,10 +356,8 @@ end
 -- is immediate, but it preserves an active animation with the same target.
 function module:ApplyHotkeyRegion(hotkey, source)
     if not hotkey then return end
+    self:ApplyButtonTextFont(hotkey, "hotkey")
     InstallHotkeyOwnershipHooks(hotkey)
-    local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
-        and SarychUI.db.profile.modules.mainmenubar
-    if db then StyleHotkey(hotkey, db) end
     -- Stance bindings stay hidden. Combat / Alt / target never reveal them.
     if IsShapeshiftHotkeyRegion(hotkey) then
         SetHotkeyAlpha(hotkey, 0, 0, true, true)
@@ -468,7 +461,7 @@ function module:UpdateAllHotkeys(fadeTime, force, source)
 
     local regions = GetHotkeyRegions()
     for i = 1, #regions do
-        StyleHotkey(regions[i], currentDb)
+        self:ApplyButtonTextFont(regions[i], "hotkey")
         SetHotkeyAlpha(regions[i], alpha, fadeTime, force)
     end
     local shapeshiftSlots = tonumber(NUM_SHAPESHIFT_SLOTS) or 10
@@ -482,6 +475,9 @@ end
 
 -- Update all macro names (for real-time settings changes)
 function module:UpdateAllMacroNames()
+    for _, button in ipairs(SarychUI.ActionBars and SarychUI.ActionBars.extraButtons or {}) do
+        self:UpdateMacroNames(button)
+    end
     -- Get fresh db reference
     if not SarychUI.db or not SarychUI.db.profile or not SarychUI.db.profile.modules then
         return
@@ -491,8 +487,6 @@ function module:UpdateAllMacroNames()
     if not currentDb or not currentDb.enabled then 
         return 
     end
-    
-    local mode = TextMode(currentDb, "macroTextEnabled", "hideMacroNames", "macroTextMode")
     
     for i = 1, 12 do
         local buttons = {
@@ -506,15 +500,7 @@ function module:UpdateAllMacroNames()
         
         for _, button in ipairs(buttons) do
             if button then
-                local macroName = _G[button:GetName() .. "Name"] or button.name
-                if macroName then
-                    StyleMacro(macroName, currentDb)
-                    if mode == "hide" then
-                        macroName:Hide()
-                    else
-                        macroName:Show()
-                    end
-                end
+                self:UpdateMacroNames(button)
             end
         end
     end
@@ -558,9 +544,22 @@ function module:UpdateMacroNames(button)
     
     local macroName = button.GetName and _G[button:GetName() .. "Name"] or button.name
     if macroName then
-        StyleMacro(macroName, currentDb)
-        if TextMode(currentDb, "macroTextEnabled", "hideMacroNames", "macroTextMode") == "hide" then
+        self:ApplyButtonTextFont(macroName, "macro")
+        -- FrameXML's Name region holds GetActionText, including equipment sets.
+        -- Stored sets execute via /equipset, but their payload is not a macro.
+        local kind
+        local framework = SarychUI.ActionBars
+        if framework and framework.GetButtonActionInfo then
+            kind = framework:GetButtonActionInfo(button)
+        elseif button.action then
+            kind = GetActionInfo(button.action)
+        end
+        local hideMacro = kind == "macro" and TextMode(currentDb, "macroTextEnabled", "hideMacroNames", "macroTextMode") == "hide"
+        local hideSet = kind == "equipmentset" and currentDb.equipmentSetTextEnabled and currentDb.hideEquipmentSetNames
+        if hideMacro or hideSet then
             macroName:Hide()
+        else
+            macroName:Show()
         end
     end
 end
@@ -569,13 +568,20 @@ end
 function module:ShowAllHotkeys()
     local regions = GetHotkeyRegions()
     for i = 1, #regions do
-        ApplyTextStyle(regions[i], "default")
+        self:ApplyButtonTextFont(regions[i], "hotkey", true)
         SetHotkeyAlpha(regions[i], 1, 0, true)
     end
 end
 
 -- Show all macro names (used when disabling module)
 function module:ShowAllMacroNames()
+    for _, button in ipairs(SarychUI.ActionBars and SarychUI.ActionBars.extraButtons or {}) do
+        local region = _G[button:GetName() .. "Name"]
+        if region then
+            self:ApplyButtonTextFont(region, "macro", true)
+            region:Show()
+        end
+    end
     for i = 1, 12 do
         local macroNames = {
             _G["ActionButton" .. i .. "Name"],
@@ -588,7 +594,7 @@ function module:ShowAllMacroNames()
         
         for _, macroName in ipairs(macroNames) do
             if macroName then
-                ApplyTextStyle(macroName, "default", nil, nil, nil, true)
+                self:ApplyButtonTextFont(macroName, "macro", true)
                 macroName:Show()
             end
         end

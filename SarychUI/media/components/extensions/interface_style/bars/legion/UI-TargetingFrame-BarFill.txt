@@ -1,0 +1,7 @@
+Blizzard World of Warcraft UI texture: UI-TargetingFrame-BarFill
+Source build: Legion 7.3.0.24920
+Texture mirror: https://github.com/Gethe/wow-ui-textures/blob/1d3b17874d193dc368f02a23d9ce10f9da669e0f/TARGETINGFRAME/UI-TargetingFrame-BarFill.PNG
+Source PNG SHA-256: da87bd07e834511a226b2b46530324f50c4614b4a02fc50e553631f3485d6b33
+512x64 RGBA; lossless conversion to uncompressed 32-bit TGA for WoW 3.3.5.
+Decoded RGBA SHA-256: e62596bc7e2c8a06edd495ae00b417a03f49ab5970af94294c69341e36d99546
+UI layout source: https://github.com/allikitten-wow/wow-ui-source-legion-7.3/tree/4854ea62405ca78b2f2fc7414e3f1a0c52c86241/AddOns/Blizzard_NamePlates

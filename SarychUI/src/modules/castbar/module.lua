@@ -24,7 +24,13 @@ local function ManageCastbarPosition()
 end
 
 function module:GetPlayerPositionSettings(style)
+	if not self:IsLayoutEnabled() then return false, 0, false end
 	return SarychUI.ManagedPosition:GetSettings(self:DB(), style .. "Castbar")
+end
+
+function module:IsLayoutEnabled()
+	local db = self:DB()
+	return not db or (db.layoutEnabled ~= false and db.layoutEnabled ~= 0)
 end
 
 function module:ApplyClassicCastbarOffset(reset)
@@ -101,9 +107,11 @@ function module:Enable()
 	self:ApplyChannelTicks()
 	if self.ApplyLatency then self:ApplyLatency() end
 	ApplyTimers()
+	if self.ApplyAttackTimers then self:ApplyAttackTimers() end
 end
 
 function module:Disable()
+	if self.AttackTimers then self.AttackTimers:Disable() end
 	self:ApplyClassicCastbarOffset(true)
 	if self.Latency then self.Latency:Disable() end
 	if self.Ticks then
@@ -116,6 +124,8 @@ function module:Disable()
 	if tools and SarychUI.modules.castbar.DisableCastbarTimers then
 		SarychUI.modules.castbar:DisableCastbarTimers()
 	end
+	-- GCD is controlled by Cooldowns and Timers, independently of castbar styling.
+	if self.ApplyAttackTimers then self:ApplyAttackTimers() end
 end
 
 function module:ApplyChannelTicks()
@@ -175,4 +185,12 @@ function module:RefreshConfig()
 	else
 		self:Disable()
 	end
+end
+
+for _,name in ipairs({"ApplyScale","ApplyClassicCastbarOffset","ApplyDragonflightCastbarOffset"}) do
+    local apply=module[name]
+    module[name]=function(self,...)
+        apply(self,...)
+        if self.AttackTimers and self.AttackTimers.active then self.AttackTimers:LayoutGCD() end
+    end
 end

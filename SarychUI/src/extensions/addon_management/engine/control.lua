@@ -75,6 +75,15 @@ function owner:GetAddonListOptions()
 		name = "AddonList",
 		order = 3,
 		args = {
+			open = {
+				type = "execute", name = "ui.addon_management.open", order = 2, width = "full",
+				disabled = function() return not owner:IsAddonListEnabled() or not _G.AddonList end,
+				func = function()
+					if not owner:IsAddonListEnabled() or not _G.AddonList then return end
+					if SarychUI.CloseOptions then SarychUI:CloseOptions() end
+					ShowUIPanel(_G.AddonList)
+				end,
+			},
 			enabled = {
 				type = "toggle",
 				name = "Включить",

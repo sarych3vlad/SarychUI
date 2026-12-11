@@ -56,8 +56,9 @@ local function HoldNormalColor(state, region, preserveOriginal)
 	state.lastNormalColors[region] = { region:GetVertexColor() }
 	region.SetVertexColor = function(self, r, g, b, a)
 		if Style.enabled then
-			state.lastNormalColors[self] = { r, g, b, a or 1 }
-			return setter(self, NormalColor(state, self, preserveOriginal))
+			local color = state.lastNormalColors[self]
+			color[1], color[2], color[3], color[4] = r, g, b, a or 1
+			return SarychUI.Frameworks.SetVertexColorIfChanged(self, setter, NormalColor(state, self, preserveOriginal))
 		end
 		return setter(self, r, g, b, a)
 	end
@@ -85,7 +86,7 @@ local function HoldNormalAlpha(state, region)
 	region.SetAlpha = function(self, alpha)
 		if Style.enabled then
 			state.lastNormalAlphas[self] = alpha
-			return setter(self, NormalAlpha(state))
+			return SarychUI.Frameworks.SetAlphaIfChanged(self, setter, NormalAlpha(state))
 		end
 		return setter(self, alpha)
 	end
@@ -110,14 +111,13 @@ local function ApplyNormal(button, state)
 			HoldNormalColor(state, region)
 			if black or state.manageBorderAlpha then HoldNormalAlpha(state, region) end
 			if black then
-				region:SetTexture(Style.textures.normal)
-				region:ClearAllPoints()
-				region:SetAllPoints(button)
+				if region:GetTexture() ~= Style.textures.normal then region:SetTexture(Style.textures.normal) end
+				SarychUI.Frameworks.SetRegionInset(region, button, 0)
 			end
 			-- Keep Blizzard's item-state hue on equipment slots.
-			state.colorSetters[region](region, NormalColor(state, region))
+			SarychUI.Frameworks.SetVertexColorIfChanged(region, state.colorSetters[region], NormalColor(state, region))
 			if state.alphaSetters[region] then
-				state.alphaSetters[region](region, NormalAlpha(state))
+				SarychUI.Frameworks.SetAlphaIfChanged(region, state.alphaSetters[region], NormalAlpha(state))
 			end
 			styled = true
 		end
@@ -139,14 +139,14 @@ local function ApplyParts(button, state)
 		local region = button[getter] and button[getter](button)
 		if region and (IsOriginal(region:GetTexture(), kind) or region:GetTexture() == Style.textures[kind]) then
 			SaveRegion(state, region)
-			region:SetTexture(Style.textures[kind])
+			if region:GetTexture() ~= Style.textures[kind] then region:SetTexture(Style.textures[kind]) end
 		end
 	end
 	local name = button.GetName and button:GetName()
 	local flash = name and _G[name .. "Flash"]
 	if flash and (IsOriginal(flash:GetTexture(), "flash") or flash:GetTexture() == Style.textures.flash) then
 		SaveRegion(state, flash)
-		flash:SetTexture(Style.textures.flash)
+		if flash:GetTexture() ~= Style.textures.flash then flash:SetTexture(Style.textures.flash) end
 	end
 end
 
@@ -177,10 +177,14 @@ local function ShowBackground(button)
 		backgrounds[button] = back
 	end
 	local r, g, b, a = Style:GetBackgroundColor()
-	back.fill:SetVertexColor(r, g, b, a * 0.7)
-	back:SetBackdropBorderColor(r, g, b, a * 0.9)
-	back:SetFrameLevel(math.max(0, button:GetFrameLevel() - 1))
-	back:Show()
+	SarychUI.Frameworks.SetVertexColorIfChanged(back.fill, back.fill.SetVertexColor, r, g, b, a * 0.7)
+	if back.tintR ~= r or back.tintG ~= g or back.tintB ~= b or back.tintA ~= a then
+		back:SetBackdropBorderColor(r, g, b, a * 0.9)
+		back.tintR, back.tintG, back.tintB, back.tintA = r, g, b, a
+	end
+	local level = math.max(0, button:GetFrameLevel() - 1)
+	if back.styleLevel ~= level then back:SetFrameLevel(level); back.styleLevel = level end
+	if not back:IsShown() then back:Show() end
 end
 
 function Style:RefreshBackgrounds()
@@ -312,6 +316,7 @@ function Style:ApplyButtons()
 		bars.ForEachStyledButton(self.StyleActionButton)
 	end
 	for i = 1, 120 do self.StyleActionButton(_G["SarychUIActionButton" .. i]) end
+	for _, button in ipairs(SarychUI.ActionBars and SarychUI.ActionBars.extraButtons or {}) do self.StyleActionButton(button) end
 end
 
 function Style:RefreshButtonAppearance()
@@ -393,9 +398,6 @@ function Style:InstallButtonHooks()
 	events:RegisterEvent("PLAYER_ENTERING_WORLD")
 	events:RegisterEvent("ADDON_LOADED")
 	events:SetScript("OnEvent", function()
-		if Style.enabled then
-			Style:ApplyButtons()
-			Style:ApplyItemButtons()
-		end
+		Style:QueueLoadedArtwork()
 	end)
 end

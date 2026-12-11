@@ -761,6 +761,25 @@ function addon:LeavingCombat()
     end
 end
 
+-- Secure hover bindings bypass Snowfall's override-binding proxy. Dispatch the
+-- existing visual effect from the clicked frame, without changing secure actions.
+local function AnimateClick(button, mouseButton)
+    if not SnowfallKeyPress_PlayButtonAnimation or not mouseButton then return end
+    if not addon.ccframes[button] and addon.hccframes[button:GetName()] ~= button then return end
+    local unit = SecureButton_GetModifiedUnit(button, mouseButton)
+    if not unit then return end
+    local remap
+    if UnitCanAttack("player", unit) then
+        remap = SecureButton_GetModifiedAttribute(button, "harmbutton", mouseButton)
+    elseif UnitCanAssist("player", unit) then
+        remap = SecureButton_GetModifiedAttribute(button, "helpbutton", mouseButton)
+    end
+    local action = SecureButton_GetModifiedAttribute(button, "type", remap or mouseButton)
+    if action == "spell" or action == "macro" or action == "item" then
+        SnowfallKeyPress_PlayButtonAnimation(button)
+    end
+end
+
 -- Update both registered clicks, and ensure that mousewheel events are enabled
 -- on the frame.
 function addon:UpdateRegisteredClicks(button)
@@ -775,19 +794,22 @@ function addon:UpdateRegisteredClicks(button)
     if button then
         button:RegisterForClicks(direction)
         button:EnableMouseWheel(true)
+        if not button.sarychSnowfallPostClick then
+            button:HookScript("PostClick", AnimateClick)
+            -- Also prevents a second flash if Snowfall wraps this binding.
+            button.sarychSnowfallPostClick = true
+        end
         return
     end
 
     if self.globutton then self.globutton:RegisterForClicks(direction) end
 
     for button in pairs(self.ccframes) do
-        button:RegisterForClicks(direction)
-        button:EnableMouseWheel(true)
+        self:UpdateRegisteredClicks(button)
     end
 
     for name, button in pairs(self.hccframes) do
-       button:RegisterForClicks(direction)
-       button:EnableMouseWheel(true)
+       self:UpdateRegisteredClicks(button)
     end
 end
 

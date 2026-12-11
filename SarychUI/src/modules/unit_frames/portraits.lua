@@ -65,6 +65,13 @@ for _, slot in ipairs(MODEL_ONLY_SLOTS) do
 	SLOT_BY_UNIT[slot.unit] = slot
 end
 
+local function NormalizePortraitUnit(unit)
+	-- WotLK FrameXML creates FocusFrameToT with "focus-target", while our
+	-- slot and explicit refreshes use "focustarget". Keep the secure frame's
+	-- unit untouched and resolve both spellings to the same portrait slot.
+	return unit == "focus-target" and "focustarget" or unit
+end
+
 local STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", "FULLSCREEN_DIALOG", "TOOLTIP" }
 local STRATA_INDEX = {}
 for i, name in ipairs(STRATA) do
@@ -84,6 +91,7 @@ local LEGACY_BG = {
 }
 
 local portraitHookInstalled = false
+local QueuePortraitRefresh, CancelPortraitRefresh
 
 --------------------------------------------------------------------
 -- Settings
@@ -111,6 +119,7 @@ end
 
 local function Is3DEnabled()
 	local db = GetDb()
+	if db and db.appearanceSections and db.appearanceSections.portraits == false then return false end
 	if db and db.enabled == false then
 		return false
 	end
@@ -119,6 +128,7 @@ end
 
 local function IconsEnabled()
 	local db = GetDb()
+	if db and db.appearanceSections and db.appearanceSections.portraits == false then return false end
 	if db and db.enabled == false then
 		return false
 	end
@@ -462,7 +472,8 @@ local function OnUnitFramePortraitUpdate(self)
 	end
 	-- UnitFramePortrait_Update is shared with protected BossNTargetFrame.
 	-- Only touch the explicitly registered portrait frames, including ToT / FoT.
-	local slot = SLOT_BY_UNIT[self.unit]
+	local unit = NormalizePortraitUnit(self.unit)
+	local slot = SLOT_BY_UNIT[unit]
 	if not slot or self ~= _G[slot.frameName] then
 		return
 	end
@@ -472,12 +483,12 @@ local function OnUnitFramePortraitUpdate(self)
 	end
 
 	-- Class / spec icons first: they must sit above (and replace) the 3D portrait.
-	if TryApplyClassIcon(slot, portrait, self.unit) then
+	if TryApplyClassIcon(slot, portrait, unit) then
 		return
 	end
 
 	-- 3D portraits for everyone else in sight, NPCs included.
-	if Is3DEnabled() and UnitExists(self.unit) and UnitIsVisible(self.unit) and ShowModel(slot, self.unit) then
+	if Is3DEnabled() and UnitExists(unit) and UnitIsVisible(unit) and ShowModel(slot, unit) then
 		HideBadge(slot)
 		return
 	end
@@ -489,8 +500,8 @@ local function OnUnitFramePortraitUpdate(self)
 	portrait:SetTexCoord(0, 1, 0, 1)
 	-- ShowModel clears this texture. Events can reach us without Blizzard's
 	-- portrait updater, so restoring alpha alone leaves an empty portrait.
-	if UnitExists(self.unit) then
-		SetPortraitTexture(portrait, self.unit)
+	if UnitExists(unit) then
+		SetPortraitTexture(portrait, unit)
 	end
 end
 
@@ -518,6 +529,11 @@ local function EnsurePortraitHook()
 		pending[slot] = true
 		driver:Show()
 	end
+	QueuePortraitRefresh = Queue
+	CancelPortraitRefresh = function()
+		for slot in pairs(pending) do pending[slot] = nil end
+		driver:Hide()
+	end
 	-- Never modify a unit frame inside the protected FrameXML update stack.
 	-- Queue only our known portraits, then restore their appearance next frame.
 	hooksecurefunc("SetPortraitTexture", function(texture)
@@ -527,7 +543,7 @@ local function EnsurePortraitHook()
 	end)
 	if type(UnitFramePortrait_Update) == "function" then
 		hooksecurefunc("UnitFramePortrait_Update", function(frame)
-			local slot = frame and SLOT_BY_UNIT[frame.unit]
+			local slot = frame and SLOT_BY_UNIT[NormalizePortraitUnit(frame.unit)]
 			if slot and frame == _G[slot.frameName] then Queue(slot) end
 		end)
 	end
@@ -578,6 +594,7 @@ end
 
 function module:UpdateClassIconPortraits(force, onlyUnit)
 	EnsurePortraitHook()
+	onlyUnit = NormalizePortraitUnit(onlyUnit)
 	if onlyUnit then
 		local lists = { PORTRAIT_SLOTS, MODEL_ONLY_SLOTS }
 		for n = 1, #lists do
@@ -608,41 +625,37 @@ function module:ApplyClassIconPortraits()
 	RefreshAllPortraits()
 end
 
--- Retry after /reload: SetPortraitTexture can no-op until the next ticks.
+local RESOLUTION_REFRESH_KEY = "UnitFramesPortraitResolution"
+local function RefreshPortraitResolution()
+	local db, api = GetDb(), SarychUI.NativeAPI and SarychUI.NativeAPI.Visuals
+	if not db or db.enabled == false or not api or not api.IsCVarAvailable
+		or not api:IsCVarAvailable("sarychPortraitTexelSize") then return end
+	-- The DLL has now consumed the CVar and invalidated its portrait cache.
+	-- Repaint the existing frames through their owner so icon/3D styles survive.
+	RefreshAllPortraits()
+end
+
+local function QueuePortraitResolutionPaint()
+	SarychUI.UpdateScheduler:Queue(RESOLUTION_REFRESH_KEY, RefreshPortraitResolution)
+end
+
+function module:SchedulePortraitResolutionRefresh()
+	local scheduler = SarychUI.UpdateScheduler
+	if not scheduler then return end
+	-- Native CVar polling is on a UI update. Two queued frames keep repainting
+	-- after that poll regardless of Lua/native update ordering. Repeated changes
+	-- replace the pending work; no portrait timer remains active after the pass.
+	scheduler:CancelQueued(RESOLUTION_REFRESH_KEY)
+	scheduler:Queue(RESOLUTION_REFRESH_KEY, QueuePortraitResolutionPaint)
+end
+
+-- One coalesced post-login pass shares the native portrait-write queue. Later
+-- data/model changes arrive through the existing events; no three-second repaint loop.
 function module:SchedulePortraitRefresh()
-	local driver = self._portraitRefreshDriver
-	if not driver then
-		driver = CreateFrame("Frame")
-		self._portraitRefreshDriver = driver
-		driver:SetScript("OnUpdate", function(frame, elapsed)
-			frame.elapsed = (frame.elapsed or 0) + elapsed
-			local step = frame.step or 0
-			if step == 0 then
-				RefreshAllPortraits()
-				frame.step = 1
-			elseif step == 1 and frame.elapsed >= 0.15 then
-				RefreshAllPortraits()
-				frame.step = 2
-			elseif step == 2 and frame.elapsed >= 0.5 then
-				RefreshAllPortraits()
-				frame.step = 3
-			elseif step == 3 and frame.elapsed >= 1.0 then
-				RefreshAllPortraits()
-				frame.step = 4
-			elseif step == 4 and frame.elapsed >= 2.0 then
-				RefreshAllPortraits()
-				frame.step = 5
-			elseif step == 5 and frame.elapsed >= 3.0 then
-				RefreshAllPortraits()
-				frame.step = 0
-				frame.elapsed = 0
-				frame:Hide()
-			end
-		end)
-	end
-	driver.elapsed = 0
-	driver.step = 0
-	driver:Show()
+	if not Is3DEnabled() and not IsClassIconPortraitsEnabled() then return end
+	EnsurePortraitHook()
+	if not QueuePortraitRefresh then return end
+	for _, slot in pairs(SLOT_BY_UNIT) do QueuePortraitRefresh(slot) end
 end
 
 function module:Update3DPortraits(force, onlyUnit)
@@ -650,6 +663,8 @@ function module:Update3DPortraits(force, onlyUnit)
 end
 
 function module:Disable3DPortraits()
+	if SarychUI.UpdateScheduler then SarychUI.UpdateScheduler:CancelQueued(RESOLUTION_REFRESH_KEY) end
+	if CancelPortraitRefresh then CancelPortraitRefresh() end
 	if FrameSpecs() then
 		FrameSpecs():SetActive(false)
 	end
@@ -681,13 +696,23 @@ local modelEvents = CreateFrame("Frame")
 modelEvents:RegisterEvent("UNIT_MODEL_CHANGED")
 modelEvents:RegisterEvent("UNIT_PORTRAIT_UPDATE")
 modelEvents:SetScript("OnEvent", function(_, _, unit)
+	unit = NormalizePortraitUnit(unit)
 	local slot = unit and SLOT_BY_UNIT[unit]
-	local frame = slot and _G[slot.frameName]
-	if not frame then
-		return
+	local function RefreshSlot(current)
+		local frame = _G[current.frameName]
+		if not frame or not (Is3DEnabled() or ShouldApplyClassIcon(current.unit) or current.modelActive) then return end
+		current.modelGuid = nil
+		OnUnitFramePortraitUpdate(frame)
 	end
-	slot.modelGuid = nil
-	OnUnitFramePortraitUpdate(frame)
+	if slot then
+		RefreshSlot(slot)
+	elseif unit and UnitIsUnit then
+		-- The same visible unit may arrive under a party/raid token. Keep this
+		-- reconciliation in the portrait owner instead of a second module handler.
+		for _, current in pairs(SLOT_BY_UNIT) do
+			if UnitIsUnit(unit, current.unit) then RefreshSlot(current) end
+		end
+	end
 end)
 
 -- A spec became known (inspect finished / own talents changed): redraw the icons of that unit.

@@ -90,6 +90,7 @@ function module:HideMinimalPlayerHealth()
 end
 
 function module:RefreshMinimalPlayerHealth(container)
+    if self.IsClassicParty and self:IsClassicParty() then self:HideMinimalPlayerHealth();return end
     container = container or CompactRaidFrameContainer
     local classicPreview = self.testCount and self.defaultPartyPreview
         and self.defaultPartyPreview:IsShown() and self.defaultPartyPreview

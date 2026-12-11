@@ -214,12 +214,7 @@ local SLICE_STYLES = {
 -- .Slices #SlicesSelection - white radial, opacity 0.5
 local SLICE_HOVER_COLOR = { 1.00, 1.00, 1.00, 1.00 }
 
-local DEBUG_LINE_TEXTURE = "Interface\\Buttons\\WHITE8X8"
-local DEBUG_LINE_THICKNESS = 0.5
-local DEBUG_LINE_COLOR = { 0.10, 1.00, 0.10, 1.00 }
-local DEBUG_CIRCLE_TEXTURE = "Interface\\AddOns\\SarychUI\\media\\ChatWheel\\debug_circle.tga"
-local DEBUG_BOX_DEFAULTS = {
-	enabled = false,
+local SELECTION_DEFAULTS = {
 	x = 0,
 	y = 0,
 	width = 180,
@@ -273,9 +268,6 @@ local State = {
 	skipVirtualCursorDelta = false,
 	phrasesContainer = nil,
 	phrases = {},
-	debugBox = nil,
-	debugBoxLines = nil,
-	debugCircleTexture = nil,
 	mouseDown = {},
 	mouseHooked = false,
 	listener = nil,
@@ -393,27 +385,6 @@ local function GetWheelCursorOffset()
 	return mx - cx, my - cy
 end
 
-local function GetCursorOffsetFromWheel()
-	local dx, dy = GetWheelCursorOffset()
-	return dx or 0, dy or 0
-end
-
-local function GetCursorOffsetFromFrameCenter(frame)
-	if not frame or not frame:IsShown() then
-		return 0, 0
-	end
-	local left, bottom = frame:GetLeft(), frame:GetBottom()
-	if not left or not bottom then
-		return 0, 0
-	end
-	local uiScale = UIParent:GetEffectiveScale()
-	local mx, my = GetCursorPosition()
-	mx, my = mx / uiScale, my / uiScale
-	local cx = left + frame:GetWidth() * 0.5
-	local cy = bottom + frame:GetHeight() * 0.5
-	return mx - cx, my - cy
-end
-
 local function NormalizeDegrees(deg)
 	deg = deg % 360
 	if deg < 0 then
@@ -422,25 +393,25 @@ local function NormalizeDegrees(deg)
 	return deg
 end
 
-local function GetDebugBoxSettings()
+-- Keep the saved debugBox X/Y/size keys: they define selection geometry in existing profiles.
+local function GetSelectionBounds()
 	local db = GetWheelDB()
 	if not db then
-		return DEBUG_BOX_DEFAULTS.enabled, DEBUG_BOX_DEFAULTS.x, DEBUG_BOX_DEFAULTS.y, DEBUG_BOX_DEFAULTS.width, DEBUG_BOX_DEFAULTS.height
+		return SELECTION_DEFAULTS.x, SELECTION_DEFAULTS.y, SELECTION_DEFAULTS.width, SELECTION_DEFAULTS.height
 	end
-	local enabled = db.debugBoxEnabled == 1 or db.debugBoxEnabled == true
-	local x = tonumber(db.debugBoxX) or DEBUG_BOX_DEFAULTS.x
-	local y = tonumber(db.debugBoxY) or DEBUG_BOX_DEFAULTS.y
-	local w = tonumber(db.debugBoxWidth) or DEBUG_BOX_DEFAULTS.width
-	local h = tonumber(db.debugBoxHeight) or DEBUG_BOX_DEFAULTS.height
+	local x = tonumber(db.debugBoxX) or SELECTION_DEFAULTS.x
+	local y = tonumber(db.debugBoxY) or SELECTION_DEFAULTS.y
+	local w = tonumber(db.debugBoxWidth) or SELECTION_DEFAULTS.width
+	local h = tonumber(db.debugBoxHeight) or SELECTION_DEFAULTS.height
 	w = math.max(1, math.min(800, w))
 	h = math.max(1, math.min(800, h))
 	x = math.max(-400, math.min(400, x))
 	y = math.max(-400, math.min(400, y))
-	return enabled, x, y, w, h
+	return x, y, w, h
 end
 
-local function GetDebugCircleGeometry()
-	local _, debugCenterX, debugCenterY, debugW, debugH = GetDebugBoxSettings()
+local function GetSelectionGeometry()
+	local debugCenterX, debugCenterY, debugW, debugH = GetSelectionBounds()
 	local debugRadius = math.min(debugW, debugH) * 0.5
 	return debugCenterX, debugCenterY, debugRadius
 end
@@ -696,6 +667,11 @@ local function GetChannelMode()
 end
 
 local function GetAdaptiveChatType()
+	-- Arena teams can be reported as raids (including solo queue).
+	if (IsInInstance and select(2, IsInInstance()) == "arena")
+		or (IsActiveBattlefieldArena and IsActiveBattlefieldArena()) then
+		return "PARTY"
+	end
 	if (GetNumRaidMembers() or 0) > 0 then
 		return "RAID"
 	end
@@ -860,7 +836,7 @@ local function LayoutPhrasePositions()
 	local offset, fontSize, maxWidth = GetPhraseSettings()
 	container:Show()
 
-	local debugCenterX, debugCenterY, debugRadius = GetDebugCircleGeometry()
+	local debugCenterX, debugCenterY, debugRadius = GetSelectionGeometry()
 	local phraseDistance = debugRadius + offset
 	local maxScale = GetSelectedPhraseScale()
 	local frameWidth = maxWidth * maxScale
@@ -937,7 +913,7 @@ local function LayoutPhrases()
 end
 
 local function GetInnerDeadRadius()
-	local _, _, _, debugW, debugH = GetDebugBoxSettings()
+	local _, _, debugW, debugH = GetSelectionBounds()
 	local debugRadius = math.min(debugW, debugH) * 0.5
 	local db = GetWheelDB()
 	if not db or db.innerDeadRadius == nil then
@@ -950,12 +926,12 @@ local function GetInnerDeadRadius()
 	return math.max(0, math.min(200, value))
 end
 
-local function GetCursorOffsetFromDebugCircle()
+local function GetCursorOffsetFromSelection()
 	local mx, my = GetWheelCursorOffset()
 	if not mx then
 		return nil, nil
 	end
-	local debugCenterX, debugCenterY = GetDebugCircleGeometry()
+	local debugCenterX, debugCenterY = GetSelectionGeometry()
 	return mx - debugCenterX, my - debugCenterY
 end
 
@@ -1009,7 +985,7 @@ local function GetOuterCursorMaxRadius(size)
 end
 
 local function InitVirtualCursor()
-	local debugCenterX, debugCenterY = GetDebugCircleGeometry()
+	local debugCenterX, debugCenterY = GetSelectionGeometry()
 	State.virtualWheelX = debugCenterX
 	State.virtualWheelY = debugCenterY
 	local mouseX, mouseY = GetCursorPosition()
@@ -1057,7 +1033,7 @@ local function UpdateVirtualCursor()
 	State.lastMouseX = mouseX
 	State.lastMouseY = mouseY
 
-	local debugCenterX, debugCenterY = GetDebugCircleGeometry()
+	local debugCenterX, debugCenterY = GetSelectionGeometry()
 	local dx = State.virtualWheelX - debugCenterX
 	local dy = State.virtualWheelY - debugCenterY
 	local distSq = (dx * dx) + (dy * dy)
@@ -1076,7 +1052,7 @@ local function UpdateVirtualCursor()
 end
 
 local function IsCursorInInnerDeadZone()
-	local dx, dy = GetCursorOffsetFromDebugCircle()
+	local dx, dy = GetCursorOffsetFromSelection()
 	if not dx then
 		return true
 	end
@@ -1133,7 +1109,7 @@ local function UpdateCenterCursor()
 		return
 	end
 
-	local debugCenterX, debugCenterY, debugRadius = GetDebugCircleGeometry()
+	local debugCenterX, debugCenterY, debugRadius = GetSelectionGeometry()
 	local movementRadius = debugRadius - (CENTER_CURSOR_SIZE * 0.5)
 	if movementRadius < 0 then
 		movementRadius = 0
@@ -1160,12 +1136,12 @@ local function UpdateOuterCursor()
 		return
 	end
 
-	local dx, dy = GetCursorOffsetFromDebugCircle()
+	local dx, dy = GetCursorOffsetFromSelection()
 	if not dx then
 		return
 	end
 
-	local debugCenterX, debugCenterY = GetDebugCircleGeometry()
+	local debugCenterX, debugCenterY = GetSelectionGeometry()
 	box:ClearAllPoints()
 	box:SetPoint("CENTER", wheel, "CENTER", debugCenterX + dx, debugCenterY + dy)
 end
@@ -1211,7 +1187,7 @@ local function HideWheelCursors()
 end
 
 local function GetSliceIndexFromCursor()
-	local dx, dy = GetCursorOffsetFromDebugCircle()
+	local dx, dy = GetCursorOffsetFromSelection()
 	if not dx then
 		return nil
 	end
@@ -1269,7 +1245,7 @@ local function UpdateCirclePointerRotation()
 	if not tex or not box or not State.isOpen then
 		return
 	end
-	local dx, dy = GetCursorOffsetFromDebugCircle()
+	local dx, dy = GetCursorOffsetFromSelection()
 	if not dx or (dx == 0 and dy == 0) then
 		return
 	end
@@ -1482,106 +1458,15 @@ UpdateArrow = function()
 	box:Show()
 end
 
-local function IsDebugBoxEnabled()
-	local db = GetWheelDB()
-	return db and (db.debugBoxEnabled == 1 or db.debugBoxEnabled == true)
-end
-
-local function SyncWheelVisibilityForDebug()
+local function SyncWheelVisibility()
 	if not State.wheel then
 		return
 	end
-	if IsDebugBoxEnabled() or IsAlwaysShow() or State.isOpen then
+	if State.enabled and (IsAlwaysShow() or State.isOpen) then
 		State.wheel:Show()
 	elseif not State.isBindingDown then
 		State.wheel:Hide()
 	end
-end
-
-local function LayoutDebugBoxLines(box, w, h)
-	local lines = State.debugBoxLines
-	if not lines then
-		return
-	end
-	local t = DEBUG_LINE_THICKNESS
-	local r, g, b, a = DEBUG_LINE_COLOR[1], DEBUG_LINE_COLOR[2], DEBUG_LINE_COLOR[3], DEBUG_LINE_COLOR[4]
-
-	lines.top:ClearAllPoints()
-	lines.top:SetHeight(t)
-	lines.top:SetPoint("TOPLEFT", box, "TOPLEFT", 0, 0)
-	lines.top:SetPoint("TOPRIGHT", box, "TOPRIGHT", 0, 0)
-	lines.top:SetVertexColor(r, g, b, a)
-
-	lines.bottom:ClearAllPoints()
-	lines.bottom:SetHeight(t)
-	lines.bottom:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", 0, 0)
-	lines.bottom:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", 0, 0)
-	lines.bottom:SetVertexColor(r, g, b, a)
-
-	lines.left:ClearAllPoints()
-	lines.left:SetWidth(t)
-	lines.left:SetPoint("TOPLEFT", box, "TOPLEFT", 0, 0)
-	lines.left:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", 0, 0)
-	lines.left:SetVertexColor(r, g, b, a)
-
-	lines.right:ClearAllPoints()
-	lines.right:SetWidth(t)
-	lines.right:SetPoint("TOPRIGHT", box, "TOPRIGHT", 0, 0)
-	lines.right:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", 0, 0)
-	lines.right:SetVertexColor(r, g, b, a)
-end
-
-local function LayoutDebugCircle(box, w, h)
-	local circle = State.debugCircleTexture
-	if not circle then
-		return
-	end
-	local circleSize = math.min(w, h)
-	local r, g, b, a = DEBUG_LINE_COLOR[1], DEBUG_LINE_COLOR[2], DEBUG_LINE_COLOR[3], DEBUG_LINE_COLOR[4]
-	circle:SetSize(circleSize, circleSize)
-	circle:ClearAllPoints()
-	circle:SetPoint("CENTER", box, "CENTER", 0, 0)
-	circle:SetVertexColor(r, g, b, a)
-end
-
-local function BuildDebugBox(wheel, baseLevel)
-	if State.debugBox then
-		return
-	end
-
-	local box = CreateFrame("Frame", "ChatWheelDebugBox", wheel)
-	box:SetSize(DEBUG_BOX_DEFAULTS.width, DEBUG_BOX_DEFAULTS.height)
-	box:SetPoint("CENTER", wheel, "CENTER", 0, 0)
-	box:SetFrameLevel(baseLevel + 20)
-	DisableFrameHitTest(box)
-	box:Hide()
-	State.debugBox = box
-
-	local function CreateLine(subLevel)
-		local line = box:CreateTexture(nil, "OVERLAY", nil, subLevel)
-		line:SetTexture(DEBUG_LINE_TEXTURE)
-		if line.SetBlendMode then
-			line:SetBlendMode("BLEND")
-		end
-		return line
-	end
-
-	State.debugBoxLines = {
-		top = CreateLine(1),
-		bottom = CreateLine(2),
-		left = CreateLine(3),
-		right = CreateLine(4),
-	}
-
-	local circle = box:CreateTexture("DebugCircleTexture", "OVERLAY", nil, 10)
-	circle:SetTexture(DEBUG_CIRCLE_TEXTURE)
-	if circle.SetBlendMode then
-		circle:SetBlendMode("BLEND")
-	end
-	State.debugCircleTexture = circle
-
-	LayoutDebugBoxLines(box, DEBUG_BOX_DEFAULTS.width, DEBUG_BOX_DEFAULTS.height)
-	LayoutDebugCircle(box, DEBUG_BOX_DEFAULTS.width, DEBUG_BOX_DEFAULTS.height)
 end
 
 function ChatWheel.ApplyCircleBG2()
@@ -1647,28 +1532,6 @@ function ChatWheel.ApplyPhrases()
 	LayoutPhrases()
 end
 
-function ChatWheel.ApplyDebugBox()
-	BuildFrames()
-	if not State.debugBox or not State.wheel then
-		return
-	end
-
-	local enabled, x, y, w, h = GetDebugBoxSettings()
-	State.debugBox:SetSize(w, h)
-	State.debugBox:ClearAllPoints()
-	State.debugBox:SetPoint("CENTER", State.wheel, "CENTER", x, y)
-	LayoutDebugBoxLines(State.debugBox, w, h)
-	LayoutDebugCircle(State.debugBox, w, h)
-
-	if enabled then
-		SyncWheelVisibilityForDebug()
-		State.debugBox:Show()
-	else
-		State.debugBox:Hide()
-		SyncWheelVisibilityForDebug()
-	end
-	LayoutPhrasePositions()
-end
 
 BuildFrames = function()
 	if State.wheel then
@@ -1808,14 +1671,14 @@ BuildFrames = function()
 	State.phrasesContainer = phrasesContainer
 	BuildPhrases(phrasesContainer, wheel)
 
-	BuildDebugBox(wheel, baseLevel)
 	ChatWheel.ApplyCircleBG2()
 	ChatWheel.ApplyCirclePNG()
 	ChatWheel.ApplyCirclePointer()
 	ChatWheel.ApplyArrow()
 	ChatWheel.ApplyOuterCursor()
 	ChatWheel.ApplyPhrases()
-	ChatWheel.ApplyDebugBox()
+	SyncWheelVisibility()
+	LayoutPhrasePositions()
 end
 
 function ChatWheel.Open()
@@ -1824,7 +1687,7 @@ function ChatWheel.Open()
 	end
 	State.isOpen = true
 	State.wheel:Show()
-	SyncWheelVisibilityForDebug()
+	SyncWheelVisibility()
 	ChatWheel.ApplyCircleBG2()
 	ChatWheel.ApplyCirclePNG()
 	ChatWheel.ApplyCirclePointer()
@@ -1911,6 +1774,17 @@ local function HookMouseState()
 	end)
 end
 
+-- One retry driver for settings and early-login binding persistence. Keep the
+-- current binding/state intact until the whole change can run outside combat.
+local bindingRetry = CreateFrame("Frame")
+local pendingSettings, pendingSave
+local function QueueBindingRetry(settings)
+	if settings then pendingSettings = true else pendingSave = true end
+	bindingRetry:RegisterEvent("PLAYER_REGEN_ENABLED")
+	bindingRetry:RegisterEvent("PLAYER_LOGIN")
+	bindingRetry:RegisterEvent("UPDATE_BINDINGS")
+end
+
 local function SafeSaveBindings()
 	-- GetCurrentBindingSet() can return 0 during early login; SaveBindings only accepts 1|2.
 	-- Note: in Lua, `0 or 1` is 0 (0 is truthy), so never use `set or 1`.
@@ -1918,26 +1792,11 @@ local function SafeSaveBindings()
 		return
 	end
 	local set = GetCurrentBindingSet()
-	if set == 1 or set == 2 then
+	if not (InCombatLockdown and InCombatLockdown()) and (set == 1 or set == 2) then
 		SaveBindings(set)
 		return
 	end
-	if State._pendingSaveBindings then
-		return
-	end
-	State._pendingSaveBindings = true
-	local waiter = CreateFrame("Frame")
-	waiter:RegisterEvent("PLAYER_LOGIN")
-	waiter:RegisterEvent("UPDATE_BINDINGS")
-	waiter:SetScript("OnEvent", function(self)
-		self:UnregisterAllEvents()
-		self:SetScript("OnEvent", nil)
-		State._pendingSaveBindings = nil
-		local ready = GetCurrentBindingSet and GetCurrentBindingSet()
-		if SaveBindings and (ready == 1 or ready == 2) then
-			SaveBindings(ready)
-		end
-	end)
+	QueueBindingRetry(false)
 end
 
 local function ClearBindingClick()
@@ -2032,6 +1891,10 @@ local function EnsureListener()
 end
 
 function ChatWheel.ApplySettings()
+	if InCombatLockdown and InCombatLockdown() then
+		QueueBindingRetry(true)
+		return
+	end
 	BuildFrames()
 	EnsureCursorSafetyHooks()
 	EnsureListener()
@@ -2074,8 +1937,19 @@ function ChatWheel.ApplySettings()
 	ChatWheel.ApplyArrow()
 	ChatWheel.ApplyOuterCursor()
 	ChatWheel.ApplyPhrases()
-	ChatWheel.ApplyDebugBox()
+	SyncWheelVisibility()
+	LayoutPhrasePositions()
 end
+
+bindingRetry:SetScript("OnEvent", function(self)
+	if InCombatLockdown and InCombatLockdown() then return end
+	local apply, save = pendingSettings, pendingSave
+	pendingSettings, pendingSave = nil, nil
+	-- Unsubscribe before SetBinding/SaveBindings can emit UPDATE_BINDINGS.
+	self:UnregisterAllEvents()
+	if apply then ChatWheel.ApplySettings() end
+	if save and not pendingSave then SafeSaveBindings() end
+end)
 
 function ChatWheel.Init()
 	BuildFrames()

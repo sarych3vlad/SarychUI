@@ -150,20 +150,52 @@ local function normalizeBody(body)
 	return (strgsub(body or "", "||", "|"))
 end
 
-local iconIndex
+local iconIndex, macroIconCount
 local function iconKey(texture)
     if type(texture) ~= "string" then return nil end
     local key = strlower(texture):gsub("/", "\\"):gsub("^interface\\icons\\", "")
     return (key:gsub("%.blp$", ""):gsub("%.tga$", ""))
 end
 
+local function dynamicMacroTooltip(body)
+    for line in (body or ""):gmatch("[^\r\n]+") do
+        local command, args = line:match("^%s*(#%a+)%s*(.-)%s*$")
+        command = command and strlower(command)
+        if command == "#showtooltip" or command == "#show" then
+            return args == "" or args:find("[", 1, true) ~= nil
+        end
+    end
+    return false
+end
+
+local function exportedMacroIconMode(index, texture, body)
+    if not texture or iconKey(texture) == iconKey(QUESTION_MARK) then return "auto" end
+    if not dynamicMacroTooltip(body) then return "fixed" end
+    -- GetMacroInfo can expose the currently resolved icon instead of the saved
+    -- question mark. Never persist that snapshot as a fixed conditional icon.
+    local resolved
+    if GetMacroSpell and GetSpellInfo then
+        local name, _, spellID = GetMacroSpell(index)
+        if spellID or name then resolved = select(3, GetSpellInfo(spellID or name)) end
+    end
+    if not resolved and GetMacroItem and GetItemIcon then
+        local name, link = GetMacroItem(index)
+        if link or name then resolved = GetItemIcon(link or name) end
+    end
+    -- Keep a deliberately different custom icon. With no resolved branch,
+    -- retain the automatic behavior explicitly requested by the directive.
+    return resolved and iconKey(texture) ~= iconKey(resolved) and "fixed" or "auto"
+end
+
 local function iconIndexOf(texture)
+	-- Initialize the native catalogue even when selecting the automatic first icon.
+	if not macroIconCount then macroIconCount = GetNumMacroIcons() end
 	if not texture then
 		return 1
 	end
 	if not iconIndex then
 		iconIndex = {}
-		for i = 1, GetNumMacroIcons() do
+		for i = 1, macroIconCount do
 			local path = GetMacroIconInfo(i)
 			if path then
 				iconIndex[iconKey(path)] = iconIndex[iconKey(path)] or i
@@ -176,7 +208,10 @@ end
 -- Preserve the slot (and all action-bar references), but update its appearance.
 local function updateMacroIcon(slot, item)
     local _, texture = GetMacroInfo(slot)
-    if iconKey(texture) == iconKey(item.icon or QUESTION_MARK) then return true end
+    -- A resolved image cannot tell us whether the underlying macro is automatic.
+    -- Reapply '?' for auto imports even if the currently visible images match.
+    if item.iconMode ~= "auto" and iconKey(texture) == iconKey(item.icon or QUESTION_MARK) then return true end
+    if item.iconMode == "auto" and iconKey(texture) == iconKey(QUESTION_MARK) then return true end
     return pcall(EditMacro, slot, nil, iconIndexOf(item.icon))
 end
 
@@ -221,10 +256,12 @@ local function exportMacroItem(scope, index)
 	if not name then
 		return nil
 	end
+	local mode = exportedMacroIconMode(index, texture, body)
 	return {
 		scope = scope,
 		name = name,
-		icon = texture and strlower(texture) ~= strlower(QUESTION_MARK) and texture or nil,
+		icon = mode == "fixed" and texture or nil,
+		iconMode = mode,
 		body = body or "",
 	}
 end
@@ -262,11 +299,20 @@ local function sanitizeMacro(item)
 	elseif not SCOPES[scope] then
 		scope = "gameAccount"
 	end
+	local body = strgsub(item.body, "\r\n?", "\n")
+	local mode = item.iconMode
+	if mode ~= "auto" and mode ~= "fixed" then
+		-- Old snapshots stored the active branch's texture. Repair dynamic
+		-- #show/#showtooltip macros on import without rewriting the saved profile.
+		mode = (not item.icon or iconKey(item.icon) == iconKey(QUESTION_MARK)
+			or dynamicMacroTooltip(body)) and "auto" or "fixed"
+	end
 	return {
 		scope = scope,
 		name = truncateName(name, 64),
-		icon = type(item.icon) == "string" and item.icon ~= "" and item.icon or nil,
-		body = strgsub(item.body, "\r\n?", "\n"),
+		icon = mode == "fixed" and type(item.icon) == "string" and item.icon ~= "" and item.icon or nil,
+		iconMode = mode,
+		body = body,
 	}
 end
 
@@ -838,9 +884,7 @@ end
 
 local function exportActionBarVisibility()
     if type(GetActionBarToggles) ~= "function" then return end
-    local values = {GetActionBarToggles()}
-    local state = {}
-    for i = 1, 4 do state[i] = values[i] == true or values[i] == 1 or values[i] == "1" end
+    local state = {SarychUI.NativeActionBarVisibility:Get()}
     state.alwaysShow = GetCVar("alwaysShowActionBars") == "1"
     return state
 end
@@ -850,15 +894,9 @@ local function importActionBarVisibility(state)
     for i = 1, 4 do if type(state[i]) ~= "boolean" then return end end
     if type(state.alwaysShow) ~= "boolean" then return end
     SetCVar("alwaysShowActionBars", state.alwaysShow and "1" or "0")
-    SHOW_MULTI_ACTIONBAR_1 = state[1] and 1 or nil
-    SHOW_MULTI_ACTIONBAR_2 = state[2] and 1 or nil
-    SHOW_MULTI_ACTIONBAR_3 = state[3] and 1 or nil
-    SHOW_MULTI_ACTIONBAR_4 = state[4] and 1 or nil
-    ALWAYS_SHOW_MULTIBARS = state.alwaysShow and 1 or nil
-    SetActionBarToggles(SHOW_MULTI_ACTIONBAR_1, SHOW_MULTI_ACTIONBAR_2,
-        SHOW_MULTI_ACTIONBAR_3, SHOW_MULTI_ACTIONBAR_4, ALWAYS_SHOW_MULTIBARS)
-    if MultiActionBar_Update then MultiActionBar_Update() end
-    if UIParent_ManageFramePositions then UIParent_ManageFramePositions() end
+    -- The import UI already offers a reload. Let Blizzard initialize its secure
+    -- globals there instead of tainting vehicle transitions in this session.
+    SarychUI.NativeActionBarVisibility:Save(state[1], state[2], state[3], state[4])
 end
 
 local exporters = {}
@@ -1111,8 +1149,9 @@ function exporters.ignore()
 	return names
 end
 
-function Transfer.Export()
-	local Encode = SarychUI.TransferEncode
+-- The account library and text export use the same collectors. Library saves
+-- deliberately omit visibility/CVars: they only restore the contents of slots.
+function Transfer.Capture(selection, includeBarVisibility)
 	local data = {
 		version = 1,
 		character = UnitName("player") .. " - " .. GetRealmName(),
@@ -1121,19 +1160,28 @@ function Transfer.Export()
 	}
 	local selected = false
 	for _, category in ipairs(Transfer.CATEGORIES) do
-		if Transfer.IsExported(category.key) then
+		if (selection and selection[category.key]) or (not selection and Transfer.IsExported(category.key)) then
 			local exporter = category.cvars and exportCVars or exporters[category.key]
 			data[category.key] = exporter(data, category.key)
 			selected = true
 		end
 	end
-    if data.actions or data.interface then data.actionBarVisibility = exportActionBarVisibility() end
+    if includeBarVisibility ~= false and (data.actions or data.interface) then
+        data.actionBarVisibility = exportActionBarVisibility()
+    end
 	if not selected then
 		return nil, T("ничего не отмечено для копирования")
 	end
 	if not next(data.macroDefs) then
 		data.macroDefs = nil
 	end
+	return data
+end
+
+function Transfer.Export()
+	local data, err = Transfer.Capture()
+	if not data then return nil, err end
+	local Encode = SarychUI.TransferEncode
 	return EXPORT_PREFIX .. Encode.Encode(Encode.Serialize(data))
 end
 
@@ -1286,20 +1334,22 @@ end
 
 function importers.actions(actions, context)
 	closeItemSinkFrames()
-	local spellById, spellByName = spellBook(BOOKTYPE_SPELL)
-	local spellBooks = {
-		[BOOKTYPE_SPELL] = { spellById, spellByName },
-	}
-	if BOOKTYPE_PET then
-		local petById, petByName = spellBook(BOOKTYPE_PET)
-		spellBooks[BOOKTYPE_PET] = { petById, petByName }
+	-- Resolve destination IDs/ranks once per book. Only changed slots touch
+	-- the cursor, avoiding ACTIONBAR_SLOT_CHANGED for the rest of the bars.
+	local spellBooks, companionIndices = {}, {}
+	local function getBook(bookType)
+		if not spellBooks[bookType] then spellBooks[bookType] = { spellBook(bookType) } end
+		return unpack(spellBooks[bookType])
 	end
-	local companionIndices = { MOUNT = companions("MOUNT"), CRITTER = companions("CRITTER") }
+	local function companionIndex(kind, id)
+		if kind ~= "MOUNT" and kind ~= "CRITTER" then return end
+		if not companionIndices[kind] then companionIndices[kind] = companions(kind) end
+		return companionIndices[kind][id]
+	end
 
-	local function pickupSpell(spellId, spellName, bookType)
+	local function resolveSpell(spellId, spellName, bookType)
 		bookType = (bookType == BOOKTYPE_PET and BOOKTYPE_PET) or BOOKTYPE_SPELL
-		local pack = spellBooks[bookType] or spellBooks[BOOKTYPE_SPELL]
-		local byId, byName = pack[1], pack[2]
+		local byId, byName = getBook(bookType)
 		local index
 		if spellId and spellId > 0 then
 			index = byId[spellId]
@@ -1317,27 +1367,24 @@ function importers.actions(actions, context)
 			end
 		end
 		if not index and type(spellName) == "string" and spellName ~= "" and bookType ~= BOOKTYPE_SPELL then
-			index = spellBooks[BOOKTYPE_SPELL][2][spellName]
+			local _, playerNames = getBook(BOOKTYPE_SPELL)
+			index = playerNames[spellName]
 			if index then
 				bookType = BOOKTYPE_SPELL
 			end
 		end
-		if index then
-			PickupSpell(index, bookType)
-		end
-		if not GetCursorInfo() and type(spellName) == "string" and spellName ~= "" then
-			pcall(PickupSpell, spellName)
-		end
+		return index, bookType, spellName
 	end
 
 	local applied, skipped = 0, 0
 	for slot = 1, ACTION_SLOTS do
 		local action = actionAt(actions, slot)
+		local currentKind, currentId, currentSubType, currentSpellId = GetActionInfo(slot)
 		-- Only clear a filled slot when the source slot was empty, or when this
 		-- character genuinely does not have that spell/item/macro. A spell
 		-- exported without an id used to look like an action and wipe the bar.
-		local identified = false
-		safeClearCursor()
+		local identified, unchanged = false, not action and not currentKind
+		local pickup, first, second, fallbackName
 		if type(action) == "table" then
 			local kind, value, extra = action[1], action[2], action[3]
 			if kind == "spell" then
@@ -1349,29 +1396,41 @@ function importers.actions(actions, context)
 				local bookType = action[4] == "pet" and BOOKTYPE_PET or BOOKTYPE_SPELL
 				if spellId or (spellName and spellName ~= "") then
 					identified = true
-					pickupSpell(spellId, spellName, bookType)
+					first, second, fallbackName = resolveSpell(spellId, spellName, bookType)
+					pickup = first and PickupSpell or nil
+					if first and currentKind == "spell" then
+						local wantedId = linkSpellId(GetSpellLink(first, second))
+						local actualId, actualName, pet = resolveActionSpell(slot, currentId, currentSubType, currentSpellId)
+						unchanged = (pet == "pet") == (second == BOOKTYPE_PET)
+							and ((wantedId and actualId == wantedId)
+								or (not wantedId and actualName == GetSpellName(first, second)))
+					end
 				end
 			elseif kind == "companion" then
 				local cid = tonumber(value)
 				if cid and cid > 0 then
 					identified = true
 					local subType = extra
-					local index = type(subType) == "string" and companionIndices[subType] and companionIndices[subType][cid]
-					if not index and companionIndices.MOUNT then
-						index = companionIndices.MOUNT[cid]
+					local index = companionIndex(subType, cid)
+					if not index then
+						index = companionIndex("MOUNT", cid)
 						subType = index and "MOUNT" or subType
 					end
-					if not index and companionIndices.CRITTER then
-						index = companionIndices.CRITTER[cid]
+					if not index then
+						index = companionIndex("CRITTER", cid)
 						subType = index and "CRITTER" or subType
 					end
 					if index and (subType == "MOUNT" or subType == "CRITTER") then
-						PickupCompanion(subType, index)
+						pickup, first, second = PickupCompanion, subType, index
+						local actualId = tonumber(currentSpellId)
+						if not actualId or actualId <= 0 then actualId = tonumber(currentId) end
+						unchanged = currentKind == kind and currentSubType == subType and actualId == cid
 					end
 				end
 			elseif kind == "item" and tonumber(value) then
 				identified = true
-				PickupItem(value)
+				unchanged = currentKind == kind and tonumber(currentId) == tonumber(value)
+				pickup, first = PickupItem, value
 			elseif kind == "equipmentset" then
 				local name = value
 				if type(name) == "number" and GetEquipmentSetInfo then
@@ -1383,45 +1442,64 @@ function importers.actions(actions, context)
 				if type(name) == "string" and name ~= "" then
 					identified = true
 					if GetEquipmentSetInfoByName(name) then
-						PickupEquipmentSetByName(name)
+						local currentName = currentId
+						if currentKind == kind and type(currentId) == "number" and GetEquipmentSetInfo then
+							currentName = GetEquipmentSetInfo(currentId)
+						end
+						unchanged = currentKind == kind and currentName == name
+						pickup, first = PickupEquipmentSetByName, name
 					end
 				end
 			elseif kind == "macro" then
 				identified = true
 				local entry = resolveMacro(context, value)
 				if entry then
-					pickupMacroSlot(entry)
+					local currentEntry = tonumber(currentId)
+					if currentKind == kind and not currentEntry and type(currentId) == "string" then
+						currentEntry = findMacroIndexByExactName(currentId)
+					end
+					unchanged = currentKind == kind and currentEntry == entry
+					pickup, first = pickupMacroSlot, entry
 				end
 			end
 		end
-		if GetCursorInfo() then
-			pcall(PlaceAction, slot)
-			applied = applied + 1
-		else
-			if action then
-				skipped = skipped + 1
+		if not unchanged then
+			safeClearCursor()
+			if pickup then pickup(first, second) end
+			if not GetCursorInfo() and type(fallbackName) == "string" and fallbackName ~= "" then
+				pcall(PickupSpell, fallbackName)
 			end
-			if (not action or identified) and GetActionInfo(slot) then
-				pcall(PickupAction, slot)
+			if GetCursorInfo() then
+				if pcall(PlaceAction, slot) then applied = applied + 1 else skipped = skipped + 1 end
+			else
+				if action then skipped = skipped + 1 end
+				if (not action or identified) and currentKind then
+					if pcall(PickupAction, slot) then applied = applied + 1 end
+				end
 			end
+			safeClearCursor()
 		end
-		safeClearCursor()
 	end
 	return applied, skipped
 end
 
 function importers.bindings(bindings)
-	if #bindings == 0 then
-		return 0, 0
-	end
-	for _, binding in ipairs(currentBindings()) do
-		SetBinding(binding[1])
-	end
-	local applied, skipped = 0, 0
+	-- Keep matching keys in place: clearing the whole set needlessly emits
+	-- UPDATE_BINDINGS for every key before assigning it straight back.
+	local wanted = {}
 	for _, binding in ipairs(bindings) do
 		local key, command = type(binding) == "table" and binding[1], type(binding) == "table" and binding[2]
-		if type(key) == "string" and type(command) == "string" then
-			if command and SetBinding(key, command) then
+		if type(key) == "string" and type(command) == "string" then wanted[key] = command end
+	end
+	local applied, skipped = 0, 0
+	for _, binding in ipairs(currentBindings()) do
+		if not wanted[binding[1]] then
+			if SetBinding(binding[1]) then applied = applied + 1 else skipped = skipped + 1 end
+		end
+	end
+	for key, command in pairs(wanted) do
+		if GetBindingAction(key) ~= command then
+			if SetBinding(key, command) then
 				applied = applied + 1
 			else
 				skipped = skipped + 1
@@ -1430,7 +1508,7 @@ function importers.bindings(bindings)
 	end
 	-- Blizzard binding set 2 is the character-specific set (the
 	-- "Для этого персонажа" checkbox in the default bindings window).
-	SaveBindings(2)
+	if applied > 0 or (GetCurrentBindingSet and GetCurrentBindingSet() ~= 2) then SaveBindings(2) end
 	return applied, skipped
 end
 
@@ -1650,6 +1728,8 @@ function Transfer.Import(data, selected, equipRemap)
 		Print(T("нельзя импортировать настройки в бою"))
 		return false
 	end
+	-- The client's icon catalogue can change after learning spells or switching characters.
+	iconIndex, macroIconCount = nil, nil
 	-- Importing bars picks up items; a open merchant would sell them on ClearCursor.
 	if selected and selected.actions then
 		closeItemSinkFrames()

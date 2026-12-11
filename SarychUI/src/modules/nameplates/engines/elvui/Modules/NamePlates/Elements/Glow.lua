@@ -20,23 +20,9 @@ Target Glow Style Option Variables
 ]]
 
 function NP:Update_Glow(frame)
-	local showIndicator
-
-	if frame.isTarget then
-		showIndicator = 1
-	elseif self.db.lowHealthThreshold > 0 then
-		local health = frame.oldHealthBar:GetValue()
-		local _, maxHealth = frame.oldHealthBar:GetMinMaxValues()
-		local perc = health / maxHealth
-
-		if health > 1 and perc <= self.db.lowHealthThreshold then
-			if perc <= self.db.lowHealthThreshold / 2 then
-				showIndicator = 2
-			else
-				showIndicator = 3
-			end
-		end
-	end
+	-- These regions belong exclusively to the selected target. Older profiles
+	-- may still contain lowHealthThreshold; it must not select extra plates.
+	local showIndicator = frame.isTarget and 1 or nil
 
 	local glowStyle = self.db.units.TARGET.glowStyle
 	local healthIsShown = frame.Health:IsShown()
@@ -52,17 +38,20 @@ function NP:Update_Glow(frame)
 		end
 	end
 
-	if showIndicator and glowStyle ~= "none" then
-		local r, g, b
+	local color = self.db.colors.glowColor
+	local state = frame._suiGlowState
+	if not state then state = {}; frame._suiGlowState = state end
+	if state.updated and state.indicator == showIndicator and state.style == glowStyle
+		and state.health == healthIsShown and state.name == nameExists
+		and state.icon == frame.IconOnlyChanged
+		and state.r == color.r and state.g == color.g and state.b == color.b then return end
+	state.updated = true
+	state.indicator, state.style = showIndicator, glowStyle
+	state.health, state.name, state.icon = healthIsShown, nameExists, frame.IconOnlyChanged
+	state.r, state.g, state.b = color.r, color.g, color.b
 
-		if showIndicator == 1 then
-			local color = self.db.colors.glowColor
-			r, g, b = color.r, color.g, color.b
-		elseif showIndicator == 2 then
-			r, g, b = 1, 0, 0
-		else
-			r, g, b = 1, 1, 0
-		end
+	if showIndicator and glowStyle ~= "none" then
+		local r, g, b = color.r, color.g, color.b
 
 		-- Indicators
 		frame.TopIndicator:SetVertexColor(r, g, b)
@@ -75,6 +64,8 @@ function NP:Update_Glow(frame)
 
 			if healthIsShown or frame.IconOnlyChanged or nameExists then
 				frame.TopIndicator:Show()
+			else
+				frame.TopIndicator:Hide()
 			end
 		elseif glowStyle == "style4" or glowStyle == "style7" or glowStyle == "style8" then
 			frame.TopIndicator:Hide()
@@ -82,7 +73,14 @@ function NP:Update_Glow(frame)
 			if healthIsShown or frame.IconOnlyChanged or nameExists then
 				frame.LeftIndicator:Show()
 				frame.RightIndicator:Show()
+			else
+				frame.LeftIndicator:Hide()
+				frame.RightIndicator:Hide()
 			end
+		else
+			frame.TopIndicator:Hide()
+			frame.LeftIndicator:Hide()
+			frame.RightIndicator:Hide()
 		end
 
 		-- Spark / Shadow
@@ -94,12 +92,16 @@ function NP:Update_Glow(frame)
 
 			if healthIsShown or frame.IconOnlyChanged then
 				frame.Shadow:Show()
+			else
+				frame.Shadow:Hide()
 			end
 		elseif glowStyle == "style2" or glowStyle == "style6" or glowStyle == "style8" then
 			frame.Shadow:Hide()
 
 			if healthIsShown or frame.IconOnlyChanged or nameExists then
 				frame.Spark:Show()
+			else
+				frame.Spark:Hide()
 			end
 		elseif glowStyle == "style3" or glowStyle == "style4" then
 			frame.Shadow:Hide()
@@ -128,6 +130,27 @@ function NP:Configure_Glow(frame)
 			glowStyle = "style4"
 		end
 	end
+
+	-- This function is also polled by SetTargetFrame. Keep its configuration
+	-- live (including profile edits and recycled/name-only plates), but only
+	-- write textures and geometry when one of their inputs actually changed.
+	local target, color = self.db.units.TARGET, self.db.colors.glowColor
+	local arrow = E.Media.Arrows[target.arrow]
+	local outside = E:Scale(E.PixelMode and 6 or 8)
+	local state = frame._suiGlowState
+	if not state then state = {}; frame._suiGlowState = state end
+	if state.configured and state.configStyle == glowStyle
+		and state.configHealth == healthIsShown and state.configName == nameExists
+		and state.configIcon == frame.IconOnlyChanged and state.arrow == arrow
+		and state.arrowSize == target.arrowSize and state.arrowX == target.arrowXOffset
+		and state.arrowY == target.arrowYOffset and state.border == E.Border and state.outside == outside
+		and state.configR == color.r and state.configG == color.g
+		and state.configB == color.b and state.configA == color.a then return end
+	state.configured, state.updated = true, nil
+	state.configStyle, state.configHealth, state.configName = glowStyle, healthIsShown, nameExists
+	state.configIcon, state.arrow, state.arrowSize = frame.IconOnlyChanged, arrow, target.arrowSize
+	state.arrowX, state.arrowY, state.border, state.outside = target.arrowXOffset, target.arrowYOffset, E.Border, outside
+	state.configR, state.configG, state.configB, state.configA = color.r, color.g, color.b, color.a
 
 	if glowStyle ~= "none" then
 		local color = self.db.colors.glowColor

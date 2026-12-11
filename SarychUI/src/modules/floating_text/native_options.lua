@@ -1,0 +1,87 @@
+-- Mirror FrameXML's combat-text controls, keeping its CVars and side effects authoritative.
+local SUI = SarychUI
+local module = SUI.modules.floating_text
+local prefix = "ui.floating_text.native."
+local panelName = "InterfaceOptionsCombatTextPanel"
+-- cvar, native control, label, order, parent cvar, full row
+local definitions = {
+    {"CombatDamage", "TargetDamage", "target_damage", 1},
+    {"fctSpellMechanics", "TargetEffects", "target_effects", 2},
+    {"CombatLogPeriodicSpells", "PeriodicDamage", "periodic_damage", 3, "CombatDamage"},
+    {"fctSpellMechanicsOther", "OtherTargetEffects", "other_effects", 4, "fctSpellMechanics"},
+    {"PetMeleeDamage", "PetDamage", "pet_damage", 5, "CombatDamage", true},
+    {"CombatHealing", "Healing", "healing", 6, nil, true},
+    {"enableCombatText", "EnableFCT", "enabled", 7, nil, true},
+    {"fctDodgeParryMiss", "DodgeParryMiss", "misses", 8, "enableCombatText"},
+    {"fctLowManaHealth", "LowManaHealth", "low_resources", 9, "enableCombatText"},
+    {"fctDamageReduction", "DamageReduction", "reduction", 10, "enableCombatText"},
+    {"fctEnergyGains", "EnergyGains", "energy", 11, "enableCombatText"},
+    {"fctRepChanges", "RepChanges", "reputation", 12, "enableCombatText"},
+    {"fctPeriodicEnergyGains", "PeriodicEnergyGains", "periodic_energy", 13, "enableCombatText"},
+    {"fctReactives", "ReactiveAbilities", "reactives", 14, "enableCombatText"},
+    {"fctHonorGains", "HonorGains", "honor", 15, "enableCombatText"},
+    {"fctFriendlyHealers", "FriendlyHealerNames", "healers", 16, "enableCombatText"},
+    {"fctAuras", "Auras", "auras", 17, "enableCombatText"},
+    {"fctCombatState", "CombatState", "combat_state", 18, "enableCombatText"},
+    {"fctComboPoints", "ComboPoints", "combo", 20, "enableCombatText"},
+}
+local function IsOn(name) return type(GetCVar) == "function" and GetCVar(name) == "1" end
+local function ComboClass()
+    local _, class = UnitClass("player")
+    return class == "ROGUE" or class == "DRUID"
+end
+local function Toggle(data)
+    local cvar, suffix, key, order, parent, fullRow = unpack(data, 1, 6)
+    local function Disabled()
+        local control = _G[panelName .. suffix]
+        return not control or type(control.SetValue) ~= "function"
+            or (parent and not IsOn(parent)) or (cvar == "fctComboPoints" and not ComboClass())
+    end
+    return {
+        type="toggle", name=prefix .. key, order=order,
+        suiFullRow=fullRow, width=fullRow and "full" or nil,
+        suiIndent=parent and 16 or nil, suiNativeCheckbox=panelName .. suffix,
+        disabled=Disabled,
+        get=function() return (cvar ~= "fctComboPoints" or ComboClass()) and IsOn(cvar) end,
+        set=function(_, enabled)
+            if Disabled() then return end
+            local control = _G[panelName .. suffix]
+            local value = enabled and "1" or "0"
+            -- Use FrameXML's setter and callback, never imitate a hardware OnClick.
+            control:SetValue(value)
+            if control.setFunc then control.setFunc(value) end
+        end,
+    }
+end
+function module:GetNativeCombatTextOptions()
+    local args, watched = {}, {"PetSpellDamage", "combatTextFloatMode"}
+    for _, data in ipairs(definitions) do
+        args[data[1]] = Toggle(data)
+        watched[#watched + 1] = data[1]
+        local option = FCTPanelOptions and FCTPanelOptions[data[1]]
+        if option and option.text then watched[#watched + 1] = option.text end
+    end
+    if SUI.NativeAPI then SUI.NativeAPI:WatchCVars(watched) end
+    args.mode = {
+        type="select", name=prefix .. "mode", order=19,
+        values={__order={"1", "2", "3"}, ["1"]=prefix .. "up", ["2"]=prefix .. "down", ["3"]=prefix .. "arc"},
+        disabled=function()
+            local control = _G[panelName .. "FCTDropDown"]
+            return not IsOn("enableCombatText") or not control or type(control.SetValue) ~= "function"
+        end,
+        get=function() return GetCVar("combatTextFloatMode") or "1" end,
+        set=function(_, value)
+            local control = _G[panelName .. "FCTDropDown"]
+            if not IsOn("enableCombatText") or not control or type(control.SetValue) ~= "function"
+                or (value ~= "1" and value ~= "2" and value ~= "3") then return end
+            control:SetValue(value)
+        end,
+    }
+    return {
+        type="group", name=prefix .. "general", order=0,
+        args={native={type="group", name=prefix .. "title", inline=true, suiTwoCol=true, order=1,
+            suiTitleAccent=true, suiHeaderNote="ui.unit_frames.blizzard_settings_note",
+            suiHeaderNoteClick=function() SUI.WindowChrome:OpenBlizzardOptions(_G[panelName]) end,
+            args=args}},
+    }
+end

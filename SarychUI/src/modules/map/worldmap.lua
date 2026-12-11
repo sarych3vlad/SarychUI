@@ -101,6 +101,7 @@ end
 
 local fadeTicker
 local fadeFrame
+local fadeTarget
 
 local function setBlobAlpha(mult)
 	if not WorldMapBlobFrame then
@@ -126,9 +127,12 @@ local function checkMovement()
 		return
 	end
 	local baseAlpha = Maps:Get("alpha") or 1
-	local targetAlpha = Maps:Get("movingAlpha") or 0.4
 	local speed = GetUnitSpeed and GetUnitSpeed("player") or 0
-	if speed ~= 0 and not WorldMapFrame:IsMouseOver() then
+	local moving = speed ~= 0 and not WorldMapFrame:IsMouseOver()
+	local targetAlpha = moving and (Maps:Get("movingAlpha") or 0.4) or baseAlpha
+	if fadeTarget == targetAlpha then return end
+	fadeTarget = targetAlpha
+	if moving then
 		if UIFrameFadeOut then
 			UIFrameFadeOut(WorldMapFrame, 0.3, WorldMapFrame:GetAlpha(), targetAlpha)
 		else
@@ -173,6 +177,7 @@ function worldmap:StartFadeWatch()
 end
 
 function worldmap:StopFadeWatch()
+	fadeTarget = nil
 	if fadeTicker then
 		if fadeTicker.Cancel then
 			fadeTicker:Cancel()
@@ -885,6 +890,7 @@ function worldmap:Refresh()
 		self:StartFadeWatch()
 	else
 		self:StopFadeWatch()
+		setBlobAlpha(1)
 	end
 	notifyMapSize()
 	self:UpdateQuestChrome()

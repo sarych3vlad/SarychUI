@@ -191,7 +191,8 @@ function SarychUI.modules.cc:EnableInviteCountdown()
             return
         end
         S.inviteCountdownFrame.text:SetTextColor(1, 1, 1)
-        S.inviteCountdownFrame.text:SetText(format(" %d ", floor(sec + 0.5)))
+        local compact = SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(sec)
+        S.inviteCountdownFrame.text:SetText(compact and (" "..compact.." ") or format(" %d ", floor(sec + 0.5)))
     end
 
     -- Start tracker
@@ -276,7 +277,7 @@ function SarychUI.modules.cc:EnableInviteCountdown()
             S.stopInvitePopupTimer()
             return
         end
-        local seconds = floor(left + 0.5)
+        local seconds = (SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(left)) or floor(left + 0.5)
         local button1 = GetInvitePopupButtons(S.popupTimer.popup)
         if button1 and S.popupTimer.originalText1 then
             button1:SetText(S.popupTimer.originalText1 .. " (" .. seconds .. ")")
@@ -588,10 +589,14 @@ function module:EnableArenaCountdown()
     end
     GetInviteFontSize(S.arenaCountdownFrame.text, 18)
     S.arenaCountdownFrame:Hide()
+    -- Keep tracking early announcements while the visible countdown is hidden.
+    S.arenaCountdownEventFrame = S.arenaCountdownEventFrame or CreateFrame("Frame")
+    S.arenaCountdownEventFrame:Hide()
     S.arenaTracker = { active = false, baseDeadline = 0, deadline = 0 }
     local arenaAcc = 0
 
     S.setArenaSmartTextFunc = function(sec)
+        if sec > 15 then S.arenaCountdownFrame:Hide(); return end
         S.arenaCountdownFrame.text:SetTextColor(1, 1, 1)
         -- Spaces around the value keep the outline from jittering as digits change.
         if sec < 1 then
@@ -599,12 +604,14 @@ function module:EnableArenaCountdown()
         else
             S.arenaCountdownFrame.text:SetText(format(" %d ", floor(sec + 0.5)))
         end
+        S.arenaCountdownFrame:Show()
     end
 
     S.stopArenaCountdownFunc = function()
         S.arenaTracker.active = false
         S.arenaTracker.baseDeadline, S.arenaTracker.deadline = 0, 0
         S.arenaCountdownFrame:Hide()
+        S.arenaCountdownEventFrame:Hide()
         arenaAcc = 0
     end
 
@@ -617,10 +624,10 @@ function module:EnableArenaCountdown()
         S.arenaTracker.active = true
         arenaAcc = 0
         S.setArenaSmartTextFunc(left)
-        S.arenaCountdownFrame:Show()
+        S.arenaCountdownEventFrame:Show()
     end
 
-    S.arenaCountdownFrame:SetScript("OnUpdate", function(self, elapsed)
+    S.arenaCountdownEventFrame:SetScript("OnUpdate", function(self, elapsed)
         if not IsArenaCountdownEnabled() then S.stopArenaCountdownFunc(); return end
         if not S.arenaTracker.active then return end
         arenaAcc = arenaAcc + elapsed
@@ -631,7 +638,6 @@ function module:EnableArenaCountdown()
         else S.setArenaSmartTextFunc(left) end
     end)
 
-    S.arenaCountdownEventFrame = S.arenaCountdownEventFrame or CreateFrame("Frame")
     S.arenaCountdownEventFrame:RegisterEvent("CHAT_MSG_BG_SYSTEM_NEUTRAL")
     S.arenaCountdownEventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
     S.arenaCountdownEventFrame:SetScript("OnEvent", function(self, event, message)
@@ -650,7 +656,7 @@ end
 function module:DisableArenaCountdown()
     if not S.arenaCountdownInitialized then return end
     S.stopArenaCountdownFunc()
-    S.arenaCountdownFrame:SetScript("OnUpdate", nil)
+    S.arenaCountdownEventFrame:SetScript("OnUpdate", nil)
     S.arenaCountdownEventFrame:UnregisterAllEvents()
     S.arenaCountdownEventFrame:SetScript("OnEvent", nil)
     S.arenaTracker = nil

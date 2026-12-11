@@ -26,18 +26,16 @@ local function Update()
 end
 
 local function Ensure()
-	if icon then return end
-	icon = CreateFrame("Frame", "SarychUIShieldIndicator", UIParent)
+	if icon then return true end
+	local plate = _G.SarychUIPlayerPlate
+	if not plate then return false end
+	-- Inherit the panel's visibility and fade, including native projection loss.
+	-- Anchors may still target UIParent independently of this visibility parent.
+	icon = CreateFrame("Frame", "SarychUIShieldIndicator", plate)
 	texture = icon:CreateTexture(nil, "BORDER")
 	texture:SetAllPoints()
-	local border = icon:CreateTexture(nil, "ARTWORK")
-	border:SetTexture([[Interface\Buttons\UI-Quickslot2]])
-	border:SetPoint("TOPLEFT", -8, 8)
-	border:SetPoint("BOTTOMRIGHT", 8, -8)
 	module:RegisterDrag("playerShield", icon, "shield", "Индикатор щита")
 	local ev = CreateFrame("Frame")
-	ev:RegisterEvent("PLAYER_ENTERING_WORLD")
-	ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 	ev:SetScript("OnEvent", function(_, event, slot)
 		if event == "PLAYER_EQUIPMENT_CHANGED" and slot ~= OFFHAND_SLOT then
 			return
@@ -45,14 +43,18 @@ local function Ensure()
 		Update()
 	end)
 	module._shieldEvents = ev
+	return true
 end
 
 function module:RefreshShield()
-	if not module:Flag("shield", "enabled", false) then
+	local db = self:DB()
+	if not db or not db.enabled or not module:Flag("shield", "enabled", false) then
 		self:DisableShield()
 		return
 	end
-	Ensure()
+	if not Ensure() then return end
+	module._shieldEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
+	module._shieldEvents:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 	local size = module:Num("shield", "size", 34)
 	icon:SetSize(size, size)
 	module:ApplyPoint(icon, "shield")
@@ -62,6 +64,7 @@ end
 
 function module:DisableShield()
 	module:StopDrag("playerShield")
+	if module._shieldEvents then module._shieldEvents:UnregisterAllEvents() end
 	if icon then
 		icon:Hide()
 	end

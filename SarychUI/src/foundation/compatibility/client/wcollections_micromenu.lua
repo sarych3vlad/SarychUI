@@ -18,6 +18,8 @@ local CORE_MICRO_BUTTONS = {
 
 local installed
 local neutralizing
+local QueueRepair
+local pointObservers = setmetatable({}, { __mode = "k" })
 
 local function IsWCollectionsBarAnchor(point, relativeTo, relativePoint, x, y)
 	if point ~= "BOTTOMLEFT" then
@@ -64,7 +66,16 @@ end
 local function RestoreSarychUIMicroLayout()
 	local mmb = SarychUI and SarychUI.modules and SarychUI.modules.mainmenubar
 	local style = mmb and SarychUI.ActionBars and SarychUI.ActionBars:GetActiveStyle(mmb)
-	if style and style.runtime then style.runtime:ApplyLayout() end
+	if style and style.runtime then
+        style.runtime:ApplyLayout()
+    elseif CharacterMicroButton and CharacterMicroButton.GetPoint then
+        local point, relative, relativePoint, x, y = CharacterMicroButton:GetPoint(1)
+        if relative == _G.CollectionsMicroButton and relative ~= nil
+            or IsWCollectionsBarAnchor(point, relative, relativePoint, x, y) then
+            CharacterMicroButton:ClearAllPoints()
+            CharacterMicroButton:SetPoint("BOTTOMLEFT", 552, 2)
+        end
+    end
 end
 
 local function ShowCoreMicroButtons()
@@ -98,10 +109,19 @@ local function RelinkIfAnchoredToCollections()
 	end
 end
 
+local function RepairBlocked()
+    if InCombatLockdown and InCombatLockdown() then return true end
+    if UnitHasVehicleUI and UnitHasVehicleUI("player") then return true end
+    return (MainMenuBar and (MainMenuBar.busy or MainMenuBar.animating))
+        or (VehicleMenuBar and VehicleMenuBar.animating)
+        or (MultiBarRight and MultiBarRight.animating)
+end
+
 local function NeutralizeWCollectionsMicro()
 	if neutralizing then
 		return
 	end
+	if RepairBlocked() then QueueRepair(); return end
 	neutralizing = true
 	ForceWCollectionsNoMicroOption()
 	HideCollectionsMicroButton()
@@ -125,26 +145,33 @@ local function WrapCollectionsShow(button)
 	end
 end
 
-local function WrapMicroSetPoint(button)
-	if not button or button._suiWColPointWrap or type(button.SetPoint) ~= "function" then
-		return
-	end
-	button._suiWColPointWrap = true
-	local orig = button.SetPoint
-	button.SetPoint = function(self, point, relativeTo, relativePoint, x, y)
-		if neutralizing then
-			return orig(self, point, relativeTo, relativePoint, x, y)
-		end
-		local collections = _G.CollectionsMicroButton
-		local rel = type(relativeTo) == "string" and _G[relativeTo] or relativeTo
-		if collections and (self == collections or rel == collections) then
-			return
-		end
-		if self == CharacterMicroButton and IsWCollectionsBarAnchor(point, relativeTo, relativePoint, x, y) then
-			return
-		end
-		return orig(self, point, relativeTo, relativePoint, x, y)
-	end
+-- Repair foreign layout after it finishes, outside combat/vehicle animation.
+-- Never replace a stock button's SetPoint: FrameXML reads it during the shared
+-- vehicle transition, and a raw addon method contaminates that native caller.
+local repairDriver
+QueueRepair = function()
+    if neutralizing then return end
+    if not repairDriver then repairDriver = CreateFrame("Frame") end
+    repairDriver:SetScript("OnUpdate", function(self)
+        if RepairBlocked() then return end
+        self:SetScript("OnUpdate", nil)
+        NeutralizeWCollectionsMicro()
+    end)
+end
+
+local function ObserveMicroSetPoint(button)
+    if not button or pointObservers[button] or type(button.SetPoint) ~= "function" then return end
+    pointObservers[button] = true
+    hooksecurefunc(button, "SetPoint", function(self, point, relativeTo, relativePoint, x, y)
+        if neutralizing then return end
+        local collections = _G.CollectionsMicroButton
+        local relative = type(relativeTo) == "string" and _G[relativeTo] or relativeTo
+        if (collections and relative == collections)
+            or (self == CharacterMicroButton
+                and IsWCollectionsBarAnchor(point, relativeTo, relativePoint, x, y)) then
+            QueueRepair()
+        end
+    end)
 end
 
 local function InstallWCollectionsMicroBlock()
@@ -159,11 +186,9 @@ local function InstallWCollectionsMicroBlock()
 
 	WrapCollectionsShow(_G.CollectionsMicroButton)
 	WrapCollectionsShow(_G.CollectionsMicroButtonAlert)
-	WrapMicroSetPoint(_G.CharacterMicroButton)
 	for i = 1, #CORE_MICRO_BUTTONS do
-		WrapMicroSetPoint(_G[CORE_MICRO_BUTTONS[i]])
+		ObserveMicroSetPoint(_G[CORE_MICRO_BUTTONS[i]])
 	end
-	WrapMicroSetPoint(_G.CollectionsMicroButton)
 
 	if hooksecurefunc and UpdateMicroButtons then
 		hooksecurefunc("UpdateMicroButtons", NeutralizeWCollectionsMicro)

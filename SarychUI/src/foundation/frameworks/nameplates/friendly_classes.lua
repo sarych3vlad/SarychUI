@@ -96,18 +96,23 @@ function Classes:PreparePlate(plate)
     if not plate or preparedPlates[plate] then return end
     preparedPlates[plate] = true
     plate:HookScript("OnShow", function()
+        plate._suiFriendlyClassElapsed = 0
         if active and UseAwesome() then Notify(plate) end
     end)
     plate:HookScript("OnHide", function() plateUnits[plate] = nil end)
-    plate:HookScript("OnUpdate", function()
+    plate:HookScript("OnUpdate", function(self, delta)
+        if not active or leavingWorld then return end
+        self._suiFriendlyClassElapsed = (self._suiFriendlyClassElapsed or .1) + (delta or 0)
+        if self._suiFriendlyClassElapsed < .1 then return end
+        self._suiFriendlyClassElapsed = 0
         -- Identity/text may arrive after ADDED or after a renderer's OnShow.
         -- Read live unit data before drawing; do not cache classes by name.
-        if active and not leavingWorld and UseAwesome() then Notify(plate) end
+        if UseAwesome() then Notify(plate) end
     end)
 end
 
 local function ValidPlateUnit(plate, unit)
-    return unit and UnitExists(unit) and C_NamePlate.GetNamePlateForUnit(unit) == plate
+    return unit and UnitExists(unit) and SarychUI.NameplateProvider:GetNamePlateForUnit(unit) == plate
 end
 
 function Classes:GetPlateUnit(plate)
@@ -133,6 +138,13 @@ local function SyncAwesome()
     end
     return true
 end
+
+SarychUI.NameplateProvider:Subscribe("friendly_nameplate_classes", function()
+    if not active or leavingWorld then return end
+    awesome = nil
+    SyncAwesome()
+    RefreshRosters(); RequestRosters(); Notify()
+end)
 
 function Classes:Resolve(name, unit)
     if not active or leavingWorld or not name then return end
@@ -166,7 +178,7 @@ end
 driver:SetScript("OnEvent", function(_, event, unit)
     if event == "NAME_PLATE_UNIT_ADDED" then
         if active and UseAwesome() then
-            local plate = C_NamePlate.GetNamePlateForUnit(unit)
+            local plate = SarychUI.NameplateProvider:GetNamePlateForUnit(unit)
             if plate then
                 plateUnits[plate] = unit
                 Classes:PreparePlate(plate)
@@ -203,9 +215,6 @@ end)
 
 driver:SetScript("OnUpdate", function(_, delta)
     if leavingWorld then return end
-    if SyncAwesome() then
-        RefreshRosters(); RequestRosters(); Notify()
-    end
     if not awesome and InBattleground() and RequestBattlefieldScoreData then
         scoreElapsed = scoreElapsed + delta
         if scoreElapsed >= 10 then scoreElapsed = 0; RequestBattlefieldScoreData() end

@@ -97,8 +97,6 @@ P.nameplates = {
 
 	motionType = "OVERLAP",
 
-	lowHealthThreshold = 0.4,
-
 	showFriendlyCombat = "DISABLED",
 	showEnemyCombat = "DISABLED",
 
@@ -187,6 +185,12 @@ P.nameplates = {
 			arrowYOffset = 0,
 			comboPoints = {
 				enable = true,
+                style = SarychUI.NameplateComboArtDefaults.style,
+                artAnchor = SarychUI.NameplateComboArtDefaults.artAnchor,
+                artScale = SarychUI.NameplateComboArtDefaults.artScale,
+                artSpacing = SarychUI.NameplateComboArtDefaults.artSpacing,
+                artXOffset = SarychUI.NameplateComboArtDefaults.artXOffset,
+                artYOffset = SarychUI.NameplateComboArtDefaults.artYOffset,
 				width = 8,
 				height = 4,
 				spacing = 5,
@@ -247,7 +251,7 @@ P.nameplates = {
 				castTimeFormat = "CURRENT",
 				channelTimeFormat = "CURRENT",
 				timeToHold = 0,
-				iconPosition = "RIGHT",
+				iconPosition = "LEFT",
 				iconSize = 20,
 				iconOffsetX = 2,
 				iconOffsetY = 0,
@@ -397,6 +401,7 @@ P.nameplates = {
 			},
 			comboPoints = {
 				enable = true,
+                style = "elvui", artAnchor = "BOTTOM", artScale = .8,
 				width = 8,
 				height = 4,
 				spacing = 5,
@@ -527,7 +532,7 @@ P.nameplates = {
 				castTimeFormat = "CURRENT",
 				channelTimeFormat = "CURRENT",
 				timeToHold = 0,
-				iconPosition = "RIGHT",
+				iconPosition = "LEFT",
 				iconSize = 20,
 				iconOffsetX = 2,
 				iconOffsetY = 0,
@@ -690,6 +695,7 @@ P.nameplates = {
 			},
 			comboPoints = {
 				enable = true,
+                style = "elvui", artAnchor = "BOTTOM", artScale = .8,
 				width = 8,
 				height = 4,
 				spacing = 5,

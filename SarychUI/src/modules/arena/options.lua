@@ -134,10 +134,6 @@ local function SetEnemySide(side)
 	settings.layout._signedAutoX = true
 end
 
-local function EnemySide()
-	local settings = EnemySettings()
-	return settings and settings.layout and settings.layout.side == "LEFT" and "LEFT" or "RIGHT"
-end
 
 local function DRSide()
 	local cfg = DRSettings()
@@ -280,9 +276,12 @@ function module:GetOptions()
 						args = {
 							frameType = {
 								type = "select",
-								name = "ui.appearance_c407960b",
+								name = "",
 								order = 1,
-								values = { classic = SarychUI:T("ui.options_03ced8ccad"), gladius = "Gladius" },
+								values = {
+									classic = "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. "|r",
+									gladius = "Gladius",
+								},
 								get = function()
 									local db = GetDB()
 									return db and db.frameType or "classic"
@@ -320,17 +319,14 @@ function module:GetOptions()
 								type = "execute",
 								order = 1,
 								suiFitText = true,
-								name = function()
-									local db = GetDB()
-									return db and db.testMode == 2 and SarychUI:T("ui.options_f191b65fd4") or "2"
-								end,
+							name = "2",
+							suiTestActive = function() local db = GetDB(); return db and db.testMode == 2 end,
 								func = function()
 									local db = GetDB()
 									local m = SarychUI.modules[moduleName]
 									if not db or not m then return end
 									if db.testMode == 2 then
-										db.testMode = 0
-										if m.HideArenaEnemyFrames then m:HideArenaEnemyFrames() end
+										m:StopTestMode()
 									else
 										local oldMode = db.testMode or 0
 										db.testMode = 2
@@ -343,17 +339,14 @@ function module:GetOptions()
 								type = "execute",
 								order = 2,
 								suiFitText = true,
-								name = function()
-									local db = GetDB()
-									return db and db.testMode == 3 and SarychUI:T("ui.options_c6ef888107") or "3"
-								end,
+							name = "3",
+							suiTestActive = function() local db = GetDB(); return db and db.testMode == 3 end,
 								func = function()
 									local db = GetDB()
 									local m = SarychUI.modules[moduleName]
 									if not db or not m then return end
 									if db.testMode == 3 then
-										db.testMode = 0
-										if m.HideArenaEnemyFrames then m:HideArenaEnemyFrames() end
+										m:StopTestMode()
 									else
 										local oldMode = db.testMode or 0
 										db.testMode = 3
@@ -366,17 +359,14 @@ function module:GetOptions()
 								type = "execute",
 								order = 3,
 								suiFitText = true,
-								name = function()
-									local db = GetDB()
-									return db and db.testMode == 5 and SarychUI:T("ui.options_4f987accd8") or "5"
-								end,
+							name = "5",
+							suiTestActive = function() local db = GetDB(); return db and db.testMode == 5 end,
 								func = function()
 									local db = GetDB()
 									local m = SarychUI.modules[moduleName]
 									if not db or not m then return end
 									if db.testMode == 5 then
-										db.testMode = 0
-										if m.HideArenaEnemyFrames then m:HideArenaEnemyFrames() end
+										m:StopTestMode()
 									else
 										local oldMode = db.testMode or 0
 										db.testMode = 5
@@ -1179,7 +1169,7 @@ function module:GetOptions()
 							retab = {
 								type = "toggle",
 								name = "ui.enable_a54eaf37",
-								desc = "ui.in_arena_and_battlegrounds_tab_selects_enemy_pla_7b064175",
+								desc = "ui.arena.tab_binding_description",
 								order = 1,
 								width = "full",
 								get = function()
@@ -1477,5 +1467,104 @@ function module:GetOptions()
 	if floating and floating.GetArenaAnnouncementOptions then
 		options.args.extra.args.arenaStartBox = floating:GetArenaAnnouncementOptions(999)
 	end
+	-- The shared preview stays above the navigation, as on the frame-aura page.
+	local extra = options.args.extra
+	extra.childGroups = "tree"
+	extra.suiTwoPane, extra.suiTitleAccent, extra.suiShowEnabledState = true, true, true
+	extra.suiListSort = "order"
+	local function ExtraSection(key, toggleKey, order)
+		local box = extra.args[key]
+		if not box then return end
+		local enabled = box.args[toggleKey]
+		local title, description, ownerDisabled = box.name, box.desc or enabled.desc, box.disabled
+		box.args[toggleKey] = nil
+		box.name, box.order, box.desc, box.suiHelpIcon = "", 1, nil, nil
+		box.suiThreeCol = nil
+		local borderless = key ~= "arenaNumbersBox"
+		box.suiBorderless = borderless
+		enabled.name, enabled.order, enabled.desc = "ui.enable_a54eaf37", 0, description
+		local set = enabled.set
+		enabled.set = function(info, value)
+			set(info, value)
+			local preview = SarychUI.ArenaNumbersPreview
+			if preview then preview:ClearLiveValue(); preview:RefreshAll() end
+			RefreshArenaOptions()
+			if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+		end
+		local body = { enabled = enabled }
+		if next(box.args) then
+			body.settings = box
+		elseif description then
+			body.description = { type = "description", name = description, order = 1, width = "full" }
+		end
+		extra.args[key] = {
+			type = "group", name = title, order = order, disabled = ownerDisabled,
+			suiBorderless = borderless,
+			suiBodyDisabled = function()
+				return not enabled.get() or (type(ownerDisabled) == "function" and ownerDisabled())
+			end,
+			args = body,
+		}
+	end
+	ExtraSection("arenaNumbersBox", "arenaNumbers", 1)
+	local timerOptions = extra.args.arenaTimers
+	if timerOptions then
+		for index, key in ipairs({"tremor", "eyes"}) do
+			local box = timerOptions.args[key]
+			box.args.position.hidden = nil
+			box.args.position.suiBorderless = true
+			if box.args.display then box.args.display.hidden = nil end
+			local entryKey = "timer_" .. key
+			extra.args[entryKey] = box
+			ExtraSection(entryKey, "enabled", 1 + index)
+			local settings = extra.args[entryKey].args.settings
+			settings.suiBorderless = nil
+			settings.suiTwoCol = true
+			for field, option in pairs(settings.args.position.args) do
+				settings.args[field] = option
+			end
+			settings.args.position = nil
+			if settings.args.display then settings.args.display.order = 0.5 end
+			local test = timerOptions.suiHeaderAction
+			extra.args[entryKey].suiTabBarExtra = {
+				type = "execute", name = "", suiTestActive = test.suiTestActive,
+				func = test.func, disabled = test.disabled,
+			}
+		end
+		extra.args.arenaTimers = nil
+	end
+	ExtraSection("hideGroupRaidBox", "hideGroupRaidText", 4)
+	ExtraSection("retabBox", "retab", 5)
+	extra.args.retabBox.args.enabled.desc = nil
+	extra.args.retabBox.args.description = {
+		type = "description", name = "ui.arena.tab_binding_description", order = 1, width = "full",
+		suiInformationNote = true, suiNoteColor = "accent",
+	}
+	ExtraSection("pvpScoreboardBox", "enablePvpScoreboardClassNames", 6)
+	ExtraSection("arenaPointsBox", "enableArenaPointer", 7)
+	ExtraSection("arenaStartBox", "hideArenaStartAnnouncement", 8)
+    extra.args.arenaTeamCountText = {
+        type = "group", name = "ui.arena.hide_team_counts", order = 7.5,
+        suiBorderless = true,
+        args = {
+            enabled = {
+                type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+                get = function()
+                    local db = GetDB(); return db and db.hideArenaTeamCountText == true
+                end,
+                set = function(_, value)
+                    local db = GetDB(); if not db then return end
+                    db.hideArenaTeamCountText = value and true or false
+                    module:ApplyTeamCountFilter()
+                    RefreshArenaOptions()
+                end,
+            },
+            description = {
+                type = "description", name = "ui.arena.hide_team_counts_note", order = 1,
+                width = "full", suiInformationNote = true, suiNoteColor = "textDim",
+            },
+        },
+    }
+
 	return options
 end

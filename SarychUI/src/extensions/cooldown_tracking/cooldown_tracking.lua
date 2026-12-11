@@ -7,6 +7,7 @@ local FLASH_COORDS = { 0.00390625, 0.355469, 0.00390625, 0.355469 }
 local extension = SUI:RegisterExtension("party_abilities", {})
 local eventFrame = CreateFrame("Frame")
 local units, active, icons = {}, {}, {}
+local freeIcons = {}
 local arenaAppearanceByFrame = setmetatable({}, { __mode = "k" })
 local arenaLastSeen = {}
 local arenaPetOwners = {}
@@ -15,6 +16,33 @@ local learnedDurations, talentRetry = {}, {}
 local enemyWitnessed = {}
 local enemySpecHints = {}
 local liveAuras = {}
+local renderKey, dirtyMembers, readyMembers = {}, {}, {}
+local spellIcons = {}
+local fullRenderPending = false
+local memberRefresh, frameMap, freeFrameEntries = {}, {}, {}
+local periodicPartyAllowed, periodicEnemyAllowed
+local function SpellName(id)
+	local tracking = SUI.AuraTracking
+	if tracking and tracking.GetSpellName then return tracking:GetSpellName(id) end
+	return GetSpellInfo(id)
+end
+
+local function FlushRender()
+	local all = fullRenderPending
+	fullRenderPending = false
+	dirtyMembers, readyMembers = readyMembers, dirtyMembers
+	if all then extension:Render() else extension:Render(readyMembers) end
+	wipe(readyMembers)
+end
+
+function extension:RequestRender(guid)
+	-- Event handlers keep cooldown/aura state current immediately. Merge the
+	-- visual work for those members into one pass before the next frame.
+	local scheduler = SUI.UpdateScheduler
+	if not scheduler or not scheduler.Queue then self:Render(); return end
+	if guid then dirtyMembers[guid] = true else fullRenderPending = true end
+	scheduler:Queue(renderKey, FlushRender)
+end
 local detachedEnemies = {}
 local function Detached()
     local db = SUI.db and SUI.db.profile.modules.party_abilities
@@ -62,10 +90,13 @@ local function SpellRecord(class, index, entry)
 end
 
 local function ApplyGlowDefaults(db)
-	if db.glowDefaultsVersion == 1 then return end
+	local version = tonumber(db.glowDefaultsVersion) or 0
+	if version >= 2 then return end
 	for id, defaults in pairs(AbilityData.glowDefaults or {}) do
 		local data = db.spells[id]
-		if data then
+		local pvp = id == 42292 or id == 59752
+		-- Existing profiles receive only new defaults, never a repeated old migration.
+		if data and (version < 1 or pvp) then
 			if data.highlight == nil then
 				for key, value in pairs(defaults) do
 					-- Each profile owns its color; never share the defaults table.
@@ -73,7 +104,7 @@ local function ApplyGlowDefaults(db)
 						data[key] = { unpack(value) }
 					else data[key] = value end
 				end
-			elseif data.glowWhen == "ready" then
+			elseif not pvp and data.glowWhen == "ready" then
 				-- Convert the reference setup once, preserving other custom glows.
 				local matches = true
 				for _, key in ipairs({ "highlight", "glowType", "useGlowColor", "highlightColor",
@@ -88,7 +119,7 @@ local function ApplyGlowDefaults(db)
 			end
 		end
 	end
-	db.glowDefaultsVersion = 1
+	db.glowDefaultsVersion = 2
 end
 
 local function Seed(db)
@@ -125,6 +156,16 @@ local function Seed(db)
 	db.seeded = true
 	db.otherSeeded = true
 	db.spellListVersion = 3
+    -- Revision 2 follows the arena presentation: Human uses only Every Man
+    -- for Himself; other races use the equipped PvP trinket. Repair revision 1
+    -- without changing the user's enable switch, cooldown or saved order.
+    if (tonumber(db.pvpTrinketRaceVersion) or 0) < 2 then
+        local trinket = db.spells[42292]
+        if trinket then trinket.excludeRace = "Human" end
+        local human = db.spells[59752]
+        if human then human.race = "Human" end
+        db.pvpTrinketRaceVersion = 2
+    end
     -- Roll back the experimental imported catalog, including saved seeded entries.
     -- Keep a recoverable copy because users may have edited imported records.
     if not db.importedCatalogRolledBack then
@@ -336,7 +377,6 @@ local function AddUnit(token, enemy)
 end
 
 local function Roster()
-	local old = units
 	units = {}
 	wipe(arenaPetOwners)
 	if (GetNumRaidMembers and GetNumRaidMembers() or 0) > 0 then
@@ -408,6 +448,7 @@ local function Roster()
 	end
 	for guid in pairs(learnedDurations) do if not units[guid] then learnedDurations[guid] = nil end end
 	for guid in pairs(talentRetry) do if not units[guid] then talentRetry[guid] = nil end end
+	for guid in pairs(memberRefresh) do if not units[guid] then memberRefresh[guid] = nil end end
 	-- Queue inspection as soon as the party is known, before anyone casts.
 	if specFramework then
 		local now = GetTime()
@@ -421,25 +462,29 @@ local function Roster()
 			end
 		end
 	end
-	for guid in pairs(old) do if not units[guid] then
-		for key, icon in pairs(icons) do if icon.guid == guid then icon:Hide(); Glow.Stop(icon) end end
-	end end
 end
 
 local function FrameMap()
-	local map = {}
+	local map = frameMap
+	for _, entry in pairs(map) do entry.seen = false end
+	local function Put(guid, frame, kind, replace)
+		local entry = map[guid]
+		if not replace and entry and entry.seen then return end
+		if not entry then entry = table.remove(freeFrameEntries) or {}; map[guid] = entry end
+		entry[1], entry[2], entry.seen = frame, kind, true
+	end
     for guid, sample in pairs(GroupPreview() or {}) do
-        map[guid] = { sample.frame, sample.kind }
+        Put(guid, sample.frame, sample.kind, true)
     end
 	if EnemyAllowed() and not Detached() then
 		local arenaModule = SUI.modules and SUI.modules.arena
 		for i = 1, 5 do
 			local testFrame = arenaModule and arenaModule.GetVisibleTestFrame and arenaModule:GetVisibleTestFrame(i)
-			if testFrame then map["sui:arena-test:" .. i] = { testFrame, "arena" } end
+			if testFrame then Put("sui:arena-test:" .. i, testFrame, "arena", true) end
 			local frame = _G["ArenaEnemyFrame" .. i]
 			local guid = UnitGUID("arena" .. i) or (arenaLastSeen[i] and arenaLastSeen[i].guid)
 			if frame and frame:IsVisible() and guid and units[guid] then
-				map[guid] = { frame, "arena" }
+				Put(guid, frame, "arena", true)
 			end
 		end
 	end
@@ -448,7 +493,7 @@ local function FrameMap()
 		local frame = _G["CompactRaidFrame" .. i]
 		if frame and frame:IsVisible() and frame.unit then
 			local guid = UnitGUID(frame.unit)
-			if guid and units[guid] and not map[guid] then map[guid] = { frame, "compact" } end
+			if guid and units[guid] then Put(guid, frame, "compact") end
 		end
 	end
 	for group = 1, 8 do
@@ -456,7 +501,7 @@ local function FrameMap()
 			local frame = _G["CompactRaidGroup" .. group .. "Member" .. member]
 			if frame and frame:IsVisible() and frame.unit then
 				local guid = UnitGUID(frame.unit)
-				if guid and units[guid] and not map[guid] then map[guid] = { frame, "compact" } end
+				if guid and units[guid] then Put(guid, frame, "compact") end
 			end
 		end
 	end
@@ -464,17 +509,51 @@ local function FrameMap()
 		local frame = _G["CompactPartyFrameMember" .. i]
 		if frame and frame:IsVisible() and frame.unit then
 			local guid = UnitGUID(frame.unit)
-			if guid and units[guid] and not map[guid] then map[guid] = { frame, "compact" } end
+			if guid and units[guid] then Put(guid, frame, "compact") end
 		end
 	end
 	for i = 1, 4 do
 		local frame = _G["PartyMemberFrame" .. i]
 		local guid = UnitGUID("party" .. i)
-		if frame and frame:IsVisible() and guid and units[guid] and not map[guid] then
-			map[guid] = { frame, "blizzard" }
+		if frame and frame:IsVisible() and guid and units[guid] then
+			Put(guid, frame, "blizzard")
 		end
 	end
+	for guid, entry in pairs(map) do
+		if not entry.seen then map[guid] = nil; entry[1], entry[2] = nil, nil; freeFrameEntries[#freeFrameEntries + 1] = entry end
+	end
 	return map
+end
+
+local function MemberUnit(member, guid)
+	local token = member.token
+	-- Combat-log-only enemies have no token. target/focus can also be reused
+	-- for another GUID while this enemy's observed cooldown remains active.
+	if type(token) == "string" and token ~= "" and UnitGUID(token) == guid then return token end
+end
+
+local function CaptureMemberAppearance(record, frame, kind, member, guid)
+	frame, kind = frame or false, kind or false
+	local token = not member.test and MemberUnit(member, guid)
+	local dead = token and UnitIsDeadOrGhost and UnitIsDeadOrGhost(token) and true or false
+	local arenaDead = arenaDeadGUID[guid] and true or false
+	local alpha = frame and frame.GetAlpha and frame:GetAlpha() or false
+	local scale = frame and frame.GetEffectiveScale and frame:GetEffectiveScale() or false
+	local width = frame and frame.GetWidth and frame:GetWidth() or false
+	local height = frame and frame.GetHeight and frame:GetHeight() or false
+	local level = frame and frame.GetFrameLevel and frame:GetFrameLevel() or false
+	local strata = frame and frame.GetFrameStrata and frame:GetFrameStrata() or false
+	local changed = record.frame ~= frame or record.kind ~= kind or record.dead ~= dead
+		or record.arenaDead ~= arenaDead or record.alpha ~= alpha or record.scale ~= scale
+		or record.width ~= width or record.height ~= height or record.level ~= level or record.strata ~= strata
+	record.frame, record.kind, record.dead, record.arenaDead = frame, kind, dead, arenaDead
+	record.alpha, record.scale, record.width, record.height, record.level = alpha, scale, width, height, level
+	record.strata = strata
+	return changed
+end
+
+local function WatchDeadline(record, deadline, now)
+	if deadline and deadline > now and (not record.nextAt or deadline < record.nextAt) then record.nextAt = deadline end
 end
 
 function extension:PrepareIcon(icon)
@@ -544,9 +623,8 @@ local function PlayOmniBarAppear(icon)
 	icon.omniAppearFlashAnim:Play()
 end
 
-local function NewIcon(key, guid)
+local function CreateIcon()
 	local icon = CreateFrame("Frame", nil, UIParent)
-	icon.guid = guid
 	icon.texture = icon:CreateTexture(nil, "ARTWORK")
 	icon.texture:SetAllPoints(icon)
 	icon.texture:SetTexCoord(0, 1, 0, 1)
@@ -560,6 +638,7 @@ local function NewIcon(key, guid)
 	icon.pendingText:Hide()
 	extension:PrepareIcon(icon)
 	icon:SetScript("OnHide", function(self)
+        extension:ReleaseFrameTrinket(self)
 		self._procIntroPlayed = nil
 		if self.omniAppearGlowAnim then self.omniAppearGlowAnim:Stop() end
 		if self.omniAppearFlashAnim then self.omniAppearFlashAnim:Stop() end
@@ -575,6 +654,7 @@ local function NewIcon(key, guid)
 		self.cooldown:Hide()
 	end)
 	icon:SetScript("OnEnter", function(self)
+		if not self.spellID or not self:IsShown() then return end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		local data = self.spellData
 		if data and data.item then
@@ -585,9 +665,78 @@ local function NewIcon(key, guid)
 		GameTooltip:Show()
 	end)
 	icon:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	icon:SetScript("OnMouseUp", function(self, button)
+		local announcements = SUI.modules.announcements
+		if announcements and announcements.AnnouncePartyAbility then
+			announcements:AnnouncePartyAbility(self, button)
+		end
+	end)
 	icon:Hide()
+	return icon
+end
+
+local function NewIcon(key, guid)
+	-- Standalone skins own their separate pools; only GUID-bound party/arena
+	-- icons borrow this pool, while both adapters share native construction.
+	local icon = key and table.remove(freeIcons) or nil
+	icon = icon or CreateIcon()
+	icon.guid = guid
 	if key then icons[key] = icon end
 	return icon
+end
+
+-- Header membership belongs to the existing ability icon, never a duplicate timer.
+function extension:ReleaseFrameTrinket(icon)
+    local frame = icon._headerFrame
+    if frame then
+        frame._suiHeaderAbilityIcons[icon] = nil
+        icon._headerFrame = nil
+        icon:SetAlpha(icon._suiAbilityAlpha or 1)
+    end
+end
+function extension:SyncGroupHeaderAlpha(frame, alpha)
+    frame._suiAbilityHeaderAlpha = alpha
+    for icon in pairs(frame._suiHeaderAbilityIcons or {}) do
+        local combined = alpha * (icon._suiAbilityAlpha or 1)
+        if icon:GetAlpha() ~= combined then icon:SetAlpha(combined) end
+    end
+end
+function extension:IsTrinketInsideFrame(id, kind)
+    return (kind == "compact" or kind == "blizzard") and self:GetDB().trinketsInsideFrame == true
+        and (id == 42292 or id == 59752)
+end
+
+local function ReleaseIcon(key, icon)
+    extension:ReleaseFrameTrinket(icon)
+    icon._suiAbilityAlpha = nil
+	icon:Hide()
+	Glow.Stop(icon)
+	icon:EnableMouse(false)
+	if GameTooltip and GameTooltip.GetOwner and GameTooltip:GetOwner() == icon then GameTooltip:Hide() end
+	extension:SetIconTimer(icon, nil)
+	if SarychUI_ReleaseCooldown then SarychUI_ReleaseCooldown(icon.cooldown) end
+	icon:ClearAllPoints()
+	icon:SetAlpha(1)
+	icon.texture:SetTexture(nil)
+	icon.texture:SetDesaturated(false)
+	icon.texture:SetVertexColor(1, 1, 1)
+	icon.pendingText:Hide()
+	icon.guid, icon.spellID, icon.spellData, icon._tex = nil, nil, nil, nil
+	icon._arenaFrame, icon._anchor, icon._point, icon._side = nil, nil, nil, nil
+	icon._x, icon._y, icon._size, icon._height = nil, nil, nil, nil
+	icon.timerStart, icon.timerDuration, icon.timerReverse, icon._cooldownEnd = nil, nil, nil, nil
+	icon.glowing, icon.glowData, icon._glowDirty, icon._procIntroPlayed = nil, nil, nil, nil
+	icon._drawEdge = nil
+	icons[key] = nil
+	freeIcons[#freeIcons + 1] = icon
+end
+
+local function RetireMissingIcons()
+	-- Roster membership owns widgets; observed cooldowns remain in active[GUID]
+	-- across temporary token loss and can repaint through a reused widget later.
+	for key, icon in pairs(icons) do
+		if not units[icon.guid] then ReleaseIcon(key, icon) end
+	end
 end
 
 function extension:CreateStandaloneIcon()
@@ -600,7 +749,7 @@ local function MatchSpell(spellID, spellName, class, db)
 	if direct and (direct.class == class or direct.class == "OTHER") then return spellID, direct end
 	if not spellName then return end
 	for id, data in pairs(db.spells) do
-		if (data.class == class or data.class == "OTHER") and GetSpellInfo(id) == spellName then return id, data end
+		if (data.class == class or data.class == "OTHER") and SpellName(id) == spellName then return id, data end
 	end
 end
 
@@ -646,7 +795,7 @@ end
 
 local function UpdateArenaPreparation(unit, guid)
 	if not inArena or not guid or not UnitBuff then return end
-	local preparationName = GetSpellInfo(32727)
+	local preparationName = SpellName(32727)
 	local preparing = false
 	for index = 1, 40 do
 		local name, _, _, _, _, _, _, _, _, _, id = UnitBuff(unit, index)
@@ -707,7 +856,7 @@ local function EnemyMatchSpell(spellID, spellName, class, db)
 	end
 	if not spellName then return end
 	for candidate, info in pairs(EnemySpells(db)) do
-		if (info.class == class or info.class == "OTHER") and GetSpellInfo(candidate) == spellName then
+		if (info.class == class or info.class == "OTHER") and SpellName(candidate) == spellName then
 			return candidate, EnemySpells(db)[candidate]
 		end
 	end
@@ -731,7 +880,8 @@ local function EnemySpec(member, guid)
 		and specFramework:GetEnemySpecByGUID(guid)
 	if current then return current end
 	local api = _G.ArenaNotesAPI
-	local hint = member.token and api and api.ready and api.GetSpec and api:GetSpec(member.token)
+	local token = MemberUnit(member, guid)
+	local hint = token and api and api.ready and api.GetSpec and api:GetSpec(token)
 	if type(hint) ~= "table" or (hint.guid and hint.guid ~= guid)
 		or (hint.classToken and hint.classToken ~= member.class) then return enemySpecHints[guid] end
 	local spec = hint.specKey
@@ -789,7 +939,7 @@ local function SyncPlayerCooldown(guid, id, data, state, now)
 		or guid ~= UnitGUID("player") or tonumber(data.cooldown) ~= presetCooldowns[id] then return end
 	local start, duration, available = GetSpellCooldown(id)
 	if not start or not duration or start <= 0 or duration <= 2 then
-		local spellName = GetSpellInfo(id)
+		local spellName = SpellName(id)
 		if spellName then start, duration, available = GetSpellCooldown(spellName) end
 	end
 	-- Ignore the global cooldown and a previous cast's timer. The game's own
@@ -856,7 +1006,7 @@ local function ReceiveCooldown(prefix, message, sender)
 		if state and math.abs(state.start - start) <= 1 then
 			state.duration, state.native, state.pendingUntil = 0, true, nil
 			state.resetAt = now
-			extension:Render()
+			extension:RequestRender(guid)
 		end
 		return
 	end
@@ -877,7 +1027,7 @@ local function ReceiveCooldown(prefix, message, sender)
 	state.start, state.duration, state.native = start, duration, true
 	state.pendingUntil = nil
 	state.resetAt = nil
-	extension:Render()
+	extension:RequestRender(guid)
 end
 
 local function ObservedCooldown(guid, id, data, now)
@@ -926,13 +1076,13 @@ function extension:Observe(guid, spellID, spellName)
 		local matched = false
 		for _, memberID in ipairs(group) do
 			if spellID == memberID or (member.enemy and EnemyData.Aliases[spellID] == memberID)
-				or (spellName and GetSpellInfo(memberID) == spellName) then matched = true; break end
+				or (spellName and SpellName(memberID) == spellName) then matched = true; break end
 		end
 		if matched then
 			for configuredID, configured in pairs(member.enemy and EnemySpells(db) or db.spells) do
 				if configured.class == member.class and configured.enabled ~= false then
 					for _, memberID in ipairs(group) do
-						if GetSpellInfo(configuredID) == GetSpellInfo(memberID) then
+						if SpellName(configuredID) == SpellName(memberID) then
 							active[guid] = active[guid] or {}
 								local prior = active[guid][configuredID]
 								if not prior or now - prior.start > 0.4 then
@@ -950,9 +1100,9 @@ function extension:Observe(guid, spellID, spellName)
 	local resets = (member.enemy and EnemyData.resetters or resetters)[member.enemy and (EnemyData.Aliases[spellID] or spellID) or spellID]
 	if resets and active[guid] then
 		for _, resetID in ipairs(resets) do
-			local resetName = GetSpellInfo(resetID)
+			local resetName = SpellName(resetID)
 			for trackedID in pairs(active[guid]) do
-				if trackedID == resetID or (resetName and GetSpellInfo(trackedID) == resetName) then
+				if trackedID == resetID or (resetName and SpellName(trackedID) == resetName) then
 					active[guid][trackedID] = nil
 				end
 			end
@@ -985,7 +1135,7 @@ function extension:Observe(guid, spellID, spellName)
 			end
 		end
 	end
-	self:Render()
+	self:RequestRender(guid)
 end
 
 function extension:EnemyAuraRemoved(guid, spellID)
@@ -998,7 +1148,7 @@ function extension:EnemyAuraRemoved(guid, spellID)
 	state.pendingAura = nil
 	state.start = GetTime()
 	state.duration = EnemyDuration(data, member)
-	self:Render()
+	self:RequestRender(guid)
 end
 
 local function ShouldShow(data, remaining, displayMode, activeEffect)
@@ -1012,7 +1162,7 @@ local function TestCooldownState(guid, id, data, now)
 	local duration = math.max(0, tonumber(data.cooldown) or 0)
 	active[guid] = active[guid] or {}
 	local state = active[guid][id]
-	if not state then
+	if not state or state.start + state.duration <= now then
 		state = { start = now - duration * 0.25, duration = duration }
 		active[guid][id] = state
 	end
@@ -1032,28 +1182,73 @@ end
 
 local TRINKET_SLOT_1, TRINKET_SLOT_2 = 13, 14
 local lastInspect = {}
+local equipmentInspect = LibStub and LibStub("LibTalentQuery-1.0", true)
 
-local function TrinketEquipped(unit, data, spellID)
-	if not unit or not (data.item or data.trinket) then return true end
-	local spellName = GetSpellInfo(spellID)
-	local seen = false
-	for slot = TRINKET_SLOT_1, TRINKET_SLOT_2 do
-		local itemID = GetInventoryItemID(unit, slot)
-		if itemID then
-			seen = true
-			if data.item and itemID == data.item then return true end
-			if spellName and GetItemSpell(itemID) == spellName then return true end
-		end
-	end
-	if not seen and not UnitIsUnit(unit, "player") and CanInspect and CanInspect(unit) then
+local function RequestEquipmentInspect(unit)
+	if not UnitIsUnit(unit, "player") and CanInspect and CanInspect(unit) then
 		local guid = UnitGUID(unit)
 		local now = GetTime()
 		if guid and (lastInspect[guid] or 0) + 10 < now then
-			lastInspect[guid] = now
-			NotifyInspect(unit)
+			if SUI.Inspection:Request(unit, 1, guid) then lastInspect[guid] = now end
 		end
 	end
-	return false
+end
+
+local function CaptureMemberEquipment(record, member, authoritative)
+    if not record.equipment or not GetInventoryItemID then return false end
+    local unit = member.token
+    local own = UnitIsUnit(unit, "player")
+    local first, second = GetInventoryItemID(unit, TRINKET_SLOT_1), GetInventoryItemID(unit, TRINKET_SLOT_2)
+    local missing = not first or not second
+    -- Remote nil is an unavailable inspect cache, not proof of an empty slot.
+    -- Only a validated inspection result (or our own inventory) can clear it.
+    if not own and not authoritative then
+        first, second = first or record.firstItem, second or record.secondItem
+    end
+    first, second = first or false, second or false
+    local firstSpell, firstSpellID, secondSpell, secondSpellID
+    if first and GetItemSpell then firstSpell, firstSpellID = GetItemSpell(first) end
+    if second and GetItemSpell then secondSpell, secondSpellID = GetItemSpell(second) end
+    if first and first == record.firstItem then
+        firstSpell, firstSpellID = firstSpell or record.firstItemSpell, firstSpellID or record.firstItemSpellID
+    end
+    if second and second == record.secondItem then
+        secondSpell, secondSpellID = secondSpell or record.secondItemSpell, secondSpellID or record.secondItemSpellID
+    end
+    local changed = record.firstItem ~= first or record.secondItem ~= second
+        or record.firstItemSpell ~= firstSpell or record.secondItemSpell ~= secondSpell
+        or record.firstItemSpellID ~= firstSpellID or record.secondItemSpellID ~= secondSpellID
+    record.firstItem, record.secondItem = first, second
+    record.firstItemSpell, record.secondItemSpell = firstSpell, secondSpell
+    record.firstItemSpellID, record.secondItemSpellID = firstSpellID, secondSpellID
+    if missing and not own and not authoritative then RequestEquipmentInspect(unit) end
+    return changed
+end
+
+local function TrinketEquipped(unit, data, spellID, guid)
+    if not unit or not (data.item or data.trinket) then return true end
+    local record = memberRefresh[guid or UnitGUID(unit)]
+    if not record then return false end
+    local spellName = SpellName(spellID)
+    local function Matches(itemID, itemSpell, itemSpellID)
+        if not itemID then return false end
+        if data.item and itemID == data.item then return true end
+        if tonumber(itemSpellID) == spellID or (spellName and itemSpell == spellName) then return true end
+        if not itemSpell and GetItemInfo then GetItemInfo(itemID) end
+        return false
+    end
+    return Matches(record.firstItem, record.firstItemSpell, record.firstItemSpellID)
+        or Matches(record.secondItem, record.secondItemSpell, record.secondItemSpellID)
+end
+
+function extension:OnEquipmentInspectReady(_, name, realm, unit)
+    if not enabled or not unit then return end
+    local guid = UnitGUID(unit)
+    local member = guid and units[guid]
+    if not member or member.enemy or member.test or UnitIsUnit(unit, "player")
+        or (equipmentInspect and equipmentInspect.lastInspectGUID and equipmentInspect.lastInspectGUID ~= guid) then return end
+    local record = memberRefresh[guid]
+    if record and CaptureMemberEquipment(record, member, true) then self:RequestRender(guid) end
 end
 
 function extension:EntryLabel(id, data)
@@ -1062,28 +1257,56 @@ function extension:EntryLabel(id, data)
 		local name = GetItemInfo(data.item)
 		if name and name ~= "" then return name end
 	end
-	local spell = GetSpellInfo(id)
+	local spell = SpellName(id)
 	if spell and spell ~= "" then return spell end
 	if data.itemName and data.itemName ~= "" then return data.itemName end
 	return "ID " .. tostring(id)
 end
 
-function extension:EntryIcon(id, data)
-	data = data or {}
+function extension:EntryIcon(id, data, member)
+    data = data or {}
+    if id == 42292 and member and SUI.TrinketArt then
+        -- Preview tokens may point at the real player; use the sample's race.
+        local faction = not member.test and member.token and UnitFactionGroup and UnitFactionGroup(member.token)
+        local texture = SUI.TrinketArt:GetTexture(member.race, faction)
+        if texture then return texture end
+    end
 	if data.item then
 		local icon = select(10, GetItemInfo(data.item))
 		if icon then return icon end
 	end
-	return select(3, GetSpellInfo(id)) or data.icon
+	local icon = spellIcons[id]
+	if not icon then
+		icon = select(3, GetSpellInfo(id))
+		-- Missing client metadata can arrive later; only retain successful reads.
+		if icon then spellIcons[id] = icon end
+	end
+	return icon or data.icon
+end
+
+local function AbilityLess(a, b)
+    -- PvP escape first, then an enabled racial, then configurable class order.
+    -- Human's escape is the racial itself and is present only once in the list.
+    local ap = (a.id == 42292 or a.id == 59752) and 0 or (a.data.race and 1 or 2)
+    local bp = (b.id == 42292 or b.id == 59752) and 0 or (b.data.race and 1 or 2)
+    if ap ~= bp then return ap < bp end
+    local ao, bo = tonumber(a.data.order) or 100, tonumber(b.data.order) or 100
+    return ao == bo and a.id < b.id or ao < bo
+end
+
+function extension:SortAbilities(list)
+    table.sort(list, AbilityLess)
 end
 
 local function AbilityAvailable(member, guid, id, data)
     if not member.enemy and data.enemyOnly then return false end
-    if member.test and not member.enemy then return data.class == member.class end
 	if data.faction and UnitFactionGroup and (member.test and (member.race == "Human" and "Alliance" or "Horde")
 		or UnitFactionGroup(member.token)) ~= data.faction then return false end
 	if data.race and member.race ~= data.race then return false end
 	if data.excludeRace and member.race == data.excludeRace then return false end
+    -- Simulated allies have no inspectable inventory or talent tree. Keep the
+    -- real race/faction filters, but include OTHER and demonstrate equipped items.
+    if member.test and not member.enemy then return data.class == member.class or data.class == "OTHER" end
 	if member.enemy then
 		local record = data._enemyRecord
 		if record and member.spec and not (enemyWitnessed[guid] and enemyWitnessed[guid][id]) then
@@ -1101,7 +1324,15 @@ local function AbilityAvailable(member, guid, id, data)
 		end
 		return true
 	end
-	if (data.item or data.trinket) and not member.enemy and not TrinketEquipped(member.token, data, id) then return false end
+    if data.item or data.trinket then
+        -- An observed use proves possession for its running cooldown. Remote
+        -- inventory/inspect changes must not remove that timer from the layout.
+        -- Shared lockouts alone do not prove that this particular item was used.
+        local state = active[guid] and active[guid][id]
+        local observedRunning = not UnitIsUnit(member.token, "player") and state and not state.shared
+            and state.start and state.duration and state.start + state.duration > GetTime()
+        if not observedRunning and not TrinketEquipped(member.token, data, id, guid) then return false end
+    end
 	if not data.talent then return true end
 	if member.enemy then return true end
 	return HasTalent(member, guid, id, data)
@@ -1130,7 +1361,7 @@ local function AuraMatters(member, spellID, spellName)
 		if data.enabled ~= false and (data.class == member.class or data.class == "OTHER") then
 			if not spellID and not spellName then return true end
 			if spellID and id == spellID then return true end
-			if spellName and spellName ~= "" and GetSpellInfo(id) == spellName then return true end
+			if spellName and spellName ~= "" and SpellName(id) == spellName then return true end
 		end
 	end
 	return false
@@ -1158,7 +1389,8 @@ local function AuraSet(unit, guid)
 			local name, _, _, _, _, duration, expiration, caster, _, _, spellID = method(unit, index)
 			if not name then break end
 			-- Receiving an effect does not mean this member used the ability.
-			if caster and guid and UnitGUID(caster) == guid then
+			if caster and guid and UnitGUID(caster) == guid
+				and not (duration and duration > 0 and expiration and expiration > 0 and expiration <= GetTime()) then
 			local aura = true
 			if duration and duration > 0 and expiration and expiration > GetTime() then
 				aura = { start = expiration - duration, duration = duration, expiration = expiration }
@@ -1187,7 +1419,7 @@ local function GlowNow(data, spellID, remaining, auras)
 	if when == "always" then return true end
 	if when == "ready" then return remaining <= 0 end
 	if when == "active" then
-		local name = GetSpellInfo(spellID)
+		local name = SpellName(spellID)
 		return auras and (auras[spellID] or (name and auras[name])) and true or false
 	end
 	return remaining > 0
@@ -1224,6 +1456,7 @@ end
 
 local function Position(icon, frame, layout, index, data, cellSize, autoAnchor, rowCount, centerRows,
 	forcedWidth, forcedHeight, anchorOffsetX, anchorOffsetY)
+    extension:ReleaseFrameTrinket(icon)
 	local parent = icon:GetParent()
 	local parentScale = parent and parent.GetEffectiveScale and parent:GetEffectiveScale()
 	local frameScale = frame and frame.GetEffectiveScale and frame:GetEffectiveScale()
@@ -1288,6 +1521,30 @@ function extension:PositionIcon(icon, frame, layout, index, data, cellSize, auto
 		forcedWidth, forcedHeight, anchorOffsetX, anchorOffsetY)
 end
 
+function extension:PositionFrameTrinket(icon, frame, layout, data)
+    if icon._headerFrame ~= frame then
+        self:ReleaseFrameTrinket(icon)
+        frame._suiHeaderAbilityIcons = frame._suiHeaderAbilityIcons or {}
+        frame._suiHeaderAbilityIcons[icon] = true
+        icon._headerFrame = frame
+    end
+    local parent = icon:GetParent()
+    local parentScale = parent and parent.GetEffectiveScale and parent:GetEffectiveScale() or 1
+    local scale = (frame.GetEffectiveScale and frame:GetEffectiveScale() or 1) / parentScale
+    if icon:GetScale() ~= scale then icon:SetScale(scale) end
+    local size = tonumber(data.size) or tonumber(layout.size) or 24
+    RaiseIcon(icon, frame)
+    if icon._anchor ~= frame or icon._point ~= "TOPRIGHT" or icon._size ~= size then
+        icon._anchor, icon._point, icon._side = frame, "TOPRIGHT", "TOPRIGHT"
+        icon._x, icon._y, icon._size, icon._height = -2, -2, size, size
+        icon:SetSize(size, size)
+        if icon.glowing and Glow.Fit then Glow.Fit(icon) end
+        icon:ClearAllPoints()
+        icon:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -2, -2)
+    end
+    icon:SetAlpha((frame._suiAbilityHeaderAlpha or 1) * (icon._suiAbilityAlpha or 1))
+end
+
 function extension:GetArenaRightmostAbilityIcon(frame)
 	local rightmost, edge
 	for _, icon in pairs(icons) do
@@ -1334,11 +1591,55 @@ function extension:SyncArenaFrameAppearance(frame, alpha, hidden)
 	if previous and previous.hidden and not hidden and enabled then self:Render() end
 end
 
-function extension:Render()
+function extension:UpdateAnnouncementMouse(icon)
+	local announcements = SUI.modules.announcements
+	local listening = announcements and announcements.IsPartyAbilityAnnouncementEnabled
+		and announcements:IsPartyAbilityAnnouncementEnabled()
+	local member = units[icon.guid]
+	icon:EnableMouse(enabled and listening and member and not member.enemy and not member.test or false)
+end
+
+function extension:RefreshAnnouncementMouse()
+	for _, icon in pairs(icons) do
+		self:UpdateAnnouncementMouse(icon)
+	end
+end
+
+-- Read the tracker's real cooldown, not the icon swipe (which can show an active buff).
+function extension:GetAnnouncementInfo(icon)
+	if not enabled or not icon or not icon:IsShown() then return end
+	local member = units[icon.guid]
+	if not member or member.enemy or member.test then return end
+	local id = icon.spellID
+	local data = DB() and DB().spells and DB().spells[id]
+	if not data or data.enabled == false then return end
+	local owner = member.token and UnitName(member.token)
+	if not owner or UnitGUID(member.token) ~= icon.guid then return end
+	local state = active[icon.guid] and active[icon.guid][id]
+	local now = GetTime()
+	if state then SyncPlayerCooldown(icon.guid, id, data, state, now) end
+	local pending = state and (state.pendingAura or state.pendingUntil and state.pendingUntil > now)
+	local remaining = state and math.max(0, state.start + state.duration - now) or 0
+	return id, owner, remaining, pending
+end
+
+function extension:Render(onlyGUIDs)
+	-- Explicit settings/roster/full refresh consumes any pending event burst.
+	if not onlyGUIDs then
+		if SUI.UpdateScheduler then SUI.UpdateScheduler:CancelQueued(renderKey) end
+		wipe(dirtyMembers)
+		fullRenderPending = false
+	end
+	RetireMissingIcons()
     if self.Standalone then self.Standalone:Refresh() end
 	local db = self:GetDB()
+    local trackEquipment = false
+    for _, data in pairs(db and db.spells or {}) do
+        if data.enabled ~= false and (data.item or data.trinket) then trackEquipment = true; break end
+    end
 	local partyAllowed = db and db.enabled ~= false and Allowed(db)
 	local enemyAllowed = EnemyAllowed()
+	periodicPartyAllowed, periodicEnemyAllowed = partyAllowed, enemyAllowed
 	if not enabled or not db or (not partyAllowed and not enemyAllowed) then
 		for _, icon in pairs(icons) do icon:Hide(); Glow.Stop(icon); icon.glowing = nil end
 		return
@@ -1347,9 +1648,14 @@ function extension:Render()
 	local now = GetTime()
 	local frames = FrameMap()
 	for guid, member in pairs(units) do
+		if not onlyGUIDs or onlyGUIDs[guid] then
 		if member.enemy then member.spec = EnemySpec(member, guid) end
 		local target = frames[guid]
 		local frame, kind = target and target[1], target and target[2]
+		local refresh = memberRefresh[guid]
+		if not refresh then refresh = {}; memberRefresh[guid] = refresh end
+		CaptureMemberAppearance(refresh, frame, kind, member, guid)
+		refresh.nextAt, refresh.retry, refresh.equipment = nil, nil, false
 		local showMember = member.enemy and enemyAllowed or (not member.enemy and partyAllowed)
 		local enemyDead = false
 		if member.enemy then
@@ -1367,14 +1673,15 @@ function extension:Render()
 					and arenaModule:IsArenaOpponentDead(index, member.test) or false
 			end
 		end
-		if frame and showMember and (member.enemy or db.showPlayer ~= false or (member.test and not member.player) or not UnitIsUnit(member.token, "player"))
-			and not enemyDead
-			and (member.test or not UnitIsDeadOrGhost or not UnitIsDeadOrGhost(member.token)) then
-			local auras = member.test and {} or AuraSet(member.token, guid)
+		if frame and showMember and (member.enemy or db.showPlayer ~= false or (member.test and not member.player) or not UnitIsUnit(member.token, "player")) then
+            refresh.equipment = trackEquipment and not member.enemy and not member.test
+            CaptureMemberEquipment(refresh, member)
+			local auras = member.test and {} or AuraSet(MemberUnit(member, guid), guid)
 			local list = {}
 			local enemyDisplayMode = member.enemy and ((EnemySettings() or {}).displayMode or "all")
 			for id, data in pairs(member.enemy and EnemySpells(db) or db.spells or {}) do
-				local known = GetSpellInfo(id) or data.item or data.trinket or data.icon
+				local known = SpellName(id) or data.item or data.trinket or data.icon
+				if not known and data.enabled ~= false and (data.class == member.class or data.class == "OTHER") then refresh.retry = true end
 				if (data.class == member.class or data.class == "OTHER") and known
 					and (not member.enemy or not (data.racial or data.trinket))
 					and AbilityAvailable(member, guid, id, data) then
@@ -1391,9 +1698,14 @@ function extension:Render()
 					end
 					local remaining = state and not state.pendingAura
 						and math.max(0, state.start + state.duration - now) or 0
-					local activeEffect = not member.enemy and (auras[id] or auras[GetSpellInfo(id)])
+					if state then
+						WatchDeadline(refresh, state.pendingUntil, now)
+						if not state.pendingAura then WatchDeadline(refresh, state.start + state.duration, now) end
+					end
+					local activeEffect = not member.enemy and (auras[id] or auras[SpellName(id)])
 					local aura = activeEffect
 					if type(aura) ~= "table" or aura.expiration <= now then aura = nil end
+					if aura then WatchDeadline(refresh, aura.expiration, now) end
 					local mode = member.enemy and enemyDisplayMode or db.displayMode
 					if ShouldShow(data, remaining, mode, activeEffect)
 						or (member.enemy and state and state.pendingAura and data.enabled ~= false) then
@@ -1401,10 +1713,7 @@ function extension:Render()
 					end
 				end
 			end
-			table.sort(list, function(a, b)
-				local ao, bo = tonumber(a.data.order) or 100, tonumber(b.data.order) or 100
-				return ao == bo and a.id < b.id or ao < bo
-			end)
+			self:SortAbilities(list)
 			if member.test and member.token == "arena1" then
 				for index = #list, 4, -1 do list[index] = nil end
 			elseif member.test and member.token == "arena2" then
@@ -1422,7 +1731,11 @@ function extension:Render()
 			if largeWidth then
 				cellSize = math.max(largeWidth, largeHeight)
 			else
-				for _, item in ipairs(list) do cellSize = math.max(cellSize, tonumber(item.data.size) or 0) end
+                for _, item in ipairs(list) do
+                    if not self:IsTrinketInsideFrame(item.id, kind) then
+                        cellSize = math.max(cellSize, tonumber(item.data.size) or 0)
+                    end
+                end
 			end
 			local autoAnchor, anchorOffsetX, anchorOffsetY
 			if member.enemy then
@@ -1432,23 +1745,41 @@ function extension:Render()
 					autoAnchor, anchorOffsetX, anchorOffsetY = arenaModule:GetAbilityAnchor(index, member.test, layout.side)
 				end
 			end
-			local rowCount = math.ceil(#list / perRow)
+            local outsideCount = 0
+            for _, item in ipairs(list) do
+                if not self:IsTrinketInsideFrame(item.id, kind) then outsideCount = outsideCount + 1 end
+            end
+            local outsideIndex = 0
+            local rowCount = math.ceil(outsideCount / perRow)
 			for index, item in ipairs(list) do
 				local key = guid .. ":" .. item.id
 				local icon = icons[key] or NewIcon(key, guid)
+				self:UpdateAnnouncementMouse(icon)
 				local appearing = not icon:IsShown()
 				icon._arenaFrame = member.enemy and frame or nil
 				seen[key] = true
-				local tex = extension:EntryIcon(item.id, item.data)
+				local tex = extension:EntryIcon(item.id, item.data, member)
+				if not tex then refresh.retry = true end
 				if icon.spellID ~= item.id or icon._tex ~= tex then
 					icon.spellID = item.id
 					icon.spellData = item.data
 					icon._tex = tex
 					icon.texture:SetTexture(tex)
 				end
-				Position(icon, frame, layout, index, item.data, cellSize, autoAnchor, rowCount,
-					member.enemy, largeWidth, largeHeight, anchorOffsetX, anchorOffsetY)
-				local alpha = member.enemy and frame:GetAlpha() or 1
+                local inside = self:IsTrinketInsideFrame(item.id, kind)
+                if inside then
+                    self:PositionFrameTrinket(icon, frame, layout, item.data)
+                else
+                    outsideIndex = outsideIndex + 1
+                    Position(icon, frame, layout, outsideIndex, item.data, cellSize, autoAnchor, rowCount,
+                        member.enemy, largeWidth, largeHeight, anchorOffsetX, anchorOffsetY)
+                end
+                -- Death dims the existing icons; it does not discard their timers or mouse actions.
+                local dead = enemyDead or refresh.dead
+                local alpha = member.enemy and frame:GetAlpha() or 1
+                if dead then alpha = math.min(alpha, 0.4) end
+                icon._suiAbilityAlpha = alpha
+                if inside then alpha = alpha * (frame._suiAbilityHeaderAlpha or 1) end
 				if icon:GetAlpha() ~= alpha then icon:SetAlpha(alpha) end
 				self:ApplyIconAppearance(icon, layout)
 				local desaturated = member.enemy and enemyDisplayMode == "all"
@@ -1477,9 +1808,10 @@ function extension:Render()
 				end
 			end
 		end
+		end
 	end
 	for key, icon in pairs(icons) do
-		if not seen[key] then icon:Hide(); if icon.glowing then Glow.Stop(icon); icon.glowing = nil end end
+		if (not onlyGUIDs or onlyGUIDs[icon.guid]) and not seen[key] then icon:Hide(); if icon.glowing then Glow.Stop(icon); icon.glowing = nil end end
 	end
 end
 
@@ -1548,7 +1880,8 @@ function extension:GetEnemyCooldownSnapshot(result)
                         count = count + 1
                         local entry = result[count]
                         if not entry then entry = {}; result[count] = entry; changed = true end
-                        local name = member.name or (member.token and UnitName(member.token)) or member.class
+                        local token = MemberUnit(member, guid)
+                        local name = member.name or (token and UnitName(token)) or member.class
                         local texture = self:EntryIcon(id, data)
                         if entry.guid ~= guid or entry.id ~= id or entry.name ~= name or entry.class ~= member.class
                             or entry.start ~= state.start or entry.duration ~= state.duration
@@ -1588,6 +1921,41 @@ function extension:RefreshConfig()
 	end
 end
 
+local function RefreshPeriodic(now)
+	if GroupPreview() then Roster(); extension:RequestRender(); return end
+	if SyncOwnCooldowns(now) then extension:RequestRender(UnitGUID("player")) end
+	local db = DB()
+	local partyAllowed = db and db.enabled ~= false and Allowed(db)
+	local enemyAllowed = EnemyAllowed()
+	if partyAllowed ~= periodicPartyAllowed or enemyAllowed ~= periodicEnemyAllowed then
+		extension:RequestRender()
+		return
+	end
+	if not partyAllowed and not enemyAllowed then return end
+	local frames = FrameMap()
+	for guid, member in pairs(units) do
+		if (member.enemy and enemyAllowed) or (not member.enemy and partyAllowed) then
+			local record = memberRefresh[guid]
+			local target = frames[guid]
+			local changed = not record or CaptureMemberAppearance(record, target and target[1], target and target[2], member, guid)
+			local equipmentChanged = record and CaptureMemberEquipment(record, member)
+			-- Enemy estimates can gain talent/spec information independently of
+			-- aura events. Keep their small active set current, not the whole raid.
+			if changed or equipmentChanged or member.test or (member.enemy and active[guid] and next(active[guid]))
+				or (record and (record.retry or record.nextAt and record.nextAt <= now)) then
+				extension:RequestRender(guid)
+			end
+		end
+	end
+	-- A late/re-enabled text consumer still needs the existing native timer,
+	-- without reconstructing every ability list or restarting its swipe.
+	for _, icon in pairs(icons) do
+		if icon.timerStart and icon:IsShown() then
+			extension:SetIconTimer(icon, icon.timerStart, icon.timerDuration, icon.timerReverse)
+		end
+	end
+end
+
 local function UpdateTick()
 	local db = DB()
 	local tracking = enabled and ((db and db.enabled ~= false and (IsInGroup() or GroupPreview())) or EnemyAllowed())
@@ -1618,9 +1986,7 @@ local function UpdateTick()
 				end
 			end
 		end
-		if GroupPreview() then Roster() end
-		SyncOwnCooldowns(GetTime())
-		extension:Render()
+		RefreshPeriodic(GetTime())
 	end)
 end
 
@@ -1652,6 +2018,10 @@ function extension:Enable()
 	if DB() and DB().masterEnabled == false then return end
 	if enabled then return end
 	enabled = true
+    if equipmentInspect and equipmentInspect.RegisterCallback then
+        equipmentInspect.RegisterCallback(self, "TalentQuery_Ready", "OnEquipmentInspectReady")
+        equipmentInspect.RegisterCallback(self, "TalentQuery_Ready_Outsider", "OnEquipmentInspectReady")
+    end
 	for _, name in ipairs({ "PARTY_MEMBERS_CHANGED", "RAID_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA",
 		"PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_TALENT_UPDATE", "UNIT_NAME_UPDATE",
 		"UNIT_FACTION", "UNIT_PET", "ARENA_OPPONENT_UPDATE", "UNIT_INVENTORY_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "GET_ITEM_INFO_RECEIVED",
@@ -1677,6 +2047,14 @@ function extension:Enable()
 end
 
 function extension:Disable()
+	if SUI.UpdateScheduler then SUI.UpdateScheduler:CancelQueued(renderKey) end
+	wipe(dirtyMembers); fullRenderPending = false
+	wipe(memberRefresh)
+    wipe(lastInspect)
+    if equipmentInspect and equipmentInspect.UnregisterCallback then
+        equipmentInspect.UnregisterCallback(self, "TalentQuery_Ready")
+        equipmentInspect.UnregisterCallback(self, "TalentQuery_Ready_Outsider")
+    end
 	if self.Standalone then
 		self.Standalone.testing = false
 		self.Standalone:SetEditing(false)
@@ -1693,7 +2071,7 @@ function extension:Disable()
 		talentLib.UnregisterCallback(self, "LibGroupTalents_GlyphUpdate")
 	end
 	eventFrame:SetScript("OnUpdate", nil)
-	for _, icon in pairs(icons) do icon:Hide(); Glow.Stop(icon); icon.glowing = nil end
+	for key, icon in pairs(icons) do ReleaseIcon(key, icon) end
 end
 
 function extension:Initialize() self:RefreshConfig() end
@@ -1703,9 +2081,14 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
 		local prefix, message, _, sender = ...
 		ReceiveCooldown(prefix, message, sender)
 	elseif event == "SPELL_UPDATE_COOLDOWN" then
-		if SyncOwnCooldowns(GetTime()) then extension:Render() end
+		if SyncOwnCooldowns(GetTime()) then extension:RequestRender(UnitGUID("player")) end
 	elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
 		local _, subevent, sourceGUID, sourceName, sourceFlags, destGUID, _, _, spellID, spellName = ...
+		-- Damage/heal traffic does not change ability cooldowns. In standalone
+		-- mode it previously classified and retained every hostile damage source.
+		if subevent ~= "SPELL_CAST_SUCCESS" and subevent ~= "UNIT_DIED"
+			and subevent ~= "SPELL_AURA_APPLIED" and subevent ~= "SPELL_AURA_REFRESH"
+			and subevent ~= "SPELL_AURA_APPLIED_DOSE" and subevent ~= "SPELL_AURA_REMOVED" then return end
         if Detached() and sourceGUID and sourceFlags and bit.band(sourceFlags, COMBATLOG_OBJECT_REACTION_HOSTILE or 64) ~= 0
             and bit.band(sourceFlags, 0x00000400 + 0x00001000 + 0x00002000) ~= 0 then
             local _, class = GetPlayerInfoByGUID(sourceGUID)
@@ -1716,6 +2099,7 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
                 local member = units[sourceGUID] or detachedEnemies[sourceGUID] or { enemy = true }
                 if subevent == "SPELL_CAST_SUCCESS" then arenaDeadGUID[sourceGUID] = nil end
                 member.class, member.name, member.seen = class, sourceName, GetTime()
+                member.token = nil
                 for _, token in ipairs({"target", "focus", "arena1", "arena2", "arena3", "arena4", "arena5"}) do
                     if UnitGUID(token) == sourceGUID then member.token = token; break end
                 end
@@ -1723,9 +2107,10 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
             end
         end
 		if subevent == "UNIT_DIED" and destGUID then
+			local known = units[destGUID] or active[destGUID] or liveAuras[destGUID]
 			liveAuras[destGUID] = nil
 			if units[destGUID] and units[destGUID].enemy then arenaDeadGUID[destGUID] = true end
-			extension:Render()
+			if known then extension:RequestRender(destGUID) end
 		elseif subevent == "SPELL_CAST_SUCCESS" and sourceGUID
 			and (units[sourceGUID] or arenaPetOwners[sourceGUID]) then
 			extension:Observe(arenaPetOwners[sourceGUID] or sourceGUID, spellID, spellName)
@@ -1736,10 +2121,10 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
 			and AuraMatters(units[destGUID], spellID, spellName) then
 			if subevent == "SPELL_AURA_APPLIED" or subevent == "SPELL_AURA_REFRESH" or subevent == "SPELL_AURA_APPLIED_DOSE" then
 				MarkAura(destGUID, spellID, spellName, true)
-				extension:Render()
+				extension:RequestRender(destGUID)
 			elseif subevent == "SPELL_AURA_REMOVED" then
 				MarkAura(destGUID, spellID, spellName, false)
-				extension:Render()
+				extension:RequestRender(destGUID)
 			end
 		end
 	elseif event == "UNIT_AURA" then
@@ -1749,9 +2134,9 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
 		local member = guid and units[guid]
 		if member and AuraMatters(member) then
 			liveAuras[guid] = nil
-			extension:Render()
+			extension:RequestRender(guid)
 		elseif reset then
-			extension:Render()
+			extension:RequestRender(guid)
 		end
 	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
 		local unit, spellName, _, _, spellID = ...

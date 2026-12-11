@@ -136,20 +136,6 @@ local function IsChildAddon(addonIndex)
 	return false
 end
 
-local function GetAddonCategoryKey(addonIndex)
-	for _, addon in ipairs(masterAddonList) do
-		if type(addon) == "table" then
-			if addon.main == addonIndex then
-				return addon.category
-			end
-			for _, sub in ipairs(addon) do
-				if sub == addonIndex then
-					return addon.category
-				end
-			end
-		end
-	end
-end
 
 local function BuildMasterAddonList()
 	wipe(masterAddonList)

@@ -1,5 +1,9 @@
 
 
+local SendChatMessage = SarychUI_RaidRollIO.SendChatMessage
+local RandomRoll = SarychUI_RaidRollIO.RandomRoll
+local GiveMasterLoot = SarychUI_RaidRollIO.GiveMasterLoot
+
 function RR_RollFrame_SortOutSize()
 	RR_RollFrame:SetHeight(155)
 	
@@ -67,23 +71,7 @@ function RR_ExtraFrame_Options()
 
 	RR_BottomFrame = CreateFrame("Frame","RR_Frame",RR_RollFrame)
 
-	local backdrop = {
-	  bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",  -- path to the background texture
-	  edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",  -- path to the border texture
-	  
-	  tile = false,    -- true to repeat the background texture to fill the frame, false to scale it
-	  tileSize = 32,  -- size (width or height) of the square repeating background tiles (in pixels)
-	  edgeSize = 20,  -- thickness of edge segments and square size of edge corners (in pixels)
-	  insets = {    -- distance from the edges of the frame to those of the background texture (in pixels)
-	    left = 4,
-	    right = 4,
-	    top = 4,
-	    bottom = 4
-	  }
-	}
-
-
-	RR_BottomFrame:SetBackdrop(backdrop)
+	SarychUI_ApplyRaidRollBackdrop(RR_BottomFrame, true)
 
 	--RR_BottomFrame:SetFrameStrata("MEDIUM")
 	RR_BottomFrame:SetWidth(180) -- Set these to whatever height/width is needed 
@@ -111,25 +99,8 @@ function RR_ExtraFrame_Options()
 --------------------------------------------------------------
 -- Set the backdrops for the other frames
 --------------------------------------------------------------
-	RR_NAME_FRAME:SetBackdrop(backdrop)
-	
-	
-	local RR_RollFrame_backdrop = {
-	  bgFile = "Interface\\AddOns\\SarychUI\\media\\components\\vendor\\addons\\RaidRoll\\Images\\Teldrassil",  -- path to the background texture
-	  edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",  -- path to the border texture
-	  
-	  tile = false,    -- true to repeat the background texture to fill the frame, false to scale it
-	  tileSize = 32,  -- size (width or height) of the square repeating background tiles (in pixels)
-	  edgeSize = 20,  -- thickness of edge segments and square size of edge corners (in pixels)
-	  insets = {    -- distance from the edges of the frame to those of the background texture (in pixels)
-	    left = 4,
-	    right = 4,
-	    top = 4,
-	    bottom = 4
-	  }
-	}
-	
-	_G["RR_RollFrame"]:SetBackdrop(RR_RollFrame_backdrop)
+	SarychUI_ApplyRaidRollBackdrop(RR_NAME_FRAME, false)
+	SarychUI_ApplyRaidRollBackdrop(RR_RollFrame, true)
 --------------------------------------------------------------
 
 
@@ -561,26 +532,7 @@ function RR_SetupNameFrame()
 
 RR_NAME_FRAME = CreateFrame("Frame",nil,RR_RollFrame)
 
-local backdrop = {
-  --bgFile="Interface\DialogFrame\UI-DialogBox-Background",  -- path to the background texture
-  --edgeFile="Interface\DialogFrame\UI-DialogBox-Border",  -- path to the border texture
-  
-  bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",  -- path to the background texture
-  edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",  -- path to the border texture
-
-  
-  tile = true,    -- true to repeat the background texture to fill the frame, false to scale it
-  tileSize = 32,  -- size (width or height) of the square repeating background tiles (in pixels)
-  edgeSize = 20,  -- thickness of edge segments and square size of edge corners (in pixels)
-  insets = {    -- distance from the edges of the frame to those of the background texture (in pixels)
-    left = 2,
-    right = 2,
-    top = 2,
-    bottom = 2
-  }
-}
-
-RR_NAME_FRAME:SetBackdrop(backdrop)
+SarychUI_ApplyRaidRollBackdrop(RR_NAME_FRAME, false)
 
 
 
