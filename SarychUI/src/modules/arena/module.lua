@@ -2874,6 +2874,7 @@ end
 local RETAB_KEY = "TAB"
 local retabFrame
 local retabModuleActive = false
+local retabPrevious = {}
 
 local function RetabOn()
     if not retabModuleActive then return false end
@@ -2884,6 +2885,13 @@ end
 
 local function ApplyRetab()
     if not retabFrame then return end
+    local enabled = RetabOn()
+    -- An inactive option must not claim TAB during unrelated ApplySettings calls.
+    if not enabled and not next(retabPrevious) then
+        retabFrame:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        retabFrame:UnregisterEvent("UPDATE_BINDINGS")
+        return
+    end
     if InCombatLockdown() then
         retabFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
         return
@@ -2899,9 +2907,28 @@ local function ApplyRetab()
     end
     -- SetBinding/SaveBindings may emit UPDATE_BINDINGS synchronously.
     retabFrame:UnregisterEvent("UPDATE_BINDINGS")
-    local command = RetabOn() and "TARGETNEARESTENEMYPLAYER" or "TARGETNEARESTENEMY"
-    if GetBindingAction(RETAB_KEY) == command then return end
-    if SetBinding(RETAB_KEY, command) then
+    local current = GetBindingAction(RETAB_KEY)
+    local command
+    if enabled then
+        if retabPrevious[bindingSet] == nil then
+            -- A saved retab action can survive reload; use ordinary targeting
+            -- as its fallback, while preserving custom and unbound keys exactly.
+            retabPrevious[bindingSet] = current == "TARGETNEARESTENEMYPLAYER"
+                and "TARGETNEARESTENEMY" or (current or "")
+        end
+        command = "TARGETNEARESTENEMYPLAYER"
+    else
+        command = retabPrevious[bindingSet]
+        if command == nil then return end
+        -- Do not overwrite a newer manual assignment made while retab was on.
+        if current ~= "TARGETNEARESTENEMYPLAYER" then
+            retabPrevious[bindingSet] = nil
+            return
+        end
+    end
+    if current == command then return end
+    if SetBinding(RETAB_KEY, command ~= "" and command or nil) then
+        if not enabled then retabPrevious[bindingSet] = nil end
         SaveBindings(bindingSet)
     end
 end

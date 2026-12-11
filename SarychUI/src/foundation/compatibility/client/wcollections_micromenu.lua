@@ -149,10 +149,38 @@ end
 -- Never replace a stock button's SetPoint: FrameXML reads it during the shared
 -- vehicle transition, and a raw addon method contaminates that native caller.
 local repairDriver
+local combatLayoutRepaired
+local function RestoreCombatMicroLayout()
+    if UnitHasVehicleUI and UnitHasVehicleUI("player") then return false end
+    if (MainMenuBar and (MainMenuBar.busy or MainMenuBar.animating))
+        or (VehicleMenuBar and VehicleMenuBar.animating) then return false end
+    local mmb = SarychUI and SarychUI.modules and SarychUI.modules.mainmenubar
+    local style = mmb and SarychUI.ActionBars and SarychUI.ActionBars:GetActiveStyle(mmb)
+    local position = style and style.runtime and style.runtime.options
+        and style.runtime.options.positionMicroMenu
+    if not position then return false end
+    for _, name in ipairs(CORE_MICRO_BUTTONS) do
+        local button = _G[name]
+        if button and (not button.IsProtected or button:IsProtected()
+            or button:GetParent() == VehicleMenuBarArtFrame) then return false end
+    end
+    -- Reuse the style's narrow vehicle-exit repair, never its protected full
+    -- layout. Free panels also restore their individual button grid here.
+    neutralizing = true
+    RelinkIfAnchoredToCollections()
+    position(style)
+    neutralizing = false
+    return true
+end
+
 QueueRepair = function()
     if neutralizing then return end
+    combatLayoutRepaired = false
     if not repairDriver then repairDriver = CreateFrame("Frame") end
     repairDriver:SetScript("OnUpdate", function(self)
+        if InCombatLockdown and InCombatLockdown() and not combatLayoutRepaired then
+            combatLayoutRepaired = RestoreCombatMicroLayout()
+        end
         if RepairBlocked() then return end
         self:SetScript("OnUpdate", nil)
         NeutralizeWCollectionsMicro()
