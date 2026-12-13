@@ -84,7 +84,8 @@ local function VehicleOwnsMicroMenu()
 end
 
 local function LayoutAnimating()
-    return (MainMenuBar and MainMenuBar.animating) or (VehicleMenuBar and VehicleMenuBar.animating)
+    local bars = SarychUI.ActionBars
+    return (bars and bars.PlayerSwapAnimating and bars:PlayerSwapAnimating()) or (MainMenuBar and MainMenuBar.animating) or (VehicleMenuBar and VehicleMenuBar.animating)
 end
 
 local function QueueRefresh()
@@ -120,8 +121,19 @@ function module:GetAuxiliaryScale(group)
     return math.max(0.5, math.min(2, tonumber(DB()[prefix .. "Scale"]) or 1))
 end
 
-function module:RestoreAuxiliaryGroupScales()
+function module:RestoreAuxiliaryGroupScales(group)
     if InCombatLockdown() then return end
+    if group then
+        for _, name in ipairs(groups[group].buttons) do
+            local button = _G[name]
+            local scale = button and groupBaseScales[button]
+            if scale then
+                button:SetScale(scale)
+                groupBaseScales[button] = nil
+            end
+        end
+        return
+    end
     for button, scale in pairs(groupBaseScales) do button:SetScale(scale) end
     groupBaseScales = {}
 end
@@ -624,8 +636,10 @@ watcher:SetScript("OnEvent", function(_, event, unit)
     if event == "UNIT_ENTERING_VEHICLE" and not InCombatLockdown() then
         applying = true
         for _, def in pairs(groups) do CloseEditor(def) end
-        module:RestoreAuxiliaryGroupScales()
-        ApplyBackpackScale(true)
+        -- Only micro buttons move into the native vehicle layout. Resetting
+        -- bag scales here strands their geometry if combat starts before exit:
+        -- protected scale/anchor restoration must then wait until combat ends.
+        module:RestoreAuxiliaryGroupScales("micro")
         applying = false
     end
     if event == "PLAYER_REGEN_ENABLED" then

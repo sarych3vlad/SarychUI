@@ -33,11 +33,24 @@ function Framework:InVehicle()
     return UnitHasVehicleUI and UnitHasVehicleUI("player")
 end
 
+-- Only the latched Player/Pet swap shares FrameXML's animation driver.
+-- Merely loading the optional layout API must not change a stationary profile.
+function Framework:UsesNativeVehicleSwap()
+    local frame = SarychUI.modules and SarychUI.modules.frame
+    return frame and frame.IsNativePlayerVehicleMode and frame:IsNativePlayerVehicleMode() or false
+end
+
+function Framework:PlayerSwapAnimating()
+    return self:UsesNativeVehicleSwap() and PlayerFrame and
+        (PlayerFrame.animating or PlayerFrame.inSequence)
+end
+
 function Framework:VehicleLayoutBlocked()
     return self:InVehicle()
         or (MainMenuBar and (MainMenuBar.busy or MainMenuBar.animating))
         or (VehicleMenuBar and VehicleMenuBar.animating)
         or (MultiBarRight and MultiBarRight.animating)
+        or self:PlayerSwapAnimating()
 end
 
 function Framework:RegisterStyle(owner, key, style, options)
@@ -125,7 +138,18 @@ local function Dispatch(name, ...)
     for _, runtime in ipairs(runtimes) do
         local style, options = runtime.style, runtime.options
         if style.active then
-            if name == "UIParent_ManageFramePositions" or name == "MultiActionBar_Update" then
+            -- These callbacks run inside stock art changes, before both animation
+            -- branches finish. Never re-enter a style from that stack on exit.
+            local nativeSwap = Framework:UsesNativeVehicleSwap()
+            if nativeSwap and name == "PetActionBar_UpdatePositionValues" then
+                if options.petPositionValues and not style._applyingLayout then runtime:RequestLayout() end
+            elseif nativeSwap and
+                ((name == "VehicleMenuBar_MoveMicroButtons" and not (...)) or
+                 ((InCombatLockdown() or Framework:VehicleLayoutBlocked())
+                    and name ~= "VehicleMenuBar_UpdateActionBars"
+                    and name ~= "VehicleMenuBar_MoveMicroButtons")) then
+                runtime:RequestLayout(VEHICLE_DELAY)
+            elseif name == "UIParent_ManageFramePositions" or name == "MultiActionBar_Update" then
                 if options.immediateNativeLayout then runtime:ApplyLayout()
                 else runtime:RequestLayout() end
             elseif name == "MainMenuBar_ToPlayerArt" then runtime:RequestLayout(VEHICLE_DELAY)

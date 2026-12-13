@@ -7,6 +7,15 @@ function module:GetArenaSpecIcon(class, spec)
     return Spec:GetIcon(class, spec)
 end
 
+-- Class atlas UVs must never crop the next portrait in a reused arena slot.
+function module:PaintClassicSpecPortrait(region, path)
+    if not path or type(SetPortraitToTexture) ~= "function" then return false end
+    region:SetTexCoord(0, 1, 0, 1)
+    SetPortraitToTexture(region, path)
+    region:SetTexCoord(0, 1, 0, 1)
+    return true
+end
+
 function module:GetTestArenaSpec(index)
     return Spec:GetTestArenaSpec(index)
 end

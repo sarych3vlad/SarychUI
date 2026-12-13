@@ -67,8 +67,10 @@ local function Paint(f,progress,remaining,duration)
     if f.iconProgress then SUI.TextureCooldown.SetProgress(f.iconHost,f.icon,1-progress) end
 end
 local function Configure(f,cfg,dragonflight)
-    local enabled=cfg.enabled~=false
+    local enabled=cfg.enabled~=false and cfg.castbarsEnabled~=false
     f.dragonflight=dragonflight
+    local style = SarychUI_InterfaceStyle
+    if style and style.SetClassicBorder then style:SetClassicBorder(f.border, not dragonflight) end
     f.artLayer:SetFrameLevel(f:GetFrameLevel()+1)
     local width,height=dragonflight and 256 or 195,dragonflight and 16 or 13
     f:SetSize(width,height)
@@ -158,7 +160,7 @@ function P:Create(parent)
         local width=self:GetWidth()
         if not width or width<80 then return end
         self.refreshing=true
-        local cfg=Config();local df=cfg.enabled~=false and cfg.barStyle=="dragonflight"
+        local cfg=Config();local df=cfg.enabled~=false and cfg.castbarsEnabled~=false and cfg.barStyle=="dragonflight"
         Configure(sample,cfg,df)
         local b=sample.bounds
         local desired=df and On(cfg,"layoutEnabled") and (cfg.scale or 1) or 1

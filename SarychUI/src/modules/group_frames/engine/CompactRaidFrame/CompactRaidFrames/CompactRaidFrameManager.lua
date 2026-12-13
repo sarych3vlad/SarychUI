@@ -46,6 +46,8 @@ function CompactRaidFrameManager_OnLoad(self)
     self:RegisterEvent("UNIT_FLAGS");
     self:RegisterEvent("PLAYER_FLAGS_CHANGED");
     self:RegisterEvent("PLAYER_ENTERING_WORLD");
+    self:RegisterEvent("PLAYER_LEAVING_WORLD");
+    self:RegisterEvent("PLAYER_REGEN_DISABLED");
     self:RegisterEvent("UPDATE_ACTIVE_BATTLEFIELD");
     self:RegisterEvent("PARTY_LEADER_CHANGED");
     self:RegisterEvent("RAID_TARGET_UPDATE");
@@ -71,13 +73,38 @@ end
 
 local settings = { --[["Managed",]] "Locked", "SortMode", "KeepGroupsTogether", "DisplayPets", "DisplayMainTankAndAssist", "IsShown", "ShowBorders" };
 function CompactRaidFrameManager_OnEvent(self, event, ...)
+    if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_LEAVING_WORLD" or event == "PLAYER_ENTERING_WORLD" then
+        CompactRaidFrameManager_EndEdit()
+        if event ~= "PLAYER_ENTERING_WORLD" then return end
+    end
     if CompactRaidFrameEnabled == false then return end
+    if event == "PLAYER_ENTERING_WORLD" then self.restoreGroupPosition = true end
+    if event == "PLAYER_ENTERING_WORLD" or event == "PARTY_MEMBERS_CHANGED" or event == "UPDATE_ACTIVE_BATTLEFIELD" then
+        self.pendingPartyRoster = true
+    end
     if ( event ~= "RAID_TARGET_UPDATE" and InCombatLockdown() ) then
         self:RegisterEvent("PLAYER_REGEN_ENABLED");
         return;
     end
 
+    if self.pendingPartyRoster and not InCombatLockdown() then
+        self.pendingPartyRoster = nil
+        SarychUI.Compat.RaidOptionsFrame_UpdatePartyFrames()
+    end
+    -- Re-read the current profile after zoning, even if the roster is still empty.
+    if self.restoreGroupPosition and (event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED") then
+        self.restoreGroupPosition = nil
+        local profile = GetActiveRaidProfile()
+        if profile and GetRaidProfileSavedPosition(profile) == false then
+            CompactRaidFrameManager_ResizeFrame_LoadPosition(self)
+        end
+    end
     if ( event == "PLAYER_REGEN_ENABLED" ) then
+        if self.pendingPositionRefresh then
+            self.pendingPositionRefresh = nil
+            local module = SarychUI.modules.group_frames
+            if module and module.RefreshPresetButtons then module:RefreshPresetButtons() end
+        end
         if self.collapsed then CompactRaidFrameManager_Collapse(self)
         else CompactRaidFrameManager_Expand(self) end
         CompactRaidFrameManager_UpdateShown(self);
@@ -88,7 +115,6 @@ function CompactRaidFrameManager_OnEvent(self, event, ...)
     elseif ( event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" ) then
         CompactRaidFrameManager_UpdateContainerBounds(self);
     elseif ( event == "PARTY_MEMBERS_CHANGED" or event == "UPDATE_ACTIVE_BATTLEFIELD" ) then
-        SarychUI.Compat.RaidOptionsFrame_UpdatePartyFrames();
         CompactRaidFrameManager_UpdateShown(self);
         CompactRaidFrameManager_UpdateDisplayCounts(self);
         CompactRaidFrameManager_UpdateLabel(self);
@@ -638,6 +664,29 @@ function CompactRaidFrameManager_ResetContainerPosition()
     CompactRaidFrameManager_ResizeFrame_SavePosition(manager);
 end
 
+-- Both party styles share one CUF position. DragMode supplies the optional
+-- Sarych.EditMode bridge; only the active raid profile persists the result.
+local function PlaceGroup(manager, parent, relativePoint, x, y)
+    local anchor = manager.containerResizeFrame
+    local drag = SarychUI.DragMode
+    if drag and drag.RegisterFrame and drag.GetFrameData then
+        local id = "groupFrames"
+        local data = drag:GetFrameData(id)
+        if not data or data.frame ~= anchor then
+            drag:RegisterFrame(id, anchor, { onPositionChanged = function()
+                manager.dynamicContainerPosition = false
+                CompactRaidFrameManager_ResizeFrame_SavePosition(manager)
+            end })
+            data = drag:GetFrameData(id)
+        end
+        if data and data.ApplyAnchor then
+            return data:ApplyAnchor("TOPLEFT", relativePoint, x, y, parent)
+        end
+    end
+    anchor:ClearAllPoints()
+    anchor:SetPoint("TOPLEFT", parent, relativePoint, x, y)
+end
+
 function CompactRaidFrameManager_UpdateContainerBounds(self) --Hah, "Bounds" instead of "SizeAndPosition". WHO NEEDS A THESAURUS NOW?!
     self.containerResizeFrame:SetMaxResize(self.containerResizeFrame:GetWidth(), GetScreenHeight() - 90);
 
@@ -649,8 +698,7 @@ function CompactRaidFrameManager_UpdateContainerBounds(self) --Hah, "Bounds" ins
 
         local managerTop = self:GetTop();
 
-        self.containerResizeFrame:ClearAllPoints();
-        self.containerResizeFrame:SetPoint("TOPLEFT", self, "TOPRIGHT", 0, top - managerTop);
+        PlaceGroup(self, self, "TOPRIGHT", 0, top - managerTop)
         self.containerResizeFrame:SetHeight(top - bottom);
 
         CompactRaidFrameManager_ResizeFrame_UpdateContainerSize(self);
@@ -667,11 +715,12 @@ function CompactRaidFrameManager_UpdateContainerLockVisibility(self)
 end
 
 function CompactRaidFrameManager_LockContainer(self)
-    self.containerResizeFrame:Hide();
+    self.containerResizeFrame.controls:Hide()
+    CompactRaidFrameManager_ResizeFrame_OnDragStop(self, true)
 end
 
 function CompactRaidFrameManager_UnlockContainer(self)
-    self.containerResizeFrame:Show();
+    self.containerResizeFrame.controls:Show()
 end
 
 --ResizeFrame related functions
@@ -679,43 +728,73 @@ function CompactRaidFrameManager_ResizeFrame_Reanchor(manager)
     manager.container:SetPoint("TOPLEFT", manager.containerResizeFrame, "TOPLEFT", RESIZE_HORIZONTAL_OUTSETS, -RESIZE_VERTICAL_OUTSETS);
 end
 
-function CompactRaidFrameManager_ResizeFrame_OnDragStart(manager)
-    manager.dynamicContainerPosition = false;
-
-    manager.containerResizeFrame:StartMoving();
+function CompactRaidFrameManager_EndEdit()
+    local button = CompactRaidFrameManagerDisplayFrameLockedModeToggle
+    if not button or not button.lockMode then return end
+    CompactRaidFrameManager_SetSetting("Locked", true)
 end
 
-function CompactRaidFrameManager_ResizeFrame_OnDragStop(manager)
-    manager.containerResizeFrame:StopMovingOrSizing();
-    CompactRaidFrameManager_ResizeFrame_CheckMagnetism(manager);
-    CompactRaidFrameManager_ResizeFrame_SavePosition(manager);
+-- Only track the cursor while a handle is held. Do not start a native
+-- move on the protected anchor that would need stopping during lockdown.
+local function UpdateDrag(controls)
+    local manager = controls:GetParent():GetParent()
+    local drag = manager.groupDrag
+    if not drag or InCombatLockdown() then return end
+    -- MouseUp can be lost when the cursor leaves the handle. Commit only
+    -- the last position sampled while the left button was held.
+    if not IsMouseButtonDown("LeftButton") then
+        CompactRaidFrameManager_ResizeFrame_OnDragStop(manager)
+        return
+    end
+    local x, y = GetCursorPosition()
+    if drag.x == x and drag.y == y then return end
+    drag.x, drag.y = x, y
+    local anchor = manager.containerResizeFrame
+    local scale = anchor:GetEffectiveScale()
+    manager.dynamicContainerPosition = false
+    drag.changed = true
+    if drag.resize then
+        local height = drag.height - (y - drag.startY) / scale
+        anchor:SetHeight(max(MINIMUM_RAID_CONTAINER_HEIGHT + 2 * RESIZE_VERTICAL_OUTSETS + 1,
+            min(height, drag.top, GetScreenHeight() - 90)))
+        CompactRaidFrameManager_ResizeFrame_UpdateContainerSize(manager)
+    else
+        PlaceGroup(manager, UIParent, "BOTTOMLEFT", drag.left + (x - drag.startX) / scale,
+            drag.top + (y - drag.startY) / scale)
+    end
+end
+
+local function BeginDrag(manager, resize)
+    local anchor = manager.containerResizeFrame
+    if InCombatLockdown() or manager.groupDrag or not anchor.controls:IsShown() then return end
+    local x, y = GetCursorPosition()
+    manager.groupDrag = { resize=resize, startX=x, startY=y, x=x, y=y,
+        left=anchor:GetLeft(), top=anchor:GetTop(), height=anchor:GetHeight() }
+    anchor.controls:SetScript("OnUpdate", UpdateDrag)
+end
+
+function CompactRaidFrameManager_ResizeFrame_OnDragStart(manager)
+    BeginDrag(manager, false)
 end
 
 function CompactRaidFrameManager_ResizeFrame_OnResizeStart(manager)
-    manager.dynamicContainerPosition = false;
-
-    manager.containerResizeFrame:StartSizing("BOTTOM")
-    manager.containerResizeFrame:SetScript("OnUpdate", CompactRaidFrameManager_ResizeFrame_OnUpdate);
+    BeginDrag(manager, true)
 end
 
-function CompactRaidFrameManager_ResizeFrame_OnResizeStop(manager)
-    manager.containerResizeFrame:StopMovingOrSizing();
-    manager.containerResizeFrame:SetScript("OnUpdate", nil);
-    CompactRaidFrameManager_ResizeFrame_UpdateContainerSize(manager);
-    CompactRaidFrameManager_ResizeFrame_CheckMagnetism(manager);
-    CompactRaidFrameManager_ResizeFrame_SavePosition(manager);
-end
-
-local RESIZE_UPDATE_INTERVAL = 0.5;
-function CompactRaidFrameManager_ResizeFrame_OnUpdate(self, elapsed)
-    self.timeSinceUpdate = (self.timeSinceUpdate or 0) + elapsed;
-    if ( self.timeSinceUpdate >= RESIZE_UPDATE_INTERVAL ) then
-        local manager = self:GetParent();
-        CompactRaidFrameManager_ResizeFrame_UpdateContainerSize(manager);
-        CompactRaidFrameManager_ResizeFrame_CheckMagnetism(manager);
-        CompactRaidFrameManager_ResizeFrame_SavePosition(manager);
+function CompactRaidFrameManager_ResizeFrame_OnDragStop(manager, interrupted)
+    local drag = manager.groupDrag
+    if not drag then return end
+    local controls = manager.containerResizeFrame.controls
+    controls:SetScript("OnUpdate", nil)
+    manager.groupDrag = nil
+    if not drag.changed then return end
+    if not interrupted and not InCombatLockdown() then
+        CompactRaidFrameManager_ResizeFrame_CheckMagnetism(manager)
     end
+    CompactRaidFrameManager_ResizeFrame_SavePosition(manager)
 end
+
+CompactRaidFrameManager_ResizeFrame_OnResizeStop = CompactRaidFrameManager_ResizeFrame_OnDragStop
 
 function CompactRaidFrameManager_ResizeFrame_UpdateContainerSize(manager)
     --If we're flow style, we want to make sure we exactly fit N frames.
@@ -750,8 +829,7 @@ function CompactRaidFrameManager_ResizeFrame_CheckMagnetism(manager)
     if not db or db.snapToPanel ~= true then return end
     if ( abs(manager.containerResizeFrame:GetLeft() - manager:GetRight()) < MAGNETIC_FIELD_RANGE and
         manager.containerResizeFrame:GetTop() > manager:GetBottom() and manager.containerResizeFrame:GetBottom() < manager:GetTop() ) then
-        manager.containerResizeFrame:ClearAllPoints();
-        manager.containerResizeFrame:SetPoint("TOPLEFT", manager, "TOPRIGHT", 0, manager.containerResizeFrame:GetTop() - manager:GetTop());
+        PlaceGroup(manager, manager, "TOPRIGHT", 0, manager.containerResizeFrame:GetTop() - manager:GetTop())
     end
 end
 
@@ -804,11 +882,17 @@ function CompactRaidFrameManager_ResizeFrame_SavePosition(manager)
     end
 
     SetRaidProfileSavedPosition(GetActiveRaidProfile(), false, topPoint, topOffset, bottomPoint, bottomOffset, leftPoint, leftOffset);
+    if InCombatLockdown() then
+        manager.pendingPositionRefresh = true
+        manager:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
     local module = SarychUI and SarychUI.modules and SarychUI.modules.group_frames
     if module and module.RefreshPresetButtons then module:RefreshPresetButtons() end
 end
 
 function CompactRaidFrameManager_ResizeFrame_LoadPosition(manager)
+    if manager.groupDrag then return end
     local dynamic, topPoint, topOffset, bottomPoint, bottomOffset, leftPoint, leftOffset = GetRaidProfileSavedPosition(GetActiveRaidProfile());
     if ( dynamic ) then	--We are automatically placed.
         manager.dynamicContainerPosition = true;
@@ -818,8 +902,6 @@ function CompactRaidFrameManager_ResizeFrame_LoadPosition(manager)
         manager.dynamicContainerPosition = false;
     end
 
-    --First, let's clear the container's current anchors.
-    manager.containerResizeFrame:ClearAllPoints();
 
     local top;
     if ( topPoint == "TOP" ) then
@@ -842,7 +924,7 @@ function CompactRaidFrameManager_ResizeFrame_LoadPosition(manager)
     manager.containerResizeFrame:SetHeight(height);
 
     if ( leftPoint == "ATTACHED" ) then
-        manager.containerResizeFrame:SetPoint("TOPLEFT", manager, "TOPRIGHT", 0, top - manager:GetTop());
+        PlaceGroup(manager, manager, "TOPRIGHT", 0, top - manager:GetTop())
     else
         local left;
         if ( leftPoint == "RIGHT" ) then
@@ -851,7 +933,7 @@ function CompactRaidFrameManager_ResizeFrame_LoadPosition(manager)
             left = leftOffset;
         end
 
-        manager.containerResizeFrame:SetPoint("TOPLEFT", nil, "BOTTOMLEFT", left, top);
+        PlaceGroup(manager, UIParent, "BOTTOMLEFT", left, top)
     end
 
     CompactRaidFrameManager_ResizeFrame_UpdateContainerSize(manager);

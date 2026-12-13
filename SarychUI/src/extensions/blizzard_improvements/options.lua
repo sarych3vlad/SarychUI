@@ -15,6 +15,7 @@ local features = {
 function extension:Enable()
     self._runtimeDisabled = false
     self:ApplyFlashWindow()
+    self:ApplyCameraDistance()
     local tools = extension
     for _, feature in ipairs(features) do tools["Apply" .. feature](tools) end
 end
@@ -29,7 +30,7 @@ end
 function extension:GetOptions()
     local args = SarychUI.modules.blizzard_improvements:GetBlizzardImprovementOptions()
     args.glyphIconsBox = nil
-    for order, key in ipairs({ "blizzMoveBox", "quickActionsBox", "interfaceBox",
+    for order, key in ipairs({ "blizzMoveBox", "cameraDistanceBox", "quickActionsBox", "interfaceBox",
         "travelBox", "chatExtraBox" }) do
         args[key].order = order
         args[key].suiTwoCol = true

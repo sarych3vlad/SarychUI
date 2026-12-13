@@ -49,7 +49,8 @@ function SarychUI.Compat.GetDisplayedAllyFrames()
     local testModule = SarychUI and SarychUI.modules and SarychUI.modules.group_frames;
     local useCompact = CUF_CVar:GetCVarBool("useCompactPartyFrames");
     if testModule and testModule.testCount and useCompact then return "raid"; end
-    if ( IsActiveBattlefieldArena() and not useCompact ) then
+    -- The arena instance can be reported before the battlefield flag.
+    if not useCompact and (IsActiveBattlefieldArena() or select(2, IsInInstance()) == "arena") then
         return "party";
     elseif ( SarychUI.Compat.IsInGroup() and ( SarychUI.Compat.IsInRaid() or useCompact ) ) then
         return "raid";
@@ -370,14 +371,16 @@ end
 
 local function ShowPartyFrame()
     for i=1, MAX_PARTY_MEMBERS, 1 do
-        if ( UnitExists("party"..i) ) then
-            local frame = _G["PartyMemberFrame"..i]
-            frame:SetAlpha(1);
-            frame:Show();
-            RegisterPartyMemberFrameEvents(frame);
-            if PartyMemberFrame_UpdateMember then
-                PartyMemberFrame_UpdateMember(frame);
-            end
+        local frame = _G["PartyMemberFrame"..i]
+        -- An arena roster can arrive after lockdown. Leave vacant slots
+        -- hidden but ready for Blizzard's own roster and name events.
+        RegisterPartyMemberFrameEvents(frame)
+        frame:SetAlpha(1)
+        if UnitExists("party"..i) then
+            if PartyMemberFrame_UpdateMember then PartyMemberFrame_UpdateMember(frame)
+            else frame:Show() end
+        else
+            frame:Hide()
         end
     end
 end
@@ -394,11 +397,11 @@ function SarychUI.Compat.RaidOptionsFrame_UpdatePartyFrames()
         if not SarychUI.Compat.IsInRaid() then ShowPartyFrame() end
         return
     end
-    if ( SarychUI.Compat.GetDisplayedAllyFrames() ~= "party" ) then
-        HidePartyFrame();
+    if SarychUI.Compat.GetDisplayedAllyFrames() == "party"
+        or (not SarychUI.Compat.IsInRaid() and not CUF_CVar:GetCVarBool("useCompactPartyFrames")) then
+        ShowPartyFrame()
     else
-        HidePartyFrame();
-        ShowPartyFrame();
+        HidePartyFrame()
     end
     UpdatePartyMemberBackground();
 end

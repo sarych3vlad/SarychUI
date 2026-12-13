@@ -234,7 +234,7 @@ end
 
 function module:ApplyLatency()
     local db = self:DB()
-    if self:IsEnabled() and db and IsOn(db.enableCastbarLatency) then
+    if self:IsCastbarEnabled() and db and IsOn(db.enableCastbarLatency) then
         Latency:Enable()
     else
         Latency:Disable()

@@ -129,9 +129,13 @@ function module:SyncFpsMover(holder, id)
     local x, y = FramerateLabel:GetLeft(), FramerateLabel:GetBottom()
     if not x or not y then return end
     local ratio = self:GetFpsCoordinateScale()
-    holder:ClearAllPoints()
-    local setPoint = data and data.originalSetPoint or holder.SetPoint
-    setPoint(holder, "BOTTOMLEFT", UIParent, "BOTTOMLEFT", x * ratio, y * ratio)
+    if data and data.frame == holder and data.ApplyAnchor then
+        data:ApplyAnchor("BOTTOMLEFT", "BOTTOMLEFT", x * ratio, y * ratio, UIParent)
+    else
+        holder:ClearAllPoints()
+        local setPoint = data and data.originalSetPoint or holder.SetPoint
+        setPoint(holder, "BOTTOMLEFT", UIParent, "BOTTOMLEFT", x * ratio, y * ratio)
+    end
     holder:SetSize(math.max(1, FramerateLabel:GetWidth() + FramerateText:GetWidth()) * ratio,
         math.max(1, FramerateLabel:GetHeight(), FramerateText:GetHeight()) * ratio)
     local panel = SarychUI.PositionDragPanel

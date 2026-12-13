@@ -102,6 +102,13 @@ local function ApplyLevelBackground(visual)
     visual.applyingLevelBorder = nil
 end
 
+local function StyleHealthBorder(visual)
+    local style = SarychUI_InterfaceStyle
+    if style and style.SetClassicBorder then
+        style:SetClassicBorder(visual.levelBorder, classicStarted and GetMode() == "classic")
+    end
+end
+
 local function ApplyClassicPlateScale(plate)
 	local scale = module:GetNameplateScale()
 	local visual = plate and Plates[plate]
@@ -115,6 +122,7 @@ local function ApplyClassicPlateScale(plate)
 		_G.sarPlatesAuras_RefreshContainerParent(plate)
 	end
 	ApplyLevelBackground(visual)
+	StyleHealthBorder(visual)
 	if module.UpdateLegionPlate then module:UpdateLegionPlate(plate, visual) end
 	AttachAutolosText(plate, visual)
 	if not InCombat then
@@ -324,6 +332,7 @@ local function RestoreClassicPlates()
     restorePending = false
     for plate, visual in pairs(Plates) do
         ApplyLevelBackground(visual)
+        StyleHealthBorder(visual)
         for _, region in ipairs(visual.regions) do
             region:SetParent(plate)
             if visual.originalLevels[region] then region:SetFrameLevel(visual.originalLevels[region]) end

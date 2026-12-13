@@ -1932,6 +1932,7 @@ function R:RenderControl(parent, key, opt, path, y, padX, handler)
 			end
 
 			local panel = W:Panel(parent, opt.suiPanelTexture, opt.suiPanelTexCoord, opt.suiPanelDesaturated)
+			if key and parent._footerGroupKey == key then parent._footerGroup = panel end
 			if opt.suiBorderless then panel:SetBackdrop(nil) end
 			if type(opt.suiBodyDisabled) == "function" then
 				BindBodyState(panel, opt, function() return IsDisabled(opt, info) or opt.suiBodyDisabled() end)
@@ -3474,7 +3475,13 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 			detailStatus = function() return SUI.ClientMode and SUI.ClientMode:GetStatusText() end
 		end
 		if action then
-			W:InformationNoteAction(footer, TUI(action.name), function() Safe(action.func) end)
+			W:InformationNoteAction(footer, TUI(action.name), function()
+				if action.tab and body._jumpToGroup then
+					body._jumpToGroup(action.tab)
+				else
+					Safe(action.func)
+				end
+			end)
 		end
 		if detailStatus then
 			local status = W:Description(footer, "")
@@ -3766,6 +3773,8 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 			inner:SetWidth(hostW)
 			inner._onContentHeightChanged = RefreshDetailHeights
 			contentFrame._inner = inner
+			local action = bodyOpt.suiDetailFooterAction
+			if action and action.tab == tab.key then inner._footerGroupKey = action.group end
 			local tabPath = {}
 			for i = 1, #(addonPath or {}) do
 				tabPath[i] = addonPath[i]
@@ -3939,6 +3948,21 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 			body._layoutTabs(hostW)
 		end
 
+		if bodyOpt.suiDetailFooterAction and bodyOpt.suiDetailFooterAction.tab then
+			body._jumpToGroup = function(key)
+				for _, tab in ipairs(tabs) do
+					if tab.key == key then
+						ShowTab(tab)
+						local target = contentFrame._inner and contentFrame._inner._footerGroup
+						if target and right and right._setDetailScroll then
+							local top, anchor = detailHost:GetTop(), target:GetTop()
+							if top and anchor then right._setDetailScroll(top - anchor - 4, true) end
+						end
+						return
+					end
+				end
+			end
+		end
 		ShowTab(active)
 		FinishDisabledBody()
 		return
@@ -4445,6 +4469,8 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport, nested
 		end
 		return offset
 	end
+
+	right._setDetailScroll = SetRightDetailScroll
 
 	local function ScrollRightDetail(delta)
 		local cur = rightScroll:GetVerticalScroll() or 0

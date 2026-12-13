@@ -715,6 +715,99 @@ local function PositionRelativeTo(data)
     return relativeTo or UIParent
 end
 
+-- The DLL provides Sarych.EditMode. SarychUI owns the live movers and
+-- their profile callbacks. Do not copy drafts into a second layout store.
+local editMode
+local anchors = {TOPLEFT=true, TOP=true, TOPRIGHT=true, LEFT=true, CENTER=true,
+    RIGHT=true, BOTTOMLEFT=true, BOTTOM=true, BOTTOMRIGHT=true}
+
+local function Place(data, point, relativeTo, relativePoint, x, y)
+    local frame = data.frame
+    local setter = data.originalSetPoint or frame.SetPoint
+    frame:ClearAllPoints()
+    setter(frame, point, relativeTo, relativePoint, x, y)
+    return true
+end
+
+local function GetMoverPosition(id)
+    local data = registeredFrames[id]
+    if not data then return end
+    local point, parent, relativePoint, x, y = data.frame:GetPoint(1)
+    if not point then return end
+    return { point=point, relativePoint=relativePoint or point, offsetX=x, offsetY=y,
+        relativeTo=parent and parent.GetName and parent:GetName() or nil }
+end
+
+local function GetMoverIDs()
+    local ids = {}
+    for id in pairs(registeredFrames) do ids[#ids+1] = id end
+    table.sort(ids, function(a,b) return tostring(a)<tostring(b) end)
+    return ids
+end
+
+local function ValidOffset(v)
+    return type(v) == "number" and v >= -1000000 and v <= 1000000
+end
+
+local function ApplyMoverPosition(id, point, relativePoint, x, y, owner, parent)
+    local data = registeredFrames[id]
+    if not data then return false, "unknown-mover" end
+    -- Only a registered owner can supply a dynamic parent (stacked bars,
+    -- relative movers) or preview its own drag while the mouse is held.
+    if owner ~= data then
+        if owner ~= nil or parent ~= nil then return false, "invalid-parent" end
+        if activeMovement or data.justDragged then return false, "busy" end
+        if InCombatLockdown and InCombatLockdown() then return false, "combat" end
+    end
+    if not anchors[point] or not anchors[relativePoint] or not ValidOffset(x) or not ValidOffset(y) then
+        return false, "invalid-anchor"
+    end
+    local frame = data.frame
+    if InCombatLockdown and InCombatLockdown() and frame.IsProtected and frame:IsProtected() then
+        return false, "combat"
+    end
+    parent = parent or PositionRelativeTo(data)
+    if parent == frame or (type(parent) ~= "table" and type(parent) ~= "userdata" and type(parent) ~= "string") then
+        return false, "invalid-parent"
+    end
+    return Place(data, point, parent, relativePoint, x, y)
+end
+
+local function SetMoverPosition(id, point, relativePoint, x, y)
+    local data = registeredFrames[id]
+    if not data then return false, "unknown-mover" end
+    if data.settings.axis == "y" then
+        local saved = data.settings.getPoint and data.settings.getPoint()
+        x = saved and saved[4] or select(4, data.frame:GetPoint(1))
+    end
+    local ok, reason = ApplyMoverPosition(id, point, relativePoint, x, y)
+    if not ok then return false, reason end
+    if data.onPositionChanged then data.onPositionChanged(point, relativePoint, x, y) end
+    return true
+end
+
+function DragMode:BindEditMode()
+    if editMode then return true end
+    local compat = SarychUI.Compatibility
+    local api = type(_G.Sarych) == "table" and _G.Sarych.EditMode
+    if not (compat and compat.IsAwesomeWotlkEnabled and compat:IsAwesomeWotlkEnabled()
+        and type(api) == "table" and api.provider == "warcraft-lab" and api.apiVersion == 1
+        and type(api.GetLayouts) == "function") then return false end
+    if api.GetMoverIDs or api.GetMoverPosition or api.ApplyMoverPosition or api.SetMoverPosition then return false end
+    api.GetMoverIDs, api.GetMoverPosition = GetMoverIDs, GetMoverPosition
+    api.ApplyMoverPosition, api.SetMoverPosition = ApplyMoverPosition, SetMoverPosition
+    editMode = api
+    return true
+end
+
+-- Grid, drag and slider previews keep their own commit/cancel semantics.
+local function Position(data, point, relativePoint, x, y, parent)
+    if editMode then
+        return editMode.ApplyMoverPosition(data.id, point, relativePoint, x, y, data, parent)
+    end
+    return Place(data, point, parent or PositionRelativeTo(data), relativePoint, x, y)
+end
+
 -- Keep currently selected frames on a grid node when its step changes.
 function DragMode:SnapVisibleFramesToGrid()
     if not gridVisible or (InCombatLockdown and InCombatLockdown()) then return end
@@ -742,10 +835,7 @@ function DragMode:SnapVisibleFramesToGrid()
                     local offsetX, offsetY = ToFrameOffsets(frame, dx, dy)
                     x, y = x + offsetX, y + offsetY
                     data.justDragged = true
-                    frame:ClearAllPoints()
-                    local setPoint = data.originalSetPoint or frame.SetPoint
-                    setPoint(frame, point, PositionRelativeTo(data), relativePoint, x, y)
-                    if data.onPositionChanged then
+                    if Position(data, point, relativePoint, x, y) and data.onPositionChanged then
                         data.onPositionChanged(point, relativePoint, x, y)
                     end
                     data.justDragged = false
@@ -931,10 +1021,7 @@ local function CreateDragFrame(frameId, frame, settings)
                 if settings.axis == "y" and data.axisCursorY and data.startSliderPosition then
                     local _, cursorY = GetCursorPosition()
                     local y = data.startSliderPosition.y + (cursorY-data.axisCursorY)/frame:GetEffectiveScale()
-                    frame:ClearAllPoints()
-                    local setPoint = data.originalSetPoint or frame.SetPoint
-                    setPoint(frame, data.attachmentPoint, PositionRelativeTo(data), data.attachmentRelativePoint,
-                        data.startSliderPosition.x, y)
+                    Position(data, data.attachmentPoint, data.attachmentRelativePoint, data.startSliderPosition.x, y)
                 end
                 if settings.onDragUpdate then settings.onDragUpdate(data) end
                 if data.dragFrame and frame then
@@ -979,9 +1066,7 @@ local function CreateDragFrame(frameId, frame, settings)
                 if settings.relativeTo and (not currentX or not currentY or not data.startSliderPosition) then
                     local saved = settings.getPoint and settings.getPoint()
                     if saved then
-                        frame:ClearAllPoints()
-                        local setPoint = data.originalSetPoint or frame.SetPoint
-                        setPoint(frame, unpack(saved))
+                        Position(data, saved[1], saved[3], saved[4], saved[5], saved[2])
                     end
                     data.startFramePosition, data.startSliderPosition = nil, nil
                     ReleaseMovement(data)
@@ -1010,15 +1095,8 @@ local function CreateDragFrame(frameId, frame, settings)
                         
                         data.justDragged = true
                         
-                        if data.originalSetPoint then
-                            frame:ClearAllPoints()
-                            data.originalSetPoint(frame, attachmentPoint, PositionRelativeTo(data), attachmentRelativePoint, newSliderX, newSliderY)
-                        else
-                            frame:ClearAllPoints()
-                            frame:SetPoint(attachmentPoint, PositionRelativeTo(data), attachmentRelativePoint, newSliderX, newSliderY)
-                        end
-                        
-                        if data.onPositionChanged then
+                        if Position(data, attachmentPoint, attachmentRelativePoint, newSliderX, newSliderY)
+                            and data.onPositionChanged then
                             data.onPositionChanged(attachmentPoint, attachmentRelativePoint, newSliderX, newSliderY)
                         end
                         
@@ -1044,10 +1122,8 @@ local function CreateDragFrame(frameId, frame, settings)
                         data.startFramePosition = nil
                         data.startSliderPosition = nil
                     else
-                        frame:ClearAllPoints()
-                        frame:SetPoint(attachmentPoint, UIParent, attachmentRelativePoint, currentX or 0, currentY or 0)
-                        
-                        if data.onPositionChanged then
+                        if Position(data, attachmentPoint, attachmentRelativePoint, currentX or 0, currentY or 0)
+                            and data.onPositionChanged then
                             data.onPositionChanged(attachmentPoint, attachmentRelativePoint, currentX or 0, currentY or 0)
                         end
                         
@@ -1055,10 +1131,8 @@ local function CreateDragFrame(frameId, frame, settings)
                         data.startSliderPosition = nil
                     end
                 else
-                    frame:ClearAllPoints()
-                    frame:SetPoint(attachmentPoint, UIParent, attachmentRelativePoint, currentX or 0, currentY or 0)
-                    
-                    if data.onPositionChanged then
+                    if Position(data, attachmentPoint, attachmentRelativePoint, currentX or 0, currentY or 0)
+                        and data.onPositionChanged then
                         data.onPositionChanged(attachmentPoint, attachmentRelativePoint, currentX or 0, currentY or 0)
                     end
                 end
@@ -1133,6 +1207,8 @@ function DragMode:RegisterFrame(frameId, frame, settings)
     end
     if existing then self:UnregisterFrame(frameId) end
     registeredFrames[frameId] = {
+        id = frameId,
+        ApplyAnchor = Position,
         frame = frame,
         settings = settings,
         onPositionChanged = settings.onPositionChanged,
@@ -1218,17 +1294,7 @@ function DragMode:EnableEditMode(frameId, enabled, showDragFrame, showGrid)
         
         -- Восстанавливаем дефолтную позицию
         if data.defaultPosition and not settings.preservePositionOnDisable then
-            frame:ClearAllPoints()
-            local relativeTo = _G[data.defaultPosition.relativeTo] or UIParent
-            pcall(function()
-                frame:SetPoint(
-                    data.defaultPosition.point,
-                    relativeTo,
-                    data.defaultPosition.relativePoint,
-                    data.defaultPosition.xOfs,
-                    data.defaultPosition.yOfs
-                )
-            end)
+            pcall(self.ResetFrameToDefault, self, frameId)
         end
         
         -- Сбрасываем масштаб только если drag mode сам управляет scale
@@ -1430,16 +1496,8 @@ function DragMode:ResetFrameToDefault(frameId)
     local data = registeredFrames[frameId]
     if not data or not data.frame or not data.defaultPosition then return end
     
-    local frame = data.frame
-    frame:ClearAllPoints()
-    local relativeTo = _G[data.defaultPosition.relativeTo] or UIParent
-    frame:SetPoint(
-        data.defaultPosition.point,
-        relativeTo,
-        data.defaultPosition.relativePoint,
-        data.defaultPosition.xOfs,
-        data.defaultPosition.yOfs
-    )
+    local pos = data.defaultPosition
+    return Position(data, pos.point, pos.relativePoint, pos.xOfs, pos.yOfs, _G[pos.relativeTo] or UIParent)
 end
 
 -- Применить позицию к фрейму
@@ -1447,12 +1505,7 @@ function DragMode:SetFramePosition(frameId, point, relativePoint, xOfs, yOfs)
     local data = registeredFrames[frameId]
     if not data or not data.frame then return end
     
-    local frame = data.frame
-    frame:ClearAllPoints()
-    -- Use the raw setter: the intercept wrapper ignores passed offsets and
-    -- re-applies getPoint(), so sliders would appear to do nothing.
-    local setPoint = data.originalSetPoint or frame.SetPoint
-    setPoint(frame, point, PositionRelativeTo(data), relativePoint, xOfs, yOfs)
+    return Position(data, point, relativePoint, xOfs, yOfs)
 end
 
 -- Применить масштаб к фрейму

@@ -23,9 +23,15 @@ end
 function Framework:EnablePet(style, frame, native)
     if not frame or InCombatLockdown() then return end
     if style._petState then return end
+    -- PossessBar_Update -> ShowPetActionBar reads grid/mode in the shared
+    -- native vehicle animation. In swap mode leave the stock frame entirely
+    -- to FrameXML. A detached holder still needs its own visibility driver.
+    local swap = self:UsesNativeVehicleSwap()
+    if native and swap then return end
     if native and (not RegisterStateDriver or not UnregisterStateDriver) then return end
-    style._petState = {frame=frame, native=native, grid=PetActionBarFrame and PetActionBarFrame.showgrid}
-    if PetActionBarFrame then
+    style._petState = {frame=frame, native=native, ownsGrid=not swap and PetActionBarFrame ~= nil}
+    if style._petState.ownsGrid then
+        style._petState.grid = PetActionBarFrame.showgrid
         -- Reserve one grid reference so stock summon/dismiss slides stay inert.
         PetActionBarFrame.showgrid = (PetActionBarFrame.showgrid or 0) + 1
         PetActionBarFrame.mode = "none"
@@ -61,7 +67,7 @@ function Framework:DisablePet(style)
         UnregisterStateDriver(state.frame, "visibility")
         style.petDriverRegistered = false
     end
-    if PetActionBarFrame then PetActionBarFrame.showgrid = state.grid end
+    if state.ownsGrid and PetActionBarFrame then PetActionBarFrame.showgrid = state.grid end
     style._petState = nil
     if not state.native then
         state.frame:Hide()

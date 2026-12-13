@@ -1347,8 +1347,21 @@ local classicDeathIcons = {}
 local arenaCombatIcons = {}
 local classicSpecIcons = {}
 
+local function SetSpecCover(icon, cover)
+	local portrait = icon._portrait
+	if not portrait then return end
+	if cover then
+		if icon._savedAlpha == nil then icon._savedAlpha = portrait:GetAlpha() end
+		if portrait:GetAlpha() ~= 0 then portrait:SetAlpha(0) end
+	elseif icon._savedAlpha ~= nil then
+		portrait:SetAlpha(icon._savedAlpha)
+		icon._savedAlpha = nil
+	end
+end
+
 function module:HideClassicSpecVisuals()
 	for _, icon in pairs(classicSpecIcons) do
+		SetSpecCover(icon, false)
 		if icon.texture then icon.texture:Hide() end
 		if icon._frame then
 			icon._frame._suiClassicSpecTexture = nil
@@ -1388,7 +1401,7 @@ function module:UpdateClassicSpecVisuals()
 				if enabled then spec = self:GetArenaSpec(unit) end
 			end
 		end
-		local specTexture = spec and class and self:GetArenaSpecIcon(class, spec)
+		local specTexture = spec and class and type(SetPortraitToTexture) == "function" and self:GetArenaSpecIcon(class, spec)
 		local texture = specTexture or (class and CLASS_ICON_TCOORDS
 			and CLASS_ICON_TCOORDS[class] and [[Interface\TargetingFrame\UI-Classes-Circles]])
 		if texture and not icon then
@@ -1409,10 +1422,11 @@ function module:UpdateClassicSpecVisuals()
 		if icon then
 			if texture then
 				if icon._portrait ~= portrait or icon._portraitParent ~= portrait:GetParent() then
+					SetSpecCover(icon, false)
 					if icon.texture then icon.texture:Hide() end
 					icon.texture = portrait:GetParent():CreateTexture(nil, "ARTWORK", nil, 1)
-					icon.texture:SetPoint("TOPLEFT", portrait, "TOPLEFT", 2, -2)
-					icon.texture:SetPoint("BOTTOMRIGHT", portrait, "BOTTOMRIGHT", -2, 2)
+					icon.texture:SetSize(26, 26)
+					icon.texture:SetPoint("CENTER", portrait, "CENTER", 0.4, 1.3)
 					icon._portraitParent = portrait:GetParent()
 					icon._portrait = portrait
 					icon._frame = frame
@@ -1423,15 +1437,15 @@ function module:UpdateClassicSpecVisuals()
 				icon.texture:SetDrawLayer(layer, math.min(7, (sublevel or 0) + 1))
 				local textureKey = specTexture and ("spec:" .. specTexture) or ("class:" .. class)
 				if icon._texture ~= textureKey then
-					if specTexture and SetPortraitToTexture then
-						SetPortraitToTexture(icon.texture, specTexture)
+					if specTexture then
+						self:PaintClassicSpecPortrait(icon.texture, specTexture)
 					else
 						icon.texture:SetTexture(texture)
-						if specTexture then icon.texture:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-						else icon.texture:SetTexCoord(unpack(CLASS_ICON_TCOORDS[class])) end
+						icon.texture:SetTexCoord(unpack(CLASS_ICON_TCOORDS[class]))
 					end
 					icon._texture = textureKey
 				end
+				SetSpecCover(icon, specTexture ~= nil)
 				icon.texture:Show()
 				frame._suiClassicPortraitTexture = icon.texture
 				frame._suiClassicSpecTexture = specTexture and icon.texture or nil
@@ -1458,6 +1472,7 @@ function module:UpdateClassicSpecVisuals()
 				if icon:GetAlpha() ~= frame:GetAlpha() then icon:SetAlpha(frame:GetAlpha()) end
 				if specTexture then icon:Show() else icon:Hide() end
 			else
+				SetSpecCover(icon, false)
 				if frame then
 					frame._suiClassicSpecTexture = nil
 					frame._suiClassicPortraitTexture = nil

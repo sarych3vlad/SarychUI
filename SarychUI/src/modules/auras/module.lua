@@ -27,6 +27,14 @@ local function GetSetting(key, default)
 	return default
 end
 
+-- Both PlayerFrame art swaps call BuffFrame_Update. PetFrame_Update
+-- calls RefreshDebuffs from the same AnimationSystem. Keep these functions
+-- and all native aura bookkeeping under FrameXML ownership in this mode.
+local function NativeSwap()
+    local frame = SarychUI.modules and SarychUI.modules.frame
+    return frame and frame.IsNativePlayerVehicleMode and frame:IsNativePlayerVehicleMode()
+end
+
 local function ModuleDB()
 	return SarychUI.GetModuleProfile and SarychUI:GetModuleProfile(moduleName)
 		or (SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName])
@@ -842,6 +850,50 @@ function module:LayoutSeparatePlayerDebuffs()
 	end
 end
 
+-- Hide only the rendered slot. Never change its ID, timer, environment,
+-- consolidation state or the return value that FrameXML uses for its count.
+local hiddenNative = {}
+function module:UsesNativeAuraRenderer()
+    return NativeSwap() and true or false
+end
+
+function module:AfterNativeAura(prefix, index, filter)
+    if prefix ~= "BuffButton" and prefix ~= "DebuffButton" then return end
+    local button = _G[prefix .. index]
+    if not button then return end
+    hiddenNative[button] = nil
+    local db = ModuleDB()
+    if not (db and db.enabled and db.playerAuraBlacklistEnabled) or self._showBlacklistedAuras then return end
+    local id = select(11, UnitAura(PlayerFrame.unit, index, filter))
+    if id and self:IsPlayerAuraBlocked(id, filter) and button:IsShown() then
+        hiddenNative[button] = {index, filter, id}
+        button:Hide()
+    end
+end
+
+local function RestoreNativeSlots()
+    for button, slot in pairs(hiddenNative) do
+        if select(11, UnitAura(PlayerFrame.unit, slot[1], slot[2])) == slot[3] then button:Show() end
+        hiddenNative[button] = nil
+    end
+end
+
+function module:RefreshPlayerAuraDisplay()
+    if not NativeSwap() then
+        if BuffFrame_Update then pcall(BuffFrame_Update)
+        elseif BuffFrame_UpdateAllBuffAnchors then pcall(BuffFrame_UpdateAllBuffAnchors) end
+        return
+    end
+    RestoreNativeSlots()
+    local db = ModuleDB()
+    if db and db.enabled and db.playerAuraBlacklistEnabled and not self._showBlacklistedAuras then
+        for i=1, BUFF_ACTUAL_DISPLAY or 0 do self:AfterNativeAura("BuffButton", i, "HELPFUL") end
+        for i=1, DEBUFF_ACTUAL_DISPLAY or 0 do self:AfterNativeAura("DebuffButton", i, "HARMFUL") end
+    end
+    self:OnBuffFrameUpdateAllBuffAnchors()
+    for i=1, DEBUFF_ACTUAL_DISPLAY or 0 do self:OnDebuffButtonUpdateAnchors("DebuffButton", i) end
+end
+
 function module:RestoreCombinedPlayerDebuffs(refresh)
 	if not BuffFrame then return end
 	local maxDebuffs = DEBUFF_MAX_DISPLAY or 16
@@ -858,7 +910,9 @@ function module:RestoreCombinedPlayerDebuffs(refresh)
 	end
 
 	if refresh and restored then
-		if BuffFrame_Update then
+		if NativeSwap() then
+            self:RefreshPlayerAuraDisplay()
+        elseif BuffFrame_Update then
 			pcall(BuffFrame_Update)
 		elseif DebuffButton_UpdateAnchors then
 			for index = 1, maxDebuffs do
@@ -1164,9 +1218,9 @@ end
 function module:OnConsolidationCVarUpdate(event, name)
     name = type(name) == "string" and name:lower() or ""
     if name ~= "consolidatebuffs" and name ~= "consolidate_buffs_text" then return end
-    CONSOLIDATE_BUFFS = GetCVar("consolidateBuffs")
+    if not NativeSwap() then CONSOLIDATE_BUFFS = GetCVar("consolidateBuffs") end
     if CONSOLIDATE_BUFFS ~= "1" and self.consolidationExceptionsWindow and self.consolidationExceptionsWindow.listKey == "consolidationExceptions" then self.consolidationExceptionsWindow:Hide() end
-    if BuffFrame_Update then BuffFrame_Update() end
+    self:RefreshPlayerAuraDisplay()
     if SarychUI.NotifySarychUIOptionsChange then SarychUI:NotifySarychUIOptionsChange() end
     if SarychUI.OptionsCore and SarychUI.OptionsCore.ScheduleSmartRefresh then
         SarychUI.OptionsCore:ScheduleSmartRefresh(true)
@@ -1408,10 +1462,14 @@ module.frameAuraRenderers = {TargetFrame_UpdateAuras = RenderFilteredTargetAuras
 end
 
 function module:UpdateFilteredFrameAuras(hook, frame, unit, ...)
+    local post = hook == "RefreshDebuffs"
     local original = self.hooks[hook]
     local owned = frame and (frame == TargetFrame or frame == FocusFrame
         or frame == TargetFrameToT or frame == FocusFrameToT or frame == TargetofTargetFrame or frame == TargetofFocusFrame)
-    if not owned then return original(frame, unit, ...) end
+    if not owned then
+        if not post then return original(frame, unit, ...) end
+        return
+    end
     unit = unit or frame.unit or (frame == FocusFrame and "focus" or "target")
     local db = ModuleDB()
     local enabled = db and db.enabled and db.frameAuraBlacklistEnabled and not self._showBlacklistedAuras
@@ -1420,8 +1478,10 @@ function module:UpdateFilteredFrameAuras(hook, frame, unit, ...)
     self._frameAuraSlots[frame] = slots
     -- Preserve the original update and every pre-existing secure hook.
     local result
-    if hook == "RefreshDebuffs" then result = original(frame, unit, ...)
-    else result = original(frame) end
+    if not post then
+        if hook == "RefreshDebuffs" then result = original(frame, unit, ...)
+        else result = original(frame) end
+    end
     local renderer = self.frameAuraRenderers[hook]
     local environment = getfenv(renderer)
     local function Reader(reader, filter)
@@ -1495,7 +1555,11 @@ end
 
 function module:UpdateLayoutHooks()
 	if AuraButton_Update and not self:IsHooked("AuraButton_Update") then
-		self:RawHook("AuraButton_Update", "UpdateConsolidatedAura", true)
+		if NativeSwap() then
+            self:SecureHook("AuraButton_Update", "AfterNativeAura")
+        else
+            self:RawHook("AuraButton_Update", "UpdateConsolidatedAura", true)
+        end
 	end
 	-- Blizzard clears and rebuilds every aura anchor on each update. Reapply our
 	-- layout immediately after that work so the icons cannot jump back below the
@@ -1504,7 +1568,9 @@ function module:UpdateLayoutHooks()
 		self:RawHook("TargetFrame_UpdateAuras", "UpdateTargetFrameAuras", true)
 	end
 	if RefreshDebuffs and not self:IsHooked("RefreshDebuffs") then
-		self:RawHook("RefreshDebuffs", "UpdateFrameDebuffs", true)
+		-- PartyMemberFrame_UpdateMember calls this before protected pet
+		-- visibility and unit updates, even without the vehicle adapter.
+		self:SecureHook("RefreshDebuffs", "UpdateFrameDebuffs")
 	end
 	if FocusFrame_UpdateAuras and not self:IsHooked("FocusFrame_UpdateAuras") then
 		self:SecureHook("FocusFrame_UpdateAuras", "OnFrameAuraLayoutUpdated")
@@ -1556,11 +1622,7 @@ function module:RefreshAuraLayout()
 	if PlayerBuffGrowthDirection() == "right_to_left" then
 		RestoreTemporaryEnchantGrowth()
 	end
-	if BuffFrame_Update then
-		pcall(BuffFrame_Update)
-	elseif BuffFrame_UpdateAllBuffAnchors then
-		pcall(BuffFrame_UpdateAllBuffAnchors)
-	end
+    module:RefreshPlayerAuraDisplay()
 	if PlayerBuffGrowthDirection() == "left_to_right" then
 		self:LayoutPlayerBuffsLeftToRight()
 	end
@@ -1582,11 +1644,7 @@ local function GetPlayerBuffMoverFrame()
 end
 
 local function RefreshPlayerBuffAnchors()
-	if BuffFrame_Update then
-		pcall(BuffFrame_Update)
-	elseif BuffFrame_UpdateAllBuffAnchors then
-		pcall(BuffFrame_UpdateAllBuffAnchors)
-	end
+    module:RefreshPlayerAuraDisplay()
 end
 
 local function SetPlayerBuffGroupScale(scale)
@@ -1926,6 +1984,7 @@ function module:Enable()
 end
 
 function module:Disable()
+    RestoreNativeSlots()
     -- RefreshDebuffs does not assign IDs itself; restore its template indices
     -- before removing our hooks so subsequent native tooltips stay correct.
     for frame in pairs(self._frameAuraSlots or {}) do
@@ -1970,11 +2029,7 @@ function module:Disable()
 			pcall(TargetFrame_UpdateAuras, FocusFrame)
 		end
 	end
-	if BuffFrame_Update then
-		pcall(BuffFrame_Update)
-	elseif BuffFrame_UpdateAllBuffAnchors then
-		pcall(BuffFrame_UpdateAllBuffAnchors)
-	end
+    if not NativeSwap() then module:RefreshPlayerAuraDisplay() end
 
 	local toolsModule = SarychUI.modules
 	if toolsModule and SarychUI.modules.auras.DisableDispelHighlight then

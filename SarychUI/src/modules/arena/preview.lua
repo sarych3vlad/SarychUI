@@ -312,7 +312,6 @@ local function MakeArenaBase(parent, sample)
 	end
 	AddUnderlay(health, 0)
 	AddUnderlay(mana, 0)
-	AddUnderlay(portrait, 1)
 
 	-- Frame chrome ON TOP (Blizzard ArenaEnemyFrameTexture).
 	local chromeHost = CreateFrame("Frame", nil, row, nil, "arena.preview:7")
@@ -325,6 +324,8 @@ local function MakeArenaBase(parent, sample)
 	chrome:SetTexCoord(0.0, 0.796, 0.0, 0.5)
 	chrome:SetVertexColor(1, 1, 1, 1)
 	row.chrome = chrome
+	local style = SarychUI_InterfaceStyle
+	if style and style.SetClassicBorder then style:SetClassicBorder(chrome, true) end
 	row.chromeHost = chromeHost
 
 	local name = chromeHost:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -870,13 +871,7 @@ function Preview:Create(parent)
 				end
 				local texture = arenaModule and arenaModule.GetArenaSpecIcon
 					and arenaModule:GetArenaSpecIcon(row.class, row.spec)
-				if texture then
-					if SetPortraitToTexture then
-						SetPortraitToTexture(row.specPortrait, texture)
-					else
-						row.specPortrait:SetTexture(texture)
-						row.specPortrait:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-					end
+				if texture and arenaModule:PaintClassicSpecPortrait(row.specPortrait, texture) then
 					row.portrait:SetAlpha(0)
 					row.specPortrait:Show()
 					row.classicSpecLabel:Show()
@@ -1310,6 +1305,8 @@ local function MakeMiniPlate(parent, sample)
     chrome:SetFrameLevel(health:GetFrameLevel() + 1)
     local border = chrome:CreateTexture(nil, "ARTWORK")
     border:SetTexture([[Interface\Tooltips\Nameplate-Border]])
+    local style = SarychUI_InterfaceStyle
+    if style and style.SetClassicBorder then style:SetClassicBorder(border, true) end
     border:SetSize(128, 32)
     border:SetTexCoord(0, 1, 0, 1)
     border:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -10)

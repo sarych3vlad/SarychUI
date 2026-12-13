@@ -2623,6 +2623,8 @@ M["Переключить активный профиль для этого пе
 
 M["ui.move_zone_text_onto_the_minimap_0b2b83a1"] = "Move zone text onto the minimap"
 
+M["ui.camera.max_zoom"] = "Maximum camera distance"
+M["ui.camera.max_zoom_help"] = "Sets the zoom limit when you change the value or load the profile. Turning this off leaves the current camera settings in place."
 M["ui.move_blizzard_windows_a183d3af"] = "Move Blizzard windows"
 
 M["ui.rebind_loot_windows_fa91bfa9"] = "Rebind loot windows"
@@ -6664,6 +6666,7 @@ SarychUI.RegisterUIMap("enUS", {
     ["ui.cc.gcd_timer"] = "Show GCD timer",
     ["ui.cc.gcd_edge"] = "Golden GCD edge",
     ["ui.cc.gcd_edge_desc"] = "Show the golden radial GCD edge on action, pet and stance bars.",
+    ["ui.cc.aura_text_hint"] = "If timers are missing from target or focus auras, lower the minimum scale and icon size under Display conditions.",
     ["ui.cc.gcd_bar_display"] = "Bar display",
     ["ui.attack.gcd"] = "GCD bar",
 
@@ -6867,7 +6870,14 @@ SarychUI.RegisterUIMap("enUS", {
 
 
 
-SarychUI.RegisterUIMap("enUS", { ["ui.group_frames.spacing"] = "Spacing between frames" })
+SarychUI.RegisterUIMap("enUS", {
+    ["ui.group_frames.change_name_size"] = "Change name size",
+    ["ui.group_frames.name_size"] = "Name size",
+    ["ui.group_frames.change_indicator_size"] = "Change indicator text size",
+    ["ui.group_frames.hide_pvp"] = "Hide PvP emblem",
+    ["ui.group_frames.indicator_size"] = "Indicator text size",
+})
+SarychUI.RegisterUIMap("enUS", { ["ui.group_frames.current_value"] = "Current value", ["ui.group_frames.change_spacing"] = "Change spacing between frames", ["ui.group_frames.spacing"] = "Spacing between frames" })
 
 
 
@@ -8250,19 +8260,16 @@ SarychUI.RegisterUIMap("enUS", {
 
 
 SarychUI.RegisterUIMap("enUS", {
-    ["ui.unit_frames.vehicle.label"] = "Standard Blizzard vehicle behavior",
-    ["ui.unit_frames.vehicle.description"] = "Preserves the original player/vehicle swap and Blizzard animation at your chosen position. Requires extended mode and PlayerFrame positioning support in Control. Changing the mode requires a UI reload.",
-    ["ui.unit_frames.vehicle.unavailable"] = "PlayerFrame positioning support in Control was not detected. Enable the separate vehicle option in Control and restart the game completely.",
-    ["ui.unit_frames.vehicle.reload"] = "Changing player frame vehicle behavior requires a UI reload.",
     ["ui.unit_frames.vehicle.pet_note"] = "In Blizzard vehicle mode, the small frame uses its original position and scale relative to the player. Your settings are preserved.",
     ["ui.unit_frames.vehicle.status"] = "Player frame and vehicles",
 })
 
-SarychUI.RegisterUIMap("enUS", { ["ui.unit_frames.vehicle.pending"] = "Vehicle behavior will change after reloading the interface (/reload)." })
 
 SarychUI.RegisterUIMap("enUS", {
     ["ui.unit_frames.vehicle.anchor_conflict"] = "PlayerFrame anchor conflict: disable frame movement in another addon and reload the UI.",
     ["ui.unit_frames.vehicle.frames_pending"] = "Waiting for Blizzard frames to load.",
     ["ui.unit_frames.vehicle.combat_pending"] = "Position change is waiting for combat to end.",
+    ["ui.loot.quick_disenchant"] = "Quick disenchant",
+    ["ui.loot.quick_disenchant_desc"] = "Hold the selected key and click Disenchant on a loot roll to skip confirmation.",
     ["ui.unit_frames.vehicle.invalid_request"] = "Position request rejected: check the coordinate settings.",
 })

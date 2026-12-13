@@ -248,6 +248,11 @@ function SarychUI.NameplatePreview:Create(parent, unitType)
 	return root
 end
 
+local function StylePreviewBorder(border, mode)
+	local style = SarychUI_InterfaceStyle
+	if style and style.SetClassicBorder then style:SetClassicBorder(border, mode == "classic") end
+end
+
 function SarychUI.NameplatePreview:Refresh(root, mode)
     local hi=Module()
     if hi and hi.ClearLegionPreview then hi:ClearLegionPreview(root,root.nameFs) end
@@ -275,6 +280,7 @@ function SarychUI.NameplatePreview:Refresh(root, mode)
 			or "Interface\\Tooltips\\Nameplate-Border")
 		name:SetTextColor(1, .82, 0); level:SetTextColor(1, .82, 0)
 	end
+	StylePreviewBorder(border, mode)
 	if mode == "legion" then Module():StyleLegionPreview(root,bar,name,level,border,root.background) end
 	local mod, distance = Module(), root.distance
 	local profile = ActiveProfile()
@@ -583,6 +589,7 @@ function Preview:Create(parent, noticeText)
 		local mod = Module()
 		local mode = mod and mod.GetAutolosProfileMode and mod:GetAutolosProfileMode() or "classic"
 		local isElvui = mode == "elvui"
+		StylePreviewBorder(border, mode)
 		local fontSize = Num(LiveOr("fontSize", profile.fontSize), 12)
 		local offsetX = Num(LiveOr("offsetX", profile.offsetX), DEFAULT_OFFSET_X)
 		local offsetY = Num(LiveOr("offsetY", profile.offsetY), DEFAULT_OFFSET_Y)
@@ -625,6 +632,7 @@ function Preview:Create(parent, noticeText)
 			sample.frame:ClearAllPoints(); sample.frame:SetPoint("CENTER", stage, "CENTER", 0, 0)
 			if mod and mod.ClearLegionPreview then mod:ClearLegionPreview(sample.frame,sample.name) end
 			sample.frame:SetScale(1)
+			StylePreviewBorder(sample.border, mode)
 			sample.icon:ClearAllPoints()
 			sample.icon:SetScale(1)
 			sample.icon:SetPoint("CENTER", sample.frame, "CENTER", 0, -6)

@@ -82,6 +82,34 @@ blizzMoveBox = {
 							},
 						},
 					},
+        cameraDistanceBox = {
+            type = "group", inline = true, name = "ui.camera.max_zoom",
+            suiHeaderToggleKey = "enableCameraDistance",
+            args = {
+                enableCameraDistance = {
+                    type = "toggle", order = 1, name = "ui.enable_a54eaf37",
+                    desc = "ui.camera.max_zoom_help", get = toggleGetter,
+                    set = function(_, value)
+                        local db = DB(); if not db then return end
+                        db.enableCameraDistance = value and 1 or 0
+                        if value then module:ApplyCameraDistance() end
+                        Refresh()
+                    end,
+                },
+                cameraDistanceLimit = {
+                    type = "range", order = 2, name = "ui.options_eb003ed19c",
+                    desc = "ui.camera.max_zoom_help", width = "full", suiFullRow = true,
+                    min = 0, max = 50, step = 1,
+                    hidden = function() return not isOn("enableCameraDistance") end,
+                    get = function() return module:GetCameraDistance() end,
+                    set = function(_, value)
+                        local db = DB(); if not db then return end
+                        db.cameraDistanceLimit = value
+                        module:ApplyCameraDistance()
+                    end,
+                },
+            },
+        },
 quickActionsBox = {
 						type = "group",
 						name = "ui.quick_actions_29fa2be4",

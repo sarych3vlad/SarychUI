@@ -2414,6 +2414,8 @@ M["Переключить активный профиль для этого пе
 
 M["ui.move_zone_text_onto_the_minimap_0b2b83a1"] = "Mover el texto de la zona al minimapa"
 
+M["ui.camera.max_zoom"] = "Distancia máxima de la cámara"
+M["ui.camera.max_zoom_help"] = "Establece el límite de distancia al cambiar el valor o cargar el perfil. Al desactivarlo se conservan los ajustes actuales de la cámara."
 M["ui.move_blizzard_windows_a183d3af"] = "Mover ventanas Blizzard"
 
 M["ui.rebind_loot_windows_fa91bfa9"] = "Volver a vincular ventanas de botín"
@@ -6487,6 +6489,7 @@ SarychUI.RegisterUIMap("esES", {
     ["ui.cc.gcd_timer"] = "Mostrar temporizador del GCD",
     ["ui.cc.gcd_edge"] = "Borde dorado del GCD",
     ["ui.cc.gcd_edge_desc"] = "Mostrar el borde radial dorado del GCD en las barras de acción, mascota y posturas.",
+    ["ui.cc.aura_text_hint"] = "Si no ves los temporizadores en las auras del objetivo o del foco, reduce la escala mínima y el tamaño mínimo del icono en Condiciones de visualización.",
     ["ui.cc.gcd_bar_display"] = "Visualización de la barra",
     ["ui.attack.gcd"] = "Barra de reutilización global",
 
@@ -6680,7 +6683,14 @@ SarychUI.RegisterUIMap("esES", {
 
 
 
-SarychUI.RegisterUIMap("esES", { ["ui.group_frames.spacing"] = "Separación entre marcos" })
+SarychUI.RegisterUIMap("esES", {
+    ["ui.group_frames.change_name_size"] = "Cambiar el tamaño del nombre",
+    ["ui.group_frames.name_size"] = "Tamaño del nombre",
+    ["ui.group_frames.change_indicator_size"] = "Cambiar el tamaño del texto de los indicadores",
+    ["ui.group_frames.hide_pvp"] = "Ocultar el emblema JcJ",
+    ["ui.group_frames.indicator_size"] = "Tamaño del texto de los indicadores",
+})
+SarychUI.RegisterUIMap("esES", { ["ui.group_frames.current_value"] = "Valor actual", ["ui.group_frames.change_spacing"] = "Cambiar la separación entre marcos", ["ui.group_frames.spacing"] = "Separación entre marcos" })
 
 
 
@@ -7917,19 +7927,16 @@ SarychUI.RegisterUIMap("esES", {
 
 
 SarychUI.RegisterUIMap("esES", {
-    ["ui.unit_frames.vehicle.label"] = "Comportamiento de vehículos de Blizzard",
-    ["ui.unit_frames.vehicle.description"] = "Conserva el cambio original entre jugador y vehículo y la animación de Blizzard en la posición elegida. Requiere el modo ampliado y el posicionamiento de PlayerFrame en Control. Cambiar el modo requiere recargar la interfaz.",
-    ["ui.unit_frames.vehicle.unavailable"] = "No se detectó el posicionamiento de PlayerFrame en Control. Activa la opción de vehículos en Control y reinicia el juego por completo.",
-    ["ui.unit_frames.vehicle.reload"] = "Cambiar el comportamiento del marco del jugador en vehículos requiere recargar la interfaz.",
     ["ui.unit_frames.vehicle.pet_note"] = "En el modo de vehículos de Blizzard, el marco pequeño usa su posición y escala originales respecto al jugador. Tus ajustes se conservan.",
     ["ui.unit_frames.vehicle.status"] = "Marco del jugador y vehículos",
 })
 
-SarychUI.RegisterUIMap("esES", { ["ui.unit_frames.vehicle.pending"] = "El comportamiento de los vehículos cambiará al recargar la interfaz (/reload)." })
 
 SarychUI.RegisterUIMap("esES", {
     ["ui.unit_frames.vehicle.anchor_conflict"] = "Conflicto de anclaje de PlayerFrame: desactiva el movimiento del marco en otro addon y recarga la interfaz.",
     ["ui.unit_frames.vehicle.frames_pending"] = "Esperando a que se carguen los marcos de Blizzard.",
     ["ui.unit_frames.vehicle.combat_pending"] = "El cambio de posición espera a que termine el combate.",
+    ["ui.loot.quick_disenchant"] = "Desencantamiento rápido",
+    ["ui.loot.quick_disenchant_desc"] = "Mantén pulsada la tecla seleccionada y haz clic en Desencantar en una tirada de botín para omitir la confirmación.",
     ["ui.unit_frames.vehicle.invalid_request"] = "Solicitud de posición rechazada: comprueba las coordenadas.",
 })

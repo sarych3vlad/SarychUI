@@ -46,7 +46,7 @@ local PORTRAIT_SLOTS = {
 local MODEL_ONLY_SLOTS = {
 	{ unit = "targettarget", textureName = "TargetFrameToTPortrait", frameName = "TargetFrameToT" },
 	{ unit = "focustarget", textureName = "FocusFrameToTPortrait", frameName = "FocusFrameToT" },
-	{ unit = "pet", textureName = "PetPortrait", frameName = "PetFrame" },
+	{ unit = "pet", textureName = "PetPortrait", frameName = "PetFrame", badgePoint = "BOTTOMRIGHT" },
 }
 for i = 1, 4 do
 	MODEL_ONLY_SLOTS[#MODEL_ONLY_SLOTS + 1] = {
@@ -70,6 +70,21 @@ local function NormalizePortraitUnit(unit)
 	-- slot and explicit refreshes use "focustarget". Keep the secure frame's
 	-- unit untouched and resolve both spellings to the same portrait slot.
 	return unit == "focus-target" and "focustarget" or unit
+end
+
+-- FrameXML swaps unit tokens, not the textures, models or badge parents.
+local function DisplayUnit(slot)
+	if slot.unit == "player" and PlayerFrame and PlayerFrame.unit == "vehicle" then return "vehicle" end
+	if slot.unit == "pet" and PetFrame and PetFrame.unit == "player" then return "player" end
+	return slot.unit
+end
+
+local function FrameSlot(frame)
+	if not frame then return end
+	if frame == PlayerFrame then return SLOT_BY_UNIT.player end
+	if frame == PetFrame then return SLOT_BY_UNIT.pet end
+	local slot = SLOT_BY_UNIT[NormalizePortraitUnit(frame.unit)]
+	if slot and frame == _G[slot.frameName] then return slot end
 end
 
 local STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG", "FULLSCREEN", "FULLSCREEN_DIALOG", "TOOLTIP" }
@@ -397,11 +412,10 @@ end
 --------------------------------------------------------------------
 -- Portrait painting
 --------------------------------------------------------------------
-local function ApplyClassIconToPortrait(portrait, unit)
+local function ApplyClassIconToPortrait(slot, portrait, unit)
 	if not portrait or not ShouldApplyClassIcon(unit) then
 		return false
 	end
-	local slot = SLOT_BY_UNIT[unit]
 	local style = GetStyle()
 	portrait:SetAlpha(1)
 	portrait:Show()
@@ -428,14 +442,16 @@ local function ApplyClassIconToPortrait(portrait, unit)
 end
 
 local function RestoreDefaultPortrait(slot)
+	slot.iconActive = nil
 	local tex = _G[slot.textureName]
 	HideModel(slot)
 	if tex then
 		tex:SetTexCoord(0, 1, 0, 1)
 		tex:SetAlpha(1)
 		tex:Show()
-		if UnitExists(slot.unit) then
-			SetPortraitTexture(tex, slot.unit)
+		local unit = DisplayUnit(slot)
+		if UnitExists(unit) then
+			SetPortraitTexture(tex, unit)
 		end
 	end
 	HideBadge(slot)
@@ -448,7 +464,7 @@ local function TryApplyClassIcon(slot, portrait, unit)
 		return false
 	end
 	ReleaseModel(slot, portrait)
-	if ApplyClassIconToPortrait(portrait, unit) then
+	if ApplyClassIconToPortrait(slot, portrait, unit) then
 		return true
 	end
 	-- Class data not ready yet after /reload - keep face portrait.
@@ -472,23 +488,24 @@ local function OnUnitFramePortraitUpdate(self)
 	end
 	-- UnitFramePortrait_Update is shared with protected BossNTargetFrame.
 	-- Only touch the explicitly registered portrait frames, including ToT / FoT.
-	local unit = NormalizePortraitUnit(self.unit)
-	local slot = SLOT_BY_UNIT[unit]
-	if not slot or self ~= _G[slot.frameName] then
+	local slot = FrameSlot(self)
+	if not slot then
 		return
 	end
+	local unit = DisplayUnit(slot)
 	local portrait = self.portrait or _G[slot.textureName]
 	if not portrait then
 		return
 	end
 
 	-- Class / spec icons first: they must sit above (and replace) the 3D portrait.
-	if TryApplyClassIcon(slot, portrait, unit) then
+	slot.iconActive = TryApplyClassIcon(slot, portrait, unit)
+	if slot.iconActive then
 		return
 	end
 
 	-- 3D portraits for everyone else in sight, NPCs included.
-	if Is3DEnabled() and UnitExists(unit) and UnitIsVisible(unit) and ShowModel(slot, unit) then
+	if unit ~= "vehicle" and Is3DEnabled() and UnitExists(unit) and UnitIsVisible(unit) and ShowModel(slot, unit) then
 		HideBadge(slot)
 		return
 	end
@@ -525,7 +542,9 @@ local function EnsurePortraitHook()
 	end)
 	local function Queue(slot)
 		if applying or not slot then return end
-		if not Is3DEnabled() and not ShouldApplyClassIcon(slot.unit) then return end
+		local unit = DisplayUnit(slot)
+		if not (Is3DEnabled() or slot.iconActive or slot.modelActive or ShouldApplyClassIcon(unit)
+			or (unit == "vehicle" and IsClassIconPortraitsEnabled())) then return end
 		pending[slot] = true
 		driver:Show()
 	end
@@ -543,8 +562,7 @@ local function EnsurePortraitHook()
 	end)
 	if type(UnitFramePortrait_Update) == "function" then
 		hooksecurefunc("UnitFramePortrait_Update", function(frame)
-			local slot = frame and SLOT_BY_UNIT[NormalizePortraitUnit(frame.unit)]
-			if slot and frame == _G[slot.frameName] then Queue(slot) end
+			Queue(FrameSlot(frame))
 		end)
 	end
 end
@@ -556,7 +574,7 @@ local function ApplySlotPortrait(slot)
 	if frame then
 		OnUnitFramePortraitUpdate(frame)
 	end
-	if slot.modelActive or (tex and ShouldApplyClassIcon(slot.unit)) then
+	if slot.modelActive or (tex and ShouldApplyClassIcon(DisplayUnit(slot))) then
 		return
 	end
 	if not Is3DEnabled() and not IsClassIconPortraitsEnabled() then
@@ -580,10 +598,10 @@ local function RefreshAllPortraits()
 	for _, slot in ipairs(MODEL_ONLY_SLOTS) do
 		local frame = _G[slot.frameName]
 		if frame then
-			if use3D then
+			if use3D or (DisplayUnit(slot) == "player" and IsClassIconPortraitsEnabled()) then
 				OnUnitFramePortraitUpdate(frame)
 			else
-				if slot.modelActive then
+				if slot.modelActive or slot.iconActive then
 					RestoreDefaultPortrait(slot)
 				end
 				RefreshUnitFramePortrait(frame)
@@ -601,7 +619,7 @@ function module:UpdateClassIconPortraits(force, onlyUnit)
 			local list = lists[n]
 			for i = 1, #list do
 				local slot = list[i]
-				if slot.unit == onlyUnit then
+				if DisplayUnit(slot) == onlyUnit then
 					if force then
 						slot.modelGuid = nil
 					end
@@ -673,7 +691,7 @@ function module:Disable3DPortraits()
 		RefreshUnitFramePortrait(_G[slot.frameName])
 	end
 	for _, slot in ipairs(MODEL_ONLY_SLOTS) do
-		if slot.modelActive then
+		if slot.modelActive or slot.iconActive then
 			RestoreDefaultPortrait(slot)
 		end
 	end
@@ -698,9 +716,11 @@ modelEvents:RegisterEvent("UNIT_PORTRAIT_UPDATE")
 modelEvents:SetScript("OnEvent", function(_, _, unit)
 	unit = NormalizePortraitUnit(unit)
 	local slot = unit and SLOT_BY_UNIT[unit]
+	if unit == "vehicle" and DisplayUnit(SLOT_BY_UNIT.player) == unit then slot = SLOT_BY_UNIT.player
+	elseif unit == "player" and DisplayUnit(SLOT_BY_UNIT.pet) == unit then slot = SLOT_BY_UNIT.pet end
 	local function RefreshSlot(current)
 		local frame = _G[current.frameName]
-		if not frame or not (Is3DEnabled() or ShouldApplyClassIcon(current.unit) or current.modelActive) then return end
+		if not frame or not (Is3DEnabled() or ShouldApplyClassIcon(DisplayUnit(current)) or current.modelActive or current.iconActive) then return end
 		current.modelGuid = nil
 		OnUnitFramePortraitUpdate(frame)
 	end
@@ -710,7 +730,7 @@ modelEvents:SetScript("OnEvent", function(_, _, unit)
 		-- The same visible unit may arrive under a party/raid token. Keep this
 		-- reconciliation in the portrait owner instead of a second module handler.
 		for _, current in pairs(SLOT_BY_UNIT) do
-			if UnitIsUnit(unit, current.unit) then RefreshSlot(current) end
+			if UnitIsUnit(unit, DisplayUnit(current)) then RefreshSlot(current) end
 		end
 	end
 end)

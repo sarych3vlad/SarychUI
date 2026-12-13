@@ -19,6 +19,7 @@ end
 
 local function LayoutPreviewIcon(icon, button)
 	local style = SarychUI_InterfaceStyle
+	if style and style.StylePreviewBackground then style:StylePreviewBackground(button) end
 	if style and style.enabled and style:GetCropIcons() then
 		SarychUI.Frameworks.ApplyButtonIconCrop(icon, button)
 	else
@@ -256,7 +257,7 @@ local function MakeColorPreviewButton(parent, index)
 	local btn = CreateFrame("Frame", nil, parent, nil, "action_bars.preview:2")
 	btn:SetSize(44, 44)
 
-	local slot = btn:CreateTexture(nil, "BACKGROUND")
+	local slot = btn:CreateTexture(nil, "OVERLAY")
 	slot:SetTexture("Interface\\Buttons\\UI-Quickslot2")
 	slot:SetSize(64, 64)
 	slot:SetPoint("CENTER", btn, "CENTER", 0, 0)
@@ -1449,11 +1450,12 @@ function TransparencyPreview:Create(parent)
 		local newTextures = style and style.enabled and style:GetTextureMode() == "black"
 		local rimPath = newTextures and style.normalTexture or "Interface\\Buttons\\UI-Quickslot2"
 		local function SetRim(rim, classicSize, isBag)
-			rim:SetTexture(isBag and "Interface\\Buttons\\UI-Quickslot2" or rimPath)
-			rim:SetSize(classicSize, classicSize)
+			rim:SetTexture(rimPath)
+			local size = isBag and newTextures and bagSize or classicSize
+			rim:SetSize(size, size)
 			if style and style.enabled then
 				local r, g, b, a = style.GetColor()
-				if not isBag and newTextures then
+				if newTextures then
 					rim:SetVertexColor(style:GetBorderColor())
 				else
 					rim:SetVertexColor(r, g, b, a)
@@ -1510,6 +1512,7 @@ function TransparencyPreview:Create(parent)
 					style and style.enabled and style:GetCropIcons(), btn)
 			end
 			if btn._rim then
+				if style and style.StylePreviewBackground then style:StylePreviewBackground(btn) end
 				SetRim(btn._rim, bagSize + 14, true)
 			end
 		end

@@ -3,10 +3,88 @@ local F = SarychUI.ActionBars
 F.storedButtons = setmetatable({}, {__mode="k"})
 F.storedGridRequests = 0
 
+-- Restricted handlers cannot query spell/companion/equipment APIs in Wrath.
+-- One shared protected catalogue is refreshed outside combat by CreatedPanels.
+function F:RefreshStoredActionCatalog()
+    if InCombatLockdown() then return end
+    local catalog = self.storedActionCatalog
+    if not catalog then
+        catalog = CreateFrame("Frame", nil, nil, "SecureFrameTemplate")
+        self.storedActionCatalog = catalog
+    end
+    for key in pairs(self.storedCatalogKeys or {}) do catalog:SetAttribute(key, nil) end
+    self.storedCatalogKeys = {}
+    local function Put(key, value)
+        catalog:SetAttribute(key, value); self.storedCatalogKeys[key] = true
+    end
+    for tab = 1, GetNumSpellTabs() do
+        local _, _, offset, count = GetSpellTabInfo(tab)
+        for index = offset + 1, offset + count do
+            local link = GetSpellLink(index, "spell")
+            local id = link and tonumber(link:match("spell:(%d+)"))
+            if id then Put("spell-" .. index, id) end
+        end
+    end
+    for _, kind in ipairs({"MOUNT", "CRITTER"}) do
+        for index = 1, GetNumCompanions(kind) do
+            local _, _, spell = GetCompanionInfo(kind, index)
+            if spell then Put(kind .. "-" .. index, spell) end
+        end
+    end
+    for index = 1, GetNumEquipmentSets() do
+        local name = GetEquipmentSetInfo(index)
+        if name then Put("equipmentset-" .. name, index) end
+    end
+end
+
+local RECEIVE_STORED_ACTION = [[
+    local kind, value, detail, spellID = ...
+    if not kind or not self:GetAttribute("stored-enabled") then return end
+    local catalog = self:GetFrameRef("stored-catalog")
+    local actionType, spell, item, macro, macrotext
+    local pickupKind, pickupValue, pickupDetail = kind, value, detail
+    if kind == "spell" then
+        spell = tonumber(spellID) or (detail == "spell" and catalog:GetAttribute("spell-" .. value))
+        if not spell then return end
+        actionType = "spell"
+    elseif kind == "item" and tonumber(value) then
+        actionType, item = "item", "item:" .. value
+        pickupDetail = nil
+    elseif kind == "macro" and tonumber(value) then
+        actionType, macro = "macro", value
+        pickupDetail = nil
+    elseif kind == "companion" and (detail == "MOUNT" or detail == "CRITTER") then
+        spell = catalog:GetAttribute(detail .. "-" .. value)
+        if not spell then return end
+        actionType = "spell"
+        pickupValue, pickupDetail = detail, value
+    elseif kind == "equipmentset" and type(value) == "string" and not value:find("[\r\n]") then
+        pickupValue = catalog:GetAttribute("equipmentset-" .. value)
+        if not pickupValue then return end
+        actionType, macrotext, pickupDetail = "macro", "/equipset " .. value, nil
+    else return end
+    local oldKind = self:GetAttribute("stored-pickup-kind")
+    local oldValue = self:GetAttribute("stored-pickup-value")
+    local oldDetail = self:GetAttribute("stored-pickup-detail")
+    self:SetAttribute("type", nil)
+    self:SetAttribute("spell", spell)
+    self:SetAttribute("item", item)
+    self:SetAttribute("macro", macro)
+    self:SetAttribute("macrotext", macrotext)
+    self:SetAttribute("stored-pickup-kind", pickupKind)
+    self:SetAttribute("stored-pickup-value", pickupValue)
+    self:SetAttribute("stored-pickup-detail", pickupDetail)
+    self:SetAttribute("type", actionType)
+    -- Read/save the cursor before PickupAny clears it. No protected writes here.
+    control:CallMethod("StoredActionReceived")
+    if oldValue then return "clear", oldKind, oldValue, oldDetail end
+    return "clear"
+]]
+
 function F:UpdateStoredButtonVisibility(button)
     -- Like native action buttons, reveal empty destinations while dragging.
-    -- Protected visibility changes requested during combat wait until it ends.
-    if InCombatLockdown() then return end
+    -- In combat keep the protected frame intact, but mask its visuals when
+    -- empty. The holder separately owns the user's panel fade/opacity.
     local state = self.storedButtons[button]
     if not state then return end
     local module = SarychUI.modules and SarychUI.modules.mainmenubar
@@ -19,6 +97,10 @@ function F:UpdateStoredButtonVisibility(button)
     local show = state.enabled and (state.get() ~= nil or GetCVar("alwaysShowActionBars") == "1"
         or self.storedGridRequests > 0 or dragging or editing or binding
         or (self.IsSpellBookGridShown and self:IsSpellBookGridShown()))
+    local combat = InCombatLockdown()
+    local alpha = combat and not show and 0 or 1
+    if button:GetAlpha() ~= alpha then button:SetAlpha(alpha) end
+    if combat then return end
     if show then
         if not button:IsShown() then button:Show() end
     elseif button:IsShown() then button:Hide() end
@@ -164,6 +246,23 @@ function F:ApplyStoredAction(button)
     if InCombatLockdown() then return false end
     local state = self.storedButtons[button]
     local action = state.enabled and state.get() or nil
+    button:SetAttribute("stored-enabled", state.enabled and true or false)
+    local pickupKind, pickupValue, pickupDetail
+    if action then
+        pickupKind = action.kind
+        if action.companion then
+            pickupKind, pickupValue, pickupDetail = "companion", action.companionType, action.companion
+        elseif action.kind == "spell" then pickupValue = action.spell or SpellQuery(action.id)
+        elseif action.kind == "macro" then pickupValue = MacroIndex(action)
+        elseif action.kind == "item" then pickupValue = action.id
+        elseif action.kind == "equipmentset" and type(action.id) == "string" then
+            -- SecureHandlers.PickupAny uses a set index, not its saved name.
+            pickupValue = self.storedActionCatalog:GetAttribute("equipmentset-" .. action.id)
+        end
+    end
+    button:SetAttribute("stored-pickup-kind", pickupKind)
+    button:SetAttribute("stored-pickup-value", pickupValue)
+    button:SetAttribute("stored-pickup-detail", pickupDetail)
     for _, field in ipairs({"type", "spell", "item", "macro", "macrotext"}) do button:SetAttribute(field, nil) end
     if action then
         if action.kind == "spell" then
@@ -256,6 +355,21 @@ function F:CreateStoredButton(name, parent, get, set)
         return true
     end
     button:SetScript("OnReceiveDrag", Receive)
+    if not self.storedActionCatalog then self:RefreshStoredActionCatalog() end
+    SecureHandlerSetFrameRef(button, "stored-catalog", self.storedActionCatalog)
+    button:SetAttribute("_stored-receive", RECEIVE_STORED_ACTION)
+    function button:StoredActionReceived()
+        local action = F:ReadCursorAction()
+        if action then state.set(action); F:UpdateStoredButton(self) end
+    end
+    SecureHandlerWrapScript(button, "OnReceiveDrag", button, [[
+        local detail, spellID = ...
+        return control:RunAttribute("_stored-receive", kind, value, detail, spellID)
+    ]])
+    -- SetScript from addon code does not establish a secure execution context,
+    -- even when the assigned function comes from Blizzard's FrameXML.
+    -- Combat placement uses the wrapped OnReceiveDrag above. Ordinary cursor
+    -- clicks retain their out-of-combat path and never invoke restricted code.
     button:SetScript("PreClick", function()
         if not InCombatLockdown() and GetCursorInfo() then
             Receive()
@@ -264,7 +378,10 @@ function F:CreateStoredButton(name, parent, get, set)
         end
     end)
     button:SetScript("PostClick", function()
-        if state.restoreClick then state.restoreClick=nil; F:ApplyStoredAction(button) end
+        if state.restoreClick then
+            state.restoreClick = nil
+            F:ApplyStoredAction(button)
+        end
     end)
     button:SetScript("OnDragStart", function()
         if InCombatLockdown() or not state.enabled or GetCursorInfo() then return end
@@ -276,6 +393,31 @@ function F:CreateStoredButton(name, parent, get, set)
         -- unlearned spells cannot be placed on the native cursor anymore.
         state.set(nil); F:ApplyStoredAction(button); F:UpdateStoredButton(button)
     end)
+    -- Wrath's secure drag dispatcher performs PickupAny after this snippet.
+    -- Keep ordinary/unlocked dragging in the existing handler; modified drag
+    -- can also clear the protected action during combat, without addon writes.
+    function button:StoredActionDragged()
+        state.set(nil)
+        F:UpdateStoredButton(self)
+    end
+    SecureHandlerWrapScript(button, "OnDragStart", button, [[
+        if kind or not IsModifiedClick("PICKUPACTION") then return end
+        local pickupKind = self:GetAttribute("stored-pickup-kind")
+        local value = self:GetAttribute("stored-pickup-value")
+        local detail = self:GetAttribute("stored-pickup-detail")
+        if not pickupKind then return false end
+        self:SetAttribute("type", nil)
+        self:SetAttribute("spell", nil)
+        self:SetAttribute("item", nil)
+        self:SetAttribute("macro", nil)
+        self:SetAttribute("macrotext", nil)
+        self:SetAttribute("stored-pickup-kind", nil)
+        self:SetAttribute("stored-pickup-value", nil)
+        self:SetAttribute("stored-pickup-detail", nil)
+        control:CallMethod("StoredActionDragged")
+        if value then return pickupKind, value, detail end
+        return false
+    ]])
     button:SetScript("OnEnter", function()
         local action = state.enabled and state.get()
         if not action then GameTooltip:Hide(); return end

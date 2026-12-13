@@ -85,7 +85,7 @@ function Range:IsInRange(unit, options)
         end
         -- Gladdy only falls back to interaction when no spell is configured.
         -- An unavailable configured spell must not silently become a 28-yard check.
-        if spellID then return SpellInRange(spellID, unit) == true end
+        if spellID then return SpellInRange(spellID, unit) end
         return InRangeResult(CheckInteractDistance(unit, 4))
     end
 
@@ -125,7 +125,10 @@ function Range:Update(frame)
             outside = true
         else
             local unit = type(entry.unit) == "function" and entry.unit(frame) or entry.unit
-            outside = self:IsInRange(unit, options) == false
+            local inRange = self:IsInRange(unit, options)
+            -- Dim unknown enemy range, but leave empty arena preview slots alone.
+            outside = inRange == false or (inRange == nil and options.enemy == true
+                and unit and UnitExists(unit)) or false
         end
     end
     local target = options.wholeFrame and frame or bar

@@ -149,6 +149,8 @@ function module:GetOptions()
         name = L and (L["Cooldown Text"] or SarychUI:T("ui.options_3911356ba6")) or SarychUI:T("ui.options_3911356ba6"),
         desc = L and (L["CooldownText_Description"] or SarychUI:T("ui.options_7b235925d8")) or SarychUI:T("ui.options_7b235925d8"),
         suiBodyDisabled = function() return not isEnabled() end,
+        suiDetailFooter = "ui.cc.aura_text_hint",
+        suiDetailFooterAction = { name = "ui.common.go_to", tab = "general", group = "conditionsBox" },
         childGroups = "tab",
         args = {
             enabled = {
@@ -334,7 +336,7 @@ function module:GetOptions()
 
                     conditionsBox = {
                         type = "group",
-                        name = L and (L["Display_Conditions_Settings"] or SarychUI:T("ui.options_3acfc67231")) or SarychUI:T("ui.options_3acfc67231"),
+                        name = "ui.unit_frames.display_conditions",
                         order = 20,
                         inline = true,
                         suiTwoCol = true,

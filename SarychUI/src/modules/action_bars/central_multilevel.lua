@@ -639,6 +639,14 @@ function style:Enable()
         "ShapeshiftBarFrame",
         "ExhaustionTick", "ExhaustionLevelFillBar", "MainMenuBarExpText",
         "ReputationWatchBarText" }) do Save(_G[name]) end
+    -- Both stock containers span the original 1024-wide strip. Keep the
+    -- native button parents visible, but let empty space pass mouse input.
+    -- Only snapshot mouse input on MainMenuBar: Blizzard owns its geometry.
+    self.restoreMainMouse = MainMenuBar and MainMenuBar.IsMouseEnabled and MainMenuBar:IsMouseEnabled()
+    if self.restoreMainMouse then SetBarMouseEnabled(MainMenuBar, false) end
+    if MainMenuBarArtFrame and MainMenuBarArtFrame.IsMouseEnabled and MainMenuBarArtFrame:IsMouseEnabled() then
+        SetBarMouseEnabled(MainMenuBarArtFrame, false)
+    end
     self:Layout()
     self.runtime:Start()
     self:RefreshVehicleHotkeys()
@@ -670,6 +678,10 @@ function style:Disable()
     if self.rep then self.rep:Hide() end
     self:RestorePageArrowArt()
     Restore()
+    if self.restoreMainMouse then
+        SetBarMouseEnabled(MainMenuBar, true)
+        self.restoreMainMouse = nil
+    end
     if self.stanceArtTextures then
         for _, name in ipairs(STANCE_ART) do
             local texture = _G[name]

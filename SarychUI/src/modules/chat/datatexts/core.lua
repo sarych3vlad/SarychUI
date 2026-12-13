@@ -263,7 +263,19 @@ function DT:SetupTooltip(provider)
         hooksecurefunc(self.tooltip, "AddDoubleLine", StyleAddedLine)
     end
     self.tooltip:Hide()
-    self.tooltip:SetOwner(self.hoveredSlot, "ANCHOR_TOPLEFT")
+    -- Match the text and inline icon alignment. Relative points follow a
+    -- live chat resize even when the tooltip is wider than its slot.
+    local slot = self.hoveredSlot
+    self.tooltip:SetOwner(slot, "ANCHOR_NONE")
+    self.tooltip:ClearAllPoints()
+    self.tooltip:SetClampedToScreen(true)
+    if slot.justify == "RIGHT" then
+        self.tooltip:SetPoint("BOTTOMRIGHT", slot, "TOPRIGHT", -2, 4)
+    elseif slot.justify == "CENTER" then
+        self.tooltip:SetPoint("BOTTOM", slot, "TOP", 0, 4)
+    else
+        self.tooltip:SetPoint("BOTTOMLEFT", slot, "TOPLEFT", 2, 4)
+    end
     self.tooltip:ClearLines()
     self:ApplyTooltipStyle()
     return true

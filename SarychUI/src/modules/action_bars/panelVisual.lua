@@ -959,6 +959,25 @@ local function ApplyMaxLevelBarSettings()
 end
 
 -- Apply button border alpha
+-- FrameXML changes the named rim on grid and usability updates. Only
+-- revisit the affected slot, leaving Blizzard's usability RGB intact.
+local function AfterActionRimUpdate(button)
+    if not button or not button.GetName or not GetSetting('buttonBorderAlphaEnabled', false) then return end
+    local style = _G.SarychUI_InterfaceStyle
+    if not (style and style.enabled) and not GetSetting('enabled', false) then return end
+    local name = button:GetName()
+    local rim = name and _G[name .. "NormalTexture"]
+    if not rim then return end
+    local alpha = SarychUI.Frameworks.ButtonBorderAlpha(true, GetSetting('buttonBorderAlpha', 0.4))
+    if math.abs(rim:GetAlpha() - alpha) >= 0.00001 then rim:SetAlpha(alpha) end
+end
+
+if hooksecurefunc then
+    for _, name in ipairs({ "ActionButton_ShowGrid", "ActionButton_UpdateUsable" }) do
+        if _G[name] then hooksecurefunc(name, AfterActionRimUpdate) end
+    end
+end
+
 local function ApplyButtonBorderAlpha()
     local borderAlpha = SarychUI.Frameworks.ButtonBorderAlpha(
         GetSetting('buttonBorderAlphaEnabled', false), GetSetting('buttonBorderAlpha', 0.4))

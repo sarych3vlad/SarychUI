@@ -350,9 +350,13 @@ function Panels:ApplyPosition(entry)
     local cfg=self:Config(entry.number)
     local drag=SUI.DragMode and SUI.DragMode:GetFrameData(entry.id)
     if drag and drag.isMoving then return end
-    local setPoint=drag and drag.originalSetPoint or entry.holder.SetPoint
-    entry.holder:ClearAllPoints()
-    setPoint(entry.holder,cfg.point or "CENTER",UIParent,cfg.relativePoint or "CENTER",cfg.x or 0,cfg.y or 0)
+    if drag and drag.frame == entry.holder and drag.ApplyAnchor then
+        drag:ApplyAnchor(cfg.point or "CENTER", cfg.relativePoint or "CENTER", cfg.x or 0, cfg.y or 0, UIParent)
+    else
+        local setPoint=drag and drag.originalSetPoint or entry.holder.SetPoint
+        entry.holder:ClearAllPoints()
+        setPoint(entry.holder,cfg.point or "CENTER",UIParent,cfg.relativePoint or "CENTER",cfg.x or 0,cfg.y or 0)
+    end
 end
 
 function Panels:ResolveDocks()
@@ -389,9 +393,13 @@ function Panels:ResolveDocks()
                 elseif link.side=="below" then y,anchor=own:GetTop()-b+gap,"BOTTOM"
                 elseif link.side=="left" then x,anchor=own:GetRight()-l+gap,"LEFT"
                 else x,anchor=own:GetLeft()-l-gap,"RIGHT" end
-                local setPoint=drag and drag.originalSetPoint or entry.holder.SetPoint
-                entry.holder:ClearAllPoints()
-                setPoint(entry.holder,"BOTTOMLEFT",button,anchor,-x,-y)
+                if drag and drag.frame == entry.holder and drag.ApplyAnchor then
+                    drag:ApplyAnchor("BOTTOMLEFT", anchor, -x, -y, button)
+                else
+                    local setPoint=drag and drag.originalSetPoint or entry.holder.SetPoint
+                    entry.holder:ClearAllPoints()
+                    setPoint(entry.holder,"BOTTOMLEFT",button,anchor,-x,-y)
+                end
                 -- Save an absolute fallback for another bar type or a removed target.
                 local cx,cy=entry.holder:GetCenter()
                 cfg.point,cfg.relativePoint,cfg.x,cfg.y="CENTER","BOTTOMLEFT",cx,cy
@@ -504,6 +512,7 @@ function Panels:Refresh()
         if SUI.BindingMode and SUI.BindingMode.RefreshCreatedBindingRows then SUI.BindingMode:RefreshCreatedBindingRows() end
         return
     end
+    F:RefreshStoredActionCatalog()
     self.activeTalentGroup = (GetActiveTalentGroup and GetActiveTalentGroup()) or 1
     self.activeCharacterKey = SUI:GetCharacterProfileName()
     if not self.activeCharacterKey then self:RequestLayout(); return end
@@ -587,13 +596,13 @@ for _,event in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_REGEN_ENABLED","SPELLS_CH
     "ACTIVE_TALENT_GROUP_CHANGED","PLAYER_TALENT_UPDATE",
     "UPDATE_BINDINGS","BAG_UPDATE","SPELL_UPDATE_COOLDOWN","ACTIONBAR_UPDATE_COOLDOWN",
     "PLAYER_EQUIPMENT_CHANGED","PLAYER_TARGET_CHANGED","UPDATE_SHAPESHIFT_FORM",
-    "CVAR_UPDATE","ACTIONBAR_SHOWGRID","ACTIONBAR_HIDEGRID"}) do driver:RegisterEvent(event) end
+    "CVAR_UPDATE","ACTIONBAR_SHOWGRID","ACTIONBAR_HIDEGRID","COMPANION_UPDATE","EQUIPMENT_SETS_CHANGED"}) do driver:RegisterEvent(event) end
 driver:SetScript("OnEvent",function(_,event)
     if event=="ACTIONBAR_SHOWGRID" then F.storedGridRequests=F.storedGridRequests+1
     elseif event=="ACTIONBAR_HIDEGRID" then F.storedGridRequests=math.max(0,F.storedGridRequests-1) end
     if event=="CVAR_UPDATE" or event=="ACTIONBAR_SHOWGRID" or event=="ACTIONBAR_HIDEGRID"
         or event=="PLAYER_REGEN_ENABLED" then Panels:UpdateSlotVisibility() end
-    if event=="SPELLS_CHANGED" then Panels.spellActionsPending=true end
+    if event=="SPELLS_CHANGED" or event=="COMPANION_UPDATE" or event=="EQUIPMENT_SETS_CHANGED" then Panels.spellActionsPending=true end
     if event=="PLAYER_REGEN_ENABLED" or event=="PLAYER_ENTERING_WORLD" or event=="UPDATE_MACROS"
         or event=="ACTIVE_TALENT_GROUP_CHANGED"
         or event=="PLAYER_TALENT_UPDATE" then Panels:RequestLayout() end
@@ -604,7 +613,7 @@ driver:SetScript("OnUpdate",function(_,elapsed)
     if not Panels.active then return end
     -- New ranks affect action payloads, not panel geometry, movers or bindings.
     local refreshActions=Panels.spellActionsPending and not InCombatLockdown()
-    if refreshActions then Panels.spellActionsPending=nil end
+    if refreshActions then Panels.spellActionsPending=nil; F:RefreshStoredActionCatalog() end
     local free=module.FreeStyle
     local editing=Panels.editing or (free and free.active and free.editing)
     Panels.updateElapsed=(Panels.updateElapsed or 0)+elapsed

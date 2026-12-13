@@ -13,9 +13,19 @@ local original = {
 	flash = { [[interface\buttons\ui-quickslotred]] },
 }
 
+local function TextureKey(path)
+	if type(path) ~= "string" then return end
+	return path:gsub("/", "\\"):lower():gsub("%.blp$", ""):gsub("%.tga$", "")
+end
+
+local glossKey = TextureKey(Style.textures.normal)
+local function IsGloss(path)
+	return path == Style.textures.normal or TextureKey(path) == glossKey
+end
+
 local function IsOriginal(path, kind)
-	if type(path) ~= "string" then return false end
-	path = path:gsub("/", "\\"):lower():gsub("%.blp$", ""):gsub("%.tga$", "")
+	path = TextureKey(path)
+	if not path then return false end
 	for _, expected in ipairs(original[kind]) do
 		if path == expected then return true end
 	end
@@ -39,6 +49,17 @@ local function SaveRegion(state, region)
 	}
 end
 
+-- Keep the action icon below the rim and leave text/flash above both.
+-- Item slots have their own quality and equipment layers.
+local function ActionLayer(state, region, layer)
+	if state.preserveColor or not region.GetDrawLayer or not region.SetDrawLayer then return end
+	local current, sub = region:GetDrawLayer()
+	if not current then return end
+	local saved = state.regions[region]
+	if not saved.layer then saved.layer, saved.sub = current, sub end
+	if current ~= layer then region:SetDrawLayer(layer) end
+end
+
 local function NormalColor(state, region, preserveOriginal)
 	local color = state.lastNormalColors[region]
 	local preserve = preserveOriginal or state.preserveColor
@@ -47,6 +68,27 @@ local function NormalColor(state, region, preserveOriginal)
 		a = a * (color[4] or 1)
 	end
 	return r, g, b, a
+end
+
+local function NormalAlpha(state)
+	return state.manageBorderAlpha and Style:GetButtonBorderAlpha() or 1
+end
+
+-- ShowGrid and UpdateUsable write vertex alpha without replacing the
+-- texture. Keep the same final opacity as a full slot update, even on
+-- clients where SetVertexColor and SetAlpha share the alpha channel.
+local function PaintNormal(state, region, preserveOriginal)
+	local setter = state.alphaSetters[region]
+	local alpha = setter and NormalAlpha(state)
+	local r, g, b, a = NormalColor(state, region, preserveOriginal)
+	-- Never submit the skin's opacity for a rim controlled by the slider.
+	-- A deferred vertex write can otherwise undo SetAlpha after this call.
+	if setter and state.manageBorderAlpha then
+		local modules = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
+		if modules and modules.mainmenubar and modules.mainmenubar.buttonBorderAlphaEnabled then a = alpha end
+	end
+	SarychUI.Frameworks.SetVertexColorIfChanged(region, state.colorSetters[region], r, g, b, a)
+	if setter then SarychUI.Frameworks.SetAlphaIfChanged(region, setter, alpha) end
 end
 
 local function HoldNormalColor(state, region, preserveOriginal)
@@ -58,7 +100,7 @@ local function HoldNormalColor(state, region, preserveOriginal)
 		if Style.enabled then
 			local color = state.lastNormalColors[self]
 			color[1], color[2], color[3], color[4] = r, g, b, a or 1
-			return SarychUI.Frameworks.SetVertexColorIfChanged(self, setter, NormalColor(state, self, preserveOriginal))
+			return PaintNormal(state, self, preserveOriginal)
 		end
 		return setter(self, r, g, b, a)
 	end
@@ -72,10 +114,6 @@ local function ApplyActionBorder(button, state)
 	SaveRegion(state, border)
 	HoldNormalColor(state, border, true)
 	border:SetVertexColor(unpack(state.lastNormalColors[border]))
-end
-
-local function NormalAlpha(state)
-	return state.manageBorderAlpha and Style:GetButtonBorderAlpha() or 1
 end
 
 local function HoldNormalAlpha(state, region)
@@ -101,7 +139,7 @@ local function ApplyNormal(button, state)
 	local styled = false
 	local function Paint(region, namedRegion)
 		if region and ((not black and namedRegion) or IsOriginal(region:GetTexture(), "normal")
-			or region:GetTexture() == Style.textures.normal
+			or IsGloss(region:GetTexture())
 			or (not state.preserveColor and namedRegion and not region:GetTexture())) then
 			if not state.originalNormal and IsOriginal(region:GetTexture(), "normal") then
 				state.originalNormal = region:GetTexture()
@@ -111,14 +149,15 @@ local function ApplyNormal(button, state)
 			HoldNormalColor(state, region)
 			if black or state.manageBorderAlpha then HoldNormalAlpha(state, region) end
 			if black then
-				if region:GetTexture() ~= Style.textures.normal then region:SetTexture(Style.textures.normal) end
+				if not IsGloss(region:GetTexture()) then region:SetTexture(Style.textures.normal) end
+				ActionLayer(state, region, "BORDER")
+				if not SarychUI.Frameworks.TextureCoordsMatch(region, 0, 1, 0, 1) then
+					region:SetTexCoord(0, 1, 0, 1)
+				end
 				SarychUI.Frameworks.SetRegionInset(region, button, 0)
 			end
 			-- Keep Blizzard's item-state hue on equipment slots.
-			SarychUI.Frameworks.SetVertexColorIfChanged(region, state.colorSetters[region], NormalColor(state, region))
-			if state.alphaSetters[region] then
-				SarychUI.Frameworks.SetAlphaIfChanged(region, state.alphaSetters[region], NormalAlpha(state))
-			end
+			PaintNormal(state, region)
 			styled = true
 		end
 	end
@@ -156,7 +195,19 @@ local function ApplyIcon(button, state)
 	if not icon then return end
 	SaveRegion(state, icon)
 	state.iconRegions[icon] = true
+	ActionLayer(state, icon, "BACKGROUND")
 	state.iconCrop = SarychUI.Frameworks.SetIconCrop(icon, state.iconCrop, Style:GetCropIcons(), button)
+end
+
+local function ShadowMatches(back, r, g, b, a)
+	if not back.GetBackdropBorderColor then
+		return back.tintR == r and back.tintG == g and back.tintB == b and back.tintA == a
+	end
+	local x, y, z, w = back:GetBackdropBorderColor()
+	-- The client can return channels rounded to 8 bits.
+	local eps = 1 / 255
+	return x and y and z and w and math.abs(x-r) < eps and math.abs(y-g) < eps
+		and math.abs(z-b) < eps and math.abs(w-a*.9) < eps
 end
 
 local function ShowBackground(button)
@@ -178,24 +229,34 @@ local function ShowBackground(button)
 	end
 	local r, g, b, a = Style:GetBackgroundColor()
 	SarychUI.Frameworks.SetVertexColorIfChanged(back.fill, back.fill.SetVertexColor, r, g, b, a * 0.7)
-	if back.tintR ~= r or back.tintG ~= g or back.tintB ~= b or back.tintA ~= a then
+	if not ShadowMatches(back, r, g, b, a) then
 		back:SetBackdropBorderColor(r, g, b, a * 0.9)
 		back.tintR, back.tintG, back.tintB, back.tintA = r, g, b, a
 	end
 	local level = math.max(0, button:GetFrameLevel() - 1)
-	if back.styleLevel ~= level then back:SetFrameLevel(level); back.styleLevel = level end
+	if (back.GetFrameLevel and back:GetFrameLevel() or back.styleLevel) ~= level then back:SetFrameLevel(level); back.styleLevel = level end
 	if not back:IsShown() then back:Show() end
+end
+
+function Style:StylePreviewBackground(button)
+	if self.enabled and self:GetTextureMode() == "black" then
+		ShowBackground(button)
+		backgrounds[button].isStylePreview = true
+	elseif backgrounds[button] then
+		backgrounds[button]:Hide()
+	end
 end
 
 function Style:RefreshBackgrounds()
 	if not self.enabled or self:GetTextureMode() ~= "black" then return end
-	for button in pairs(backgrounds) do
-		if states[button] then ShowBackground(button) end
+	for button, back in pairs(backgrounds) do
+		if back.isStylePreview or (states[button] and states[button].styled) then ShowBackground(button) end
 	end
 end
 
+local StyleButton
 local function InstallSetters(button, state)
-	if state.setters then return end
+	if state.setters or not button.SetNormalTexture then return end
 	state.setters = {}
 	local normalSetter = button.SetNormalTexture
 	state.setters.SetNormalTexture = normalSetter
@@ -204,7 +265,15 @@ local function InstallSetters(button, state)
 			state.originalNormal = path
 			local result = normalSetter(self,
 				Style:GetTextureMode() == "black" and Style.textures.normal or path, ...)
-			ApplyNormal(self, state)
+			-- Stored actions can change slots without an ActionButton_Update.
+			-- The parent may have moved to another frame level since styling.
+			if state.styled and state.mode == "black" then
+				ApplyNormal(self, state)
+				ApplyIcon(self, state)
+				ShowBackground(self)
+			else
+				StyleButton(self, state.preserveColor)
+			end
 			return result
 		end
 		return normalSetter(self, path, ...)
@@ -226,7 +295,7 @@ local function InstallSetters(button, state)
 	end
 end
 
-local function StyleButton(button, isItem)
+StyleButton = function(button, isItem)
 	if not Style.enabled or not button or not button.GetNormalTexture then return end
 	-- TalentButtonTemplate inherits ItemButtonTemplate and uses the same global
 	-- item-update helpers. Both native talent panels own all of their artwork.
@@ -253,7 +322,13 @@ local function StyleButton(button, isItem)
 		}
 		states[button] = state
 	end
+	-- Empty action slots may get their first native texture only after creation.
+	if not isItem and not state.setters then
+		local normal = button:GetNormalTexture()
+		if not normal or not normal:GetTexture() or normal:GetTexture() == "" then InstallSetters(button, state) end
+	end
 	local styled = ApplyNormal(button, state)
+	state.styled = styled
 	ApplyActionBorder(button, state)
 	if styled then
 		InstallSetters(button, state)
@@ -335,6 +410,7 @@ function Style:RefreshGloss()
 end
 
 function Style:RestoreButtons()
+	for _, back in pairs(backgrounds) do if back.isStylePreview then back:Hide() end end
 	for button, state in pairs(states) do
 		state.iconCrop = SarychUI.Frameworks.SetIconCrop(nil, state.iconCrop, false)
 		if state.setters then
@@ -343,12 +419,16 @@ function Style:RestoreButtons()
 		for region, setter in pairs(state.colorSetters) do region.SetVertexColor = setter end
 		for region, setter in pairs(state.alphaSetters) do region.SetAlpha = setter end
 		local normal = button:GetNormalTexture()
-		if normal and normal:GetTexture() == self.textures.normal and state.originalNormal then
+		if normal and IsGloss(normal:GetTexture()) and state.originalNormal then
 			button:SetNormalTexture(state.originalNormal)
 		end
 		for region, saved in pairs(state.regions) do
+			if saved.layer and region:GetDrawLayer() ~= saved.layer then
+				if saved.sub then region:SetDrawLayer(saved.layer, saved.sub)
+				else region:SetDrawLayer(saved.layer) end
+			end
 			if state.normalRegions[region] then
-				if region:GetTexture() == self.textures.normal then
+				if IsGloss(region:GetTexture()) then
 					region:SetTexture(state.originalNormal or saved.texture)
 				end
 			elseif not state.iconRegions[region] then

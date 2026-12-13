@@ -181,6 +181,7 @@ SarychUI.TextKeys = {
     ["ui.cc.gcd_timer"] = "Отображать таймер GCD",
     ["ui.cc.gcd_edge"] = "Золотистый край GCD",
     ["ui.cc.gcd_edge_desc"] = "Показывать золотистый луч кругового GCD на панелях действий, питомца и стоек.",
+    ["ui.cc.aura_text_hint"] = "Если на аурах цели или фокуса нет текста таймера, уменьшите минимальный масштаб и размер иконки в блоке «Условия отображения».",
     ["ui.cc.gcd_bar_display"] = "Отображение полосы",
     ["ui.attack.gcd"] = "Полоса GCD",
     ["ui.attack.gcd_style"] = "Полоса глобальной перезарядки над полосой игрока. Всегда используется стиль Dragonflight.",
@@ -431,6 +432,13 @@ SarychUI.TextKeys = {
     ["ui.group_castbar.free"] = "Свободное расположение полос заклинаний",
     ["ui.group_castbar.position"] = "Изменить расположение",
     ["ui.group_castbar.scale"] = "Масштаб полос заклинаний",
+    ["ui.group_frames.current_value"] = "Текущее значение", 
+    ["ui.group_frames.change_name_size"] = "Изменить размер имени",
+    ["ui.group_frames.name_size"] = "Размер имени",
+    ["ui.group_frames.change_indicator_size"] = "Изменить размер текста индикаторов",
+    ["ui.group_frames.hide_pvp"] = "Скрыть эмблему PvP",
+    ["ui.group_frames.indicator_size"] = "Размер текста индикаторов",
+    ["ui.group_frames.change_spacing"] = "Изменить отступ между рамками",
     ["ui.group_frames.spacing"] = "Отступ между рамками",
     ["ui.group_castbar.member"] = "Полоса заклинаний группы",
     ["ui.group_castbar.side"] = "Расположение относительно рамки",
@@ -880,6 +888,8 @@ SarychUI.TextKeys = {
     ["ui.mouse_button_for_moving_123aad3c"] = "Кнопка мыши для перемещения",
     ["ui.mouse_control_settings_c601f0a9"] = "Настройки управления мышью",
     ["ui.mouse_wheel_cffffd700zoom_in_and_out_r_9107be69"] = "Прокрутка колеса мыши |TInterface\\TUTORIALFRAME\\UI-TUTORIAL-FRAME:22:22:0:0:512:512:8:80:122:203|t - |cFFFFD700Приблизить и отдалить|r",
+    ["ui.camera.max_zoom"] = "Максимальное отдаление камеры",
+    ["ui.camera.max_zoom_help"] = "Задаёт предел отдаления камеры при изменении значения и загрузке профиля. При выключении сохраняются текущие настройки камеры.",
     ["ui.move_blizzard_windows_a183d3af"] = "Перемещение окон Blizzard",
     ["ui.move_food_and_recovery_to_the_bottom_row_41fa22c4"] = "Выносить еду и восстановление в нижний ряд",
     ["ui.move_zone_text_onto_the_minimap_0b2b83a1"] = "Переместить текст зоны на миникарте",
@@ -2417,19 +2427,14 @@ SarychUI.TextKeys["ui.player_resources.bar_texture"] = "Текстура"
 SarychUI.TextKeys["ui.player_resources.texture_default"] = "По умолчанию"
 SarychUI.TextKeys["ui.player_resources.texture_legion"] = "Легион"
 
-SarychUI.TextKeys["ui.unit_frames.vehicle.label"] = "Стандартное поведение Blizzard при транспорте"
 
-SarychUI.TextKeys["ui.unit_frames.vehicle.description"] = "Сохраняет штатную смену игрока и транспорта и анимацию Blizzard в выбранной позиции. Требуются активный расширенный режим и поддержка перемещения в Control. Изменение режима применяется после перезагрузки интерфейса."
 
-SarychUI.TextKeys["ui.unit_frames.vehicle.unavailable"] = "Поддержка перемещения PlayerFrame в Control не обнаружена. Включите отдельный пункт транспорта в Control и полностью перезапустите игру."
 
-SarychUI.TextKeys["ui.unit_frames.vehicle.reload"] = "Для смены поведения рамки игрока при транспорте требуется перезагрузка интерфейса."
 
 SarychUI.TextKeys["ui.unit_frames.vehicle.pet_note"] = "В режиме Blizzard при транспорте малая рамка использует штатные положение и масштаб относительно игрока. Ваши настройки сохранены."
 
 SarychUI.TextKeys["ui.unit_frames.vehicle.status"] = "Рамка игрока и транспорт"
 
-SarychUI.TextKeys["ui.unit_frames.vehicle.pending"] = "Поведение транспорта изменится после перезагрузки интерфейса (/reload)."
 
 SarychUI.TextKeys["ui.unit_frames.vehicle.anchor_conflict"] = "Конфликт привязки PlayerFrame: отключите перемещение рамки другим аддоном и перезагрузите интерфейс."
 
@@ -2437,4 +2442,6 @@ SarychUI.TextKeys["ui.unit_frames.vehicle.frames_pending"] = "Ожидает з�
 
 SarychUI.TextKeys["ui.unit_frames.vehicle.combat_pending"] = "Изменение позиции ожидает окончания боя."
 
+SarychUI.TextKeys["ui.loot.quick_disenchant"] = "Быстрое распыление"
+SarychUI.TextKeys["ui.loot.quick_disenchant_desc"] = "Удерживайте выбранную клавишу и нажмите «Распылить» при розыгрыше добычи, чтобы пропустить подтверждение."
 SarychUI.TextKeys["ui.unit_frames.vehicle.invalid_request"] = "Запрос перемещения отклонён: проверьте настройки координат."

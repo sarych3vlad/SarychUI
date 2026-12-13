@@ -364,6 +364,10 @@ end
 
 function Ticks:Disable()
 	self.active = false
+	if self.eventsRegistered then
+		eventFrame:UnregisterAllEvents()
+		self.eventsRegistered = false
+	end
 	eventFrame:Hide()
 	self:HideAll()
 end

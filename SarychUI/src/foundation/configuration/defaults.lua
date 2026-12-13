@@ -154,7 +154,7 @@ SarychUI.defaults = {
             item_info = { enabled = true },
 			modern_features = { enabled = true },
 
-			loot_management = { enabled = true, adaptiveLootFrame = false, lootMaxItems = 12 },
+			loot_management = { enabled = true, adaptiveLootFrame = false, lootMaxItems = 12, quickDisenchant = false, quickDisenchantKey = 1 },
 			blizzard_improvements = { enabled = true },
 			announcements = { enabled = true },
 			focus_assignment = { enabled = true },
@@ -398,6 +398,8 @@ SarychUI.defaults = {
 				
 				-- BlizzMove
 				enableBlizzMove = 1,
+                enableCameraDistance = 0,
+                cameraDistanceLimit = 50,
 				blizzMoveMouseButton = "RightButton",
                 blizzMoveFrames = {
                     AchievementFrame = {save = true},
@@ -670,6 +672,7 @@ SarychUI.defaults = {
 
 			-- Castbar (classic Blizzard or Dragonflight artwork)
 			castbar = {
+				castbarsEnabled = true,
 				swing = {
                     enabled=false,style="dragonflight",icon=false,
                     mainhand=true,offhand=false,ranged=false,
@@ -1011,7 +1014,6 @@ SarychUI.defaults = {
 				-- Positioning
 				changePositions = 1,
 				playerFrameX = -514,
-				playerVehicleBlizzard = false,
 				playerFrameY = 200,
 				targetFrameX = -240,
 				targetFrameY = 200,

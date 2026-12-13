@@ -583,6 +583,11 @@ local function MakeLeaderIcon(parent, point, x, y)
 	return icon
 end
 
+local function StylePreviewBorder(border)
+	local style = SarychUI_InterfaceStyle
+	if style and style.SetClassicBorder then style:SetClassicBorder(border, true) end
+end
+
 local function MakePlayer(parent)
 	local f = CreateFrame("Frame", nil, parent, nil, "unit_frames.sample:6")
 	f:SetSize(S(232), S(100))
@@ -647,6 +652,7 @@ local function MakePlayer(parent)
 	border:SetTexture(BORDER_NORMAL)
 	border:SetTexCoord(1.0, 0.09375, 0, 0.78125)
 	f.border = border
+	StylePreviewBorder(border)
 
 	-- Resting-state artwork from PlayerFrame.xml.  The combat artwork uses
 	-- separate textures and is intentionally not part of this preview group.
@@ -783,6 +789,7 @@ local function MakeTarget(parent)
 	border:SetTexture(BORDER_NORMAL)
 	border:SetTexCoord(0.09375, 1.0, 0, 0.78125)
 	f.border = border
+	StylePreviewBorder(border)
 
 	-- TargetFrame.xml: LeaderIcon 16x16 TOPRIGHT -44,-10
 	f.leaderIcon = MakeLeaderIcon(borderFrame, "TOPRIGHT", -S(44), -S(10))
@@ -846,6 +853,7 @@ local function MakeToTPreview(parent)
 	border:SetTexture("Interface\\TargetingFrame\\UI-TargetofTargetFrame")
 	border:SetTexCoord(0.015625, 0.7265625, 0, 0.703125)
 	f.border = border
+	StylePreviewBorder(border)
 
 	return f
 end

@@ -317,7 +317,8 @@ function Compat:GetDllStatusBlock(forceRefresh)
 	local lines = {}
 	local registry = self:GetDllRegistry()
 	for i = 1, #registry do lines[#lines + 1] = self:FormatDllStatusLine(registry[i]) end
-    local vehicle = _G.SarychPlayerVehiclePosition
+    local edit = type(_G.Sarych) == "table" and _G.Sarych.EditMode
+    local vehicle = type(edit) == "table" and edit.provider == "warcraft-lab" and edit.apiVersion == 1 and edit.PlayerFrame
     local vehicleAvailable = type(vehicle) == "table" and vehicle.apiVersion == 1 and vehicle.available == true
     local vehicleState = vehicleAvailable and (vehicle.active == true and "supported" or "inactive") or "not_detected"
     local vehicleDetails = {

@@ -21,7 +21,6 @@ function UFL:IsNativeVehicleBar(bar)
             and SarychUI.db.profile.modules.frame)
     if not db then return true end
     if module.IsNativeVehicleStatusBar then return module:IsNativeVehicleStatusBar(bar) end
-    if not db.playerVehicleBlizzard then return false end
     if not module.IsNativePlayerVehicleAllowed then return true end
     return module:IsNativePlayerVehicleAllowed()
 end
@@ -418,13 +417,18 @@ function UFL:GetIncomingHeals(unit, healer)
     local guid = UnitGUID(unit)
     if not guid then return 0 end
     local caster = healer and UnitGUID(healer)
-    return self.healComm:GetHealAmount(guid, self.healComm.ALL_HEALS, GetTime() + 5, caster) or 0
+    if healer and not caster then return 0 end
+    local comm = self.healComm
+    local raw = comm:GetHealAmount(guid, comm.ALL_HEALS, GetTime() + 5, caster)
+    if not raw or raw <= 0 then return 0 end
+    local modifier = comm.GetHealModifier and comm:GetHealModifier(guid) or 1
+    return math.max(0, raw * modifier)
 end
 
 function UFL:GetAbsorbs(unit)
     if not unit or not self.absorbMonitor then return 0 end
     local guid = UnitGUID(unit)
-    return guid and (self.absorbMonitor.Unit_Total(guid) or 0) or 0
+    return guid and math.max(0, self.absorbMonitor.Unit_Total(guid) or 0) or 0
 end
 
 function UFL:Settings()

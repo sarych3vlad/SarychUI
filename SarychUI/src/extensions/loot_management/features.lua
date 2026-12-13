@@ -139,6 +139,68 @@ function SarychUI.modules.loot_management:ApplyLootRollCounts()
     lrc.Enable()
 end
 
+-- PreClick precedes Blizzard's RollOnLoot, which can dispatch confirmation
+-- before an OnClick post-hook. Only arm the specific manual vote.
+local quick = { hooked = {} }
+
+local function QuickClick(button, mouse)
+    if not quick.active or mouse ~= "LeftButton" then return end
+    local id = button:GetParent().rollID
+    if not id then return end
+    quick.pending[id] = nil
+    local rolls = SarychUI.LootRolls
+    if rolls and (rolls.active or rolls.automaticRollID == id) then return end
+    local db = SarychUI.db.profile.modules.loot_management
+    local key = db.quickDisenchantKey or 1
+    if (key == 1 and IsShiftKeyDown()) or (key == 2 and IsAltKeyDown())
+        or (key == 3 and IsControlKeyDown()) then
+        quick.pending[id] = GetTime()
+    end
+end
+
+local function QuickEvent(_, event, id, choice)
+    if event == "PLAYER_LEAVING_WORLD" then
+        wipe(quick.pending)
+        return
+    end
+    if not id then return end
+    local clicked = quick.pending[id]
+    quick.pending[id] = nil
+    if event ~= "CONFIRM_DISENCHANT_ROLL" or choice ~= 3 or not clicked or GetTime() - clicked > 1 then return end
+    -- Loot Rolls automation has its own confirmation listener.
+    local rolls = SarychUI.LootRolls
+    if rolls and (rolls.active or rolls.automaticRollID == id) then return end
+    ConfirmLootRoll(id, choice)
+    StaticPopup_Hide("CONFIRM_LOOT_ROLL", id)
+end
+
+function module:ApplyQuickDisenchant(forceOff)
+    local db = SarychUI.db.profile.modules.loot_management
+    quick.active = not forceOff and db and db.enabled ~= false and db.quickDisenchant == true
+    if quick.pending then wipe(quick.pending) end
+    if not quick.active then
+        if quick.frame then quick.frame:UnregisterAllEvents() end
+        return
+    end
+    if not quick.frame then
+        quick.pending = {}
+        quick.frame = CreateFrame("Frame")
+        quick.frame:SetScript("OnEvent", QuickEvent)
+    end
+    quick.frame:RegisterEvent("CONFIRM_DISENCHANT_ROLL")
+    quick.frame:RegisterEvent("CANCEL_LOOT_ROLL")
+    quick.frame:RegisterEvent("START_LOOT_ROLL")
+    quick.frame:RegisterEvent("PLAYER_LEAVING_WORLD")
+    for i = 1, NUM_GROUP_LOOT_FRAMES or 4 do
+        local frame = _G["GroupLootFrame"..i]
+        local button = frame and frame.disenchantButton
+        if button and not quick.hooked[button] then
+            button:HookScript("PreClick", QuickClick)
+            quick.hooked[button] = true
+        end
+    end
+end
+
 -- Adaptive Blizzard loot window. Item actions and pagination remain Blizzard-owned.
 local adaptiveLoot = { active = false, buttons = 0 }
 local function RestoreAdaptiveLoot()

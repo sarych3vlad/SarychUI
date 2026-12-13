@@ -411,12 +411,26 @@ function NP:GetUnitInfo(frame)
 	local unit = (classes and classes:GetPlateUnit(root)) or root.namePlateUnitToken
 	-- The previous type may belong to the recycled plate; resolve this token
 	-- by name before reading its current reaction/type, without a proxy table.
-	if self:MatchesPlateUnit(frame, unit, true) then
+	-- Stock clients can expose a newly hostile raid member only by roster name.
+	-- Never let a roster guess replace a valid native nameplate identity.
+	local matched = self:MatchesPlateUnit(frame, unit, true)
+	if not matched and frame.UnitName then
+		local roster = rawget(self, "groupPlateUnits")
+		local member = roster and roster[frame.UnitName]
+		if member and self:MatchesPlateUnit(frame, member, true) and UnitIsPlayer(member)
+			and (not frame.guid or frame.guid == UnitGUID(member))
+			and (not rawget(self, "ambiguousRosterNames") or not self.ambiguousRosterNames[frame.UnitName]) then
+			unit, matched = member, true
+		end
+	end
+	if matched then
 		-- Reaction is directional: colour the unit's attitude toward the player,
 		-- as Blizzard's GameTooltip does, not the player's attitude toward it.
 		local reaction = UnitReaction(unit, "player")
-		if reaction then
-			return reaction, self:GetUnitTypeFromUnit(unit, reaction), unit
+		if reaction or (UnitCanAttack and UnitIsPlayer(unit) and UnitCanAttack("player", unit)) then
+			local kind = self:GetUnitTypeFromUnit(unit, reaction)
+			if kind == "ENEMY_PLAYER" and (not reaction or reaction >= 5) then reaction = 2 end
+			return reaction, kind, unit
 		end
 	end
 
@@ -446,6 +460,8 @@ function NP:GetUnitTypeFromUnit(unit, reaction)
 	local isPlayer = UnitIsPlayer(unit)
 
 	if isPlayer then
+		-- A mind-controlled group member can still report friendly faction data.
+		if UnitCanAttack and UnitCanAttack("player", unit) then return "ENEMY_PLAYER" end
 		if UnitIsFriend("player", unit) or (reaction and reaction >= 5) then
 			return "FRIENDLY_PLAYER"
 		end
@@ -1369,6 +1385,7 @@ function NP:CopySettings(from, to)
 end
 
 function NP:PLAYER_ENTERING_WORLD()
+	self:CacheGroupUnits()
 	twipe(self.Healers)
 	local now = GetTime()
 	for guid, info in pairs(self.GUIDList) do
@@ -1389,6 +1406,15 @@ function NP:PLAYER_ENTERING_WORLD()
 			self:CancelTimer(self.CheckHealerTimer)
 			self.CheckHealerTimer = nil;
 		end
+	end
+end
+
+function NP:UNIT_FACTION(_, unit)
+	if not IsNamePlatesRuntimeActive() or not unit then return end
+	if match(unit, "^raid%d+$") or match(unit, "^party%d+$") then
+		-- A recycled WorldFrame child need not change the child count. Rescan
+		-- once next tick, without changing either visibility CVar.
+		lastChildern = 0
 	end
 end
 
@@ -1578,19 +1604,30 @@ end
 
 function NP:CacheGroupUnits()
 	twipe(self.FRIENDLY_PLAYER)
+	-- A roster name is not an identity in a battleground or arena.
+	local instance = select(2, IsInInstance())
+	self.groupPlateUnits = (instance == "raid" or instance == "party") and self.FRIENDLY_PLAYER or nil
+	self.ambiguousRosterNames = {}
+	local function AddMember(unit)
+		local name, realm = UnitName(unit)
+		if not name then return end
+		if self.FRIENDLY_PLAYER[name] then self.ambiguousRosterNames[name] = true end
+		self.FRIENDLY_PLAYER[name] = unit
+		if realm and realm ~= "" then self.FRIENDLY_PLAYER[name .. "-" .. realm] = unit end
+	end
 
 	if GetNumRaidMembers() > 0 then
 		for i = 1, 40 do
 			if UnitExists("raid"..i) then
 				local unit = format("raid%d", i)
-				self.FRIENDLY_PLAYER[UnitName(unit)] = unit
+				AddMember(unit)
 			end
 		end
 	elseif GetNumPartyMembers() > 0 then
 		for i = 1, 5 do
 			if UnitExists("party"..i) then
 				local unit = format("party%d", i)
-				self.FRIENDLY_PLAYER[UnitName(unit)] = unit
+				AddMember(unit)
 			end
 		end
 	end
@@ -1759,6 +1796,7 @@ function NP:Initialize()
 	self:CacheGroupUnits()
 	self:RegisterEvent("PARTY_MEMBERS_CHANGED", "CacheGroupUnits")
 	self:RegisterEvent("RAID_ROSTER_UPDATE", "CacheGroupUnits")
+	self:RegisterEvent("UNIT_FACTION")
 	-- Group Pets
 	self:CacheGroupPetUnits()
 	self:RegisterEvent("UNIT_NAME_UPDATE", "CacheGroupPetUnits")

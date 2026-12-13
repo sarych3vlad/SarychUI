@@ -137,6 +137,7 @@ local function HideBlizzardCastbar(unitType)
 		return
 	end
 	-- Keep Blizzard parents/anchors so the DF bar can follow the same spot.
+	DF.blizzardHidden[unitType] = frame:GetAlpha()
 	frame:Hide()
 	frame:SetAlpha(0)
 	if not frame._suiDFCastHooked then
@@ -147,16 +148,17 @@ local function HideBlizzardCastbar(unitType)
 		end)
 		frame._suiDFCastHooked = true
 	end
-	DF.blizzardHidden[unitType] = true
 end
 
 local function ShowBlizzardCastbar(unitType)
-	DF.blizzardHidden[unitType] = false
+	local alpha = DF.blizzardHidden[unitType]
+	if alpha == nil then return end
+	DF.blizzardHidden[unitType] = nil
 	local frame = GetBlizzardBar(unitType)
 	if not frame then
 		return
 	end
-	frame:SetAlpha(1)
+	frame:SetAlpha(alpha)
 	if UnitCastingInfo(unitType) or UnitChannelInfo(unitType) then
 		frame:Show()
 	end
@@ -1217,6 +1219,10 @@ end
 
 function DF:Disable()
 	self.active = false
+	if self.eventsRegistered then
+		eventFrame:UnregisterAllEvents()
+		self.eventsRegistered = false
+	end
 	for _, unitType in ipairs({ "player", "target", "focus" }) do
 		self:HideCastbar(unitType)
 		ShowBlizzardCastbar(unitType)

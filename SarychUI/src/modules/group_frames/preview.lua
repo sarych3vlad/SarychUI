@@ -92,6 +92,25 @@ local function RefreshCooldowns()
     if tracker and tracker.RefreshGroupFrames then tracker:RefreshGroupFrames() end
 end
 
+local function SampleEnter(bar)
+    bar.sampleHover = true
+    module:UpdateClassicSampleText(bar)
+end
+local function SampleLeave(bar)
+    bar.sampleHover = nil
+    module:UpdateClassicSampleText(bar)
+end
+local function AddSampleText(chrome, bar)
+    local text = chrome:CreateFontString(nil, "OVERLAY", "TextStatusBarText")
+    text:SetPoint("CENTER", bar, "CENTER", 0, 0)
+    bar.TextString = text
+    bar:EnableMouse(true)
+    bar:SetScript("OnEnter", SampleEnter)
+    bar:SetScript("OnLeave", SampleLeave)
+    bar:SetScript("OnHide", SampleLeave)
+    return text
+end
+
 local function CreateDefaultPartySample(parent, index)
     local frame = CreateFrame("Frame", "SarychUIDefaultPartyTest" .. index, parent)
     frame.unit = "player"
@@ -128,15 +147,22 @@ local function CreateDefaultPartySample(parent, index)
     chrome:EnableMouse(false)
     local art = chrome:CreateTexture(nil, "ARTWORK")
     art:SetTexture("Interface\\TargetingFrame\\UI-PartyFrame")
+    local style = SarychUI_InterfaceStyle
+    if style and style.SetClassicBorder then style:SetClassicBorder(art, true) end
     art:SetSize(128, 64)
     art:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -2)
+    local nativePVP = _G["PartyMemberFrame" .. index .. "PVPIcon"]
+    local pvp = chrome:CreateTexture(nil, "OVERLAY")
+    pvp:SetSize(nativePVP and nativePVP:GetWidth() or 32, nativePVP and nativePVP:GetHeight() or 32)
+    pvp:SetPoint("TOPLEFT", frame, "TOPLEFT", -9, -15)
+    frame.pvpIcon = pvp
     local name = chrome:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     name:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 50, 43)
     name:SetWidth(68)
     name:SetJustifyH("LEFT")
     name:SetText((TestSample(index + 1))[1])
-    local statusText = health:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    statusText:SetPoint("RIGHT", health, "RIGHT", -2, 0)
+    local statusText = AddSampleText(chrome, health)
+    AddSampleText(chrome, power)
     frame.healthBar, frame.healthbar = health, health
     frame.powerBar = power
     frame.background = shade
@@ -167,6 +193,7 @@ local function RefreshDefaultPartyLayers(frame)
     frame._suiTestLayersEnabled = enabled
 end
 
+local TestOrder
 function module:ShowDefaultPartyPreview()
     if GetNumPartyMembers() > 0 then
         self:HideDefaultPartyPreview()
@@ -186,18 +213,28 @@ function module:ShowDefaultPartyPreview()
         for index = 1, 4 do
             self.defaultPartySamples[index] = CreateDefaultPartySample(host, index)
         end
+        self:RefreshClassicFonts()
     end
     local visible = math.min(4, math.max(1, (self.testCount or 2) - 1))
-    local spacing = SarychUI.db.profile.modules.group_frames.classicFrameSpacing or 12
+    local faction = UnitFactionGroup("player") == "Horde" and "Horde" or "Alliance"
+    local emblem = [[Interface\GroupFrame\UI-Group-PVP-]] .. faction
+    local step = self:GetClassicRowStep()
     local db = SarychUI.db.profile.modules.group_frames
     host:SetScale(db.classicFrameScaleEnabled == false and 1 or db.classicFrameScale or 1)
-    host:SetHeight(visible * 53 + math.max(0,visible-1) * spacing)
+    host:SetHeight(53 + (visible - 1) * step)
+    -- Keep portraits, prediction, casts and cooldowns on the same samples.
+    local slots = {}
+    for slot, entry in ipairs(TestOrder(visible + 1, "classic")) do
+        slots[entry.sourceIndex - 1] = slot
+    end
     for index, frame in ipairs(self.defaultPartySamples) do
         frame:ClearAllPoints()
-        frame:SetPoint("TOPLEFT",host,"TOPLEFT",0,-(index-1)*(53+spacing))
+        frame:SetPoint("TOPLEFT",host,"TOPLEFT",0,-((slots[index] or index)-1)*step)
         SarychUI.Compat.Widgets.SetShown(frame, index <= visible)
         if index <= visible then
             local sample = TestSample(index + 1)
+            frame.pvpIcon:SetTexture(emblem)
+            SarychUI.Compat.Widgets.SetShown(frame.pvpIcon, not db.classicHidePVP)
             frame.name:SetText(sample[1])
             local color = RAID_CLASS_COLORS and RAID_CLASS_COLORS[sample[2]]
             local profile = GetActiveRaidProfile and GetActiveRaidProfile()
@@ -207,6 +244,8 @@ function module:ShowDefaultPartyPreview()
             local power = PowerBarColor and PowerBarColor[sample[3]]
             SarychUI.UnitFrameLayers:SetBarColor(frame, frame.powerBar,
                 power and power.r or 0, power and power.g or 0.35, power and power.b or 1)
+            self:UpdateClassicSampleText(frame.healthBar)
+            self:UpdateClassicSampleText(frame.powerBar)
             RefreshDefaultPartyLayers(frame)
         end
     end
@@ -230,10 +269,11 @@ end
 local roleOrder = { MAINTANK = 1, MAINASSIST = 2, TANK = 3,
     HEALER = 4, DAMAGER = 5, NONE = 6 }
 
-local function TestOrder(count, mode)
+TestOrder = function(count, mode)
     local entries = {}
-    for index = 1, count do
-        if CRF_GetFilterGroup(math.ceil(index / 5)) then
+    local classic = mode == "classic"
+    for index = classic and 2 or 1, count do
+        if classic or CRF_GetFilterGroup(math.ceil(index / 5)) then
         if index == 1 then
             entries[#entries + 1] = { sourceIndex = index, player = true,
                 name = UnitName("player") or SarychUI:T("ui.player_f54f58cf"),
@@ -245,7 +285,7 @@ local function TestOrder(count, mode)
         end
     end
     local db = SarychUI.db and SarychUI.db.profile.modules.group_frames
-    local custom = db and db.sortOrder or "NONE"
+    local custom = not classic and db and db.sortOrder or "NONE"
     if custom == "HIDE" or custom == "MINIMAL_TOP" then
         if mode == "discrete" then
             if entries[1] and entries[1].player then entries[1].hidden = true end
@@ -289,8 +329,7 @@ end
 local function SetTestHealth(frame, health)
     frame.healthBar:SetValue(health)
     if frame._suiDefaultPartyPreview then
-        frame.statusText:SetText("")
-        frame.statusText:Hide()
+        module:UpdateClassicSampleText(frame.healthBar)
         return
     end
     local rounded = math.floor(health + 0.5)
@@ -825,6 +864,7 @@ function module:StopTestMode()
 end
 
 function module:HideTest()
+    if CompactRaidFrameManager_EndEdit then CompactRaidFrameManager_EndEdit() end
     if not self.testCount and not self.pendingTestHide then return end
     if InCombatLockdown() then
         self.testCount = nil

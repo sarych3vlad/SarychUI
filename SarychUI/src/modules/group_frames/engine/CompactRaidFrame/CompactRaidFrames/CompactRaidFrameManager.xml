@@ -136,133 +136,133 @@
       </Layer>
     </Layers>
     <Frames>
-      <Frame name="$parentContainerResizeFrame" frameStrata="LOW" resizable="true" movable="true" dontSavePosition="true" clampedToScreen="true" parentKey="containerResizeFrame">
+      <!-- The unit frames depend on the anchor, never on the combat-hideable controls. -->
+      <Frame name="$parentPositionAnchor" frameStrata="LOW" resizable="true" dontSavePosition="true" clampedToScreen="true" parentKey="containerResizeFrame">
         <Size x="300" y="200" />
-        <Layers>
-          <Layer level="BORDER">
-            <Texture name="$parentBorderTopLeft" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\RaidPanel-UpperLeft">
-              <Size x="32" y="32" />
-              <Anchors>
-                <Anchor point="TOPLEFT" x="-5" y="0" />
-              </Anchors>
-            </Texture>
-            <Texture name="$parentBorderTopRight" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\Raid-Move-TopFade">
-              <Size x="32" y="16" />
-              <Anchors>
-                <Anchor point="TOPRIGHT" />
-              </Anchors>
-            </Texture>
-            <Texture name="$parentBorderBottomLeft" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\RaidPanel-BottomLeft">
-              <Size x="32" y="32" />
-              <Anchors>
-                <Anchor point="BOTTOMLEFT" x="-5" y="0" />
-              </Anchors>
-            </Texture>
-            <Texture name="$parentBorderBottomRight" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\Raid-Move-BottomFade">
-              <Size x="32" y="16" />
-              <Anchors>
-                <Anchor point="BOTTOMRIGHT" />
-              </Anchors>
-            </Texture>
-            <Texture name="$parentBorderTop" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\RaidPanel-UpperMiddle" horizTile="true">
-              <Size x="0" y="16" />
-              <Anchors>
-                <Anchor point="TOPLEFT" relativeTo="$parentBorderTopLeft" relativePoint="TOPRIGHT" x="0" y="1" />
-                <Anchor point="TOPRIGHT" relativeTo="$parentBorderTopRight" relativePoint="TOPLEFT" x="0" y="1" />
-              </Anchors>
-            </Texture>
-            <Texture name="$parentBorderBottom" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\RaidPanel-BottomMiddle" horizTile="true">
-              <Size x="0" y="16" />
-              <Anchors>
-                <Anchor point="BOTTOMLEFT" relativeTo="$parentBorderBottomLeft" relativePoint="BOTTOMRIGHT" x="0" y="-4" />
-                <Anchor point="BOTTOMRIGHT" relativeTo="$parentBorderBottomRight" relativePoint="BOTTOMLEFT" x="0" y="-4" />
-              </Anchors>
-            </Texture>
-            <Texture name="$parentBorderLeft" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\RaidPanel-Left" vertTile="true">
-              <Size x="16" y="0" />
-              <Anchors>
-                <Anchor point="TOPLEFT" relativeTo="$parentBorderTopLeft" relativePoint="BOTTOMLEFT" x="-1" y="0" />
-                <Anchor point="BOTTOMLEFT" relativeTo="$parentBorderBottomLeft" relativePoint="TOPLEFT" x="-1" y="0" />
-              </Anchors>
-            </Texture>
-            <!--Texture name="$parentBorderRight" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\RaidPanel-Right" vertTile="true">
-              <Size x="16" y="0"/>
-              <Anchors>
-                <Anchor point="TOPRIGHT" relativeTo="$parentBorderTopRight" relativePoint="BOTTOMRIGHT" x="2" y="0"/>
-                <Anchor point="BOTTOMRIGHT" relativeTo="$parentBorderBottomRight" relativePoint="TOPRIGHT" x="2" y="0"/>
-              </Anchors>
-            </Texture-->
-            <!--Texture name="$parentBg" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\FrameGeneral\UI-Background-Rock" horizTile="true" vertTile="true">
-              <Anchors>
-                <Anchor point="TOPLEFT" relativeTo="$parentBorderTopLeft" x="7" y="-6"/>
-                <Anchor point="BOTTOMRIGHT" relativeTo="$parentBorderBottomRight" x="-7" y="7"/>
-              </Anchors>
-            </Texture -->
-          </Layer>
-        </Layers>
         <Frames>
-          <!-- Edit handles must remain clickable above overlapping panels. -->
-          <Button name="$parentMover" parentKey="mover" frameStrata="TOOLTIP">
-            <Size x="32" y="16" />
-            <Anchors>
-              <Anchor point="BOTTOMLEFT" relativeTo="$parent" relativePoint="TOPLEFT">
-                <Offset>
-                  <AbsDimension x="5" y="-8" />
-                </Offset>
-              </Anchor>
-            </Anchors>
-            <Scripts>
-              <OnLoad>
-                self:RegisterForDrag("LeftButton");
-              </OnLoad>
-              <OnMouseDown>
-                --SetCursor("UI-Cursor-Move");
-                if UnitAffectingCombat("player") then return; end
-                CompactRaidFrameManager_ResizeFrame_OnDragStart(self:GetParent():GetParent());
-              </OnMouseDown>
-              <OnMouseUp>
-                --SetCursor(nil);
-                if UnitAffectingCombat("player") then return; end
-                CompactRaidFrameManager_ResizeFrame_OnDragStop(self:GetParent():GetParent());
-              </OnMouseUp>
-              <OnEnter>
-                self:GetNormalTexture():SetVertexColor(0.8, 0.8, 0.8);
-              </OnEnter>
-              <OnLeave>
-                self:GetNormalTexture():SetVertexColor(1, 1, 1);
-              </OnLeave>
-            </Scripts>
-            <NormalTexture file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\Raid-Move-Up" />
-          </Button>
-          <Button name="$parentResizer" parentKey="resizer" frameStrata="TOOLTIP">
-            <Size x="32" y="16" />
-            <Anchors>
-              <Anchor point="BOTTOM" relativeTo="$parent">
-                <Offset>
-                  <AbsDimension x="0" y="-5" />
-                </Offset>
-              </Anchor>
-            </Anchors>
-            <Scripts>
-              <OnMouseDown>
-                --SetCursor("UI-Cursor-Size");  --Hide the cursor
-                if UnitAffectingCombat("player") then return; end
-                CompactRaidFrameManager_ResizeFrame_OnResizeStart(self:GetParent():GetParent());
-              </OnMouseDown>
-              <OnMouseUp>
-                --SetCursor(nil); --Show the cursor again
-                if UnitAffectingCombat("player") then return; end
-                CompactRaidFrameManager_ResizeFrame_OnResizeStop(self:GetParent():GetParent());
-              </OnMouseUp>
-              <OnEnter>
-                self:GetNormalTexture():SetVertexColor(0.8, 0.8, 0.8);
-              </OnEnter>
-              <OnLeave>
-                self:GetNormalTexture():SetVertexColor(1, 1, 1);
-              </OnLeave>
-            </Scripts>
-            <NormalTexture file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\Raid-Move-Down" />
-          </Button>
+          <Frame name="CompactRaidFrameManagerContainerResizeFrame" parentKey="controls" setAllPoints="true" hidden="true">
+            <Layers>
+              <Layer level="BORDER">
+                <Texture name="$parentBorderTopLeft" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\RaidPanel-UpperLeft">
+                  <Size x="32" y="32" />
+                  <Anchors>
+                    <Anchor point="TOPLEFT" x="-5" y="0" />
+                  </Anchors>
+                </Texture>
+                <Texture name="$parentBorderTopRight" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\Raid-Move-TopFade">
+                  <Size x="32" y="16" />
+                  <Anchors>
+                    <Anchor point="TOPRIGHT" />
+                  </Anchors>
+                </Texture>
+                <Texture name="$parentBorderBottomLeft" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\RaidPanel-BottomLeft">
+                  <Size x="32" y="32" />
+                  <Anchors>
+                    <Anchor point="BOTTOMLEFT" x="-5" y="0" />
+                  </Anchors>
+                </Texture>
+                <Texture name="$parentBorderBottomRight" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\Raid-Move-BottomFade">
+                  <Size x="32" y="16" />
+                  <Anchors>
+                    <Anchor point="BOTTOMRIGHT" />
+                  </Anchors>
+                </Texture>
+                <Texture name="$parentBorderTop" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\RaidPanel-UpperMiddle" horizTile="true">
+                  <Size x="0" y="16" />
+                  <Anchors>
+                    <Anchor point="TOPLEFT" relativeTo="$parentBorderTopLeft" relativePoint="TOPRIGHT" x="0" y="1" />
+                    <Anchor point="TOPRIGHT" relativeTo="$parentBorderTopRight" relativePoint="TOPLEFT" x="0" y="1" />
+                  </Anchors>
+                </Texture>
+                <Texture name="$parentBorderBottom" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\RaidPanel-BottomMiddle" horizTile="true">
+                  <Size x="0" y="16" />
+                  <Anchors>
+                    <Anchor point="BOTTOMLEFT" relativeTo="$parentBorderBottomLeft" relativePoint="BOTTOMRIGHT" x="0" y="-4" />
+                    <Anchor point="BOTTOMRIGHT" relativeTo="$parentBorderBottomRight" relativePoint="BOTTOMLEFT" x="0" y="-4" />
+                  </Anchors>
+                </Texture>
+                <Texture name="$parentBorderLeft" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\RaidPanel-Left" vertTile="true">
+                  <Size x="16" y="0" />
+                  <Anchors>
+                    <Anchor point="TOPLEFT" relativeTo="$parentBorderTopLeft" relativePoint="BOTTOMLEFT" x="-1" y="0" />
+                    <Anchor point="BOTTOMLEFT" relativeTo="$parentBorderBottomLeft" relativePoint="TOPLEFT" x="-1" y="0" />
+                  </Anchors>
+                </Texture>
+                <!--Texture name="$parentBorderRight" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\RaidPanel-Right" vertTile="true">
+                  <Size x="16" y="0"/>
+                  <Anchors>
+                    <Anchor point="TOPRIGHT" relativeTo="$parentBorderTopRight" relativePoint="BOTTOMRIGHT" x="2" y="0"/>
+                    <Anchor point="BOTTOMRIGHT" relativeTo="$parentBorderBottomRight" relativePoint="TOPRIGHT" x="2" y="0"/>
+                  </Anchors>
+                </Texture-->
+                <!--Texture name="$parentBg" file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\FrameGeneral\UI-Background-Rock" horizTile="true" vertTile="true">
+                  <Anchors>
+                    <Anchor point="TOPLEFT" relativeTo="$parentBorderTopLeft" x="7" y="-6"/>
+                    <Anchor point="BOTTOMRIGHT" relativeTo="$parentBorderBottomRight" x="-7" y="7"/>
+                  </Anchors>
+                </Texture -->
+              </Layer>
+            </Layers>
+            <Frames>
+              <!-- Edit handles must remain clickable above overlapping panels. -->
+              <Button name="$parentMover" parentKey="mover" frameStrata="TOOLTIP">
+                <Size x="32" y="16" />
+                <Anchors>
+                  <Anchor point="BOTTOMLEFT" relativeTo="$parent" relativePoint="TOPLEFT">
+                    <Offset>
+                      <AbsDimension x="5" y="-8" />
+                    </Offset>
+                  </Anchor>
+                </Anchors>
+                <Scripts>
+                  <OnMouseDown>
+                    if button ~= "LeftButton" then return; end
+                    if UnitAffectingCombat("player") then return; end
+                    CompactRaidFrameManager_ResizeFrame_OnDragStart(CompactRaidFrameManager);
+                  </OnMouseDown>
+                  <OnMouseUp>
+                    if button ~= "LeftButton" then return; end
+                    CompactRaidFrameManager_ResizeFrame_OnDragStop(CompactRaidFrameManager);
+                  </OnMouseUp>
+                  <OnEnter>
+                    self:GetNormalTexture():SetVertexColor(0.8, 0.8, 0.8);
+                  </OnEnter>
+                  <OnLeave>
+                    self:GetNormalTexture():SetVertexColor(1, 1, 1);
+                  </OnLeave>
+                </Scripts>
+                <NormalTexture file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\Raid-Move-Up" />
+              </Button>
+              <Button name="$parentResizer" parentKey="resizer" frameStrata="TOOLTIP">
+                <Size x="32" y="16" />
+                <Anchors>
+                  <Anchor point="BOTTOM" relativeTo="$parent">
+                    <Offset>
+                      <AbsDimension x="0" y="-5" />
+                    </Offset>
+                  </Anchor>
+                </Anchors>
+                <Scripts>
+                  <OnMouseDown>
+                    if button ~= "LeftButton" then return; end
+                    if UnitAffectingCombat("player") then return; end
+                    CompactRaidFrameManager_ResizeFrame_OnResizeStart(CompactRaidFrameManager);
+                  </OnMouseDown>
+                  <OnMouseUp>
+                    if button ~= "LeftButton" then return; end
+                    CompactRaidFrameManager_ResizeFrame_OnResizeStop(CompactRaidFrameManager);
+                  </OnMouseUp>
+                  <OnEnter>
+                    self:GetNormalTexture():SetVertexColor(0.8, 0.8, 0.8);
+                  </OnEnter>
+                  <OnLeave>
+                    self:GetNormalTexture():SetVertexColor(1, 1, 1);
+                  </OnLeave>
+                </Scripts>
+                <NormalTexture file="Interface\AddOns\SarychUI\media\components\modules\group_frames\engine\CompactRaidFrame\Media\RaidFrame\Raid-Move-Down" />
+              </Button>
+            </Frames>
+          </Frame>
         </Frames>
       </Frame>
       <Button name="$parentToggleButton" frameLevel="3" inherits="SecureHandlerClickTemplate" parentKey="toggleButton">
@@ -453,7 +453,8 @@
               <OnClick>
                 if UnitAffectingCombat("player") then return DEFAULT_CHAT_FRAME:AddMessage(COMPACT_UNIT_FRAME_COMBATLOCK_FUNC); end
                 PlaySoundFile(SarychUI.Compat.SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON);
-                SetRaidProfileOption(GetActiveRaidProfile(), "locked", self.lockMode);
+                if InCombatLockdown() then return; end
+                -- Unlocking is a session, not a saved layout preference.
                 CompactRaidFrameManager_SetSetting("Locked", self.lockMode);
               </OnClick>
             </Scripts>

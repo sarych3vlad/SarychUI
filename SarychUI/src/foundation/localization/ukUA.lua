@@ -2543,6 +2543,7 @@ SarychUI.RegisterUIMap("ukUA", {
     ["ui.cc.gcd_timer"] = "Відображати таймер GCD",
     ["ui.cc.gcd_edge"] = "Золотистий край GCD",
     ["ui.cc.gcd_edge_desc"] = "Показувати золотистий промінь кругового GCD на панелях дій, вихованця та стійок.",
+    ["ui.cc.aura_text_hint"] = "Якщо на аурах цілі або фокуса немає тексту таймера, зменште мінімальний масштаб і розмір іконки в блоці «Умови відображення».",
     ["ui.cc.gcd_bar_display"] = "Відображення смуги",
     ["ui.attack.gcd"] = "Смуга GCD",
 
@@ -2736,7 +2737,14 @@ SarychUI.RegisterUIMap("ukUA", {
 
 
 
-SarychUI.RegisterUIMap("ukUA", { ["ui.group_frames.spacing"] = "Відступ між рамками" })
+SarychUI.RegisterUIMap("ukUA", {
+    ["ui.group_frames.change_name_size"] = "Змінити розмір імені",
+    ["ui.group_frames.name_size"] = "Розмір імені",
+    ["ui.group_frames.change_indicator_size"] = "Змінити розмір тексту індикаторів",
+    ["ui.group_frames.hide_pvp"] = "Приховати емблему PvP",
+    ["ui.group_frames.indicator_size"] = "Розмір тексту індикаторів",
+})
+SarychUI.RegisterUIMap("ukUA", { ["ui.group_frames.current_value"] = "Поточне значення", ["ui.group_frames.change_spacing"] = "Змінити відступ між рамками", ["ui.group_frames.spacing"] = "Відступ між рамками" })
 
 
 
@@ -3975,19 +3983,16 @@ SarychUI.RegisterUIMap("ukUA", {
 
 
 SarychUI.RegisterUIMap("ukUA", {
-    ["ui.unit_frames.vehicle.label"] = "Стандартна поведінка Blizzard у транспорті",
-    ["ui.unit_frames.vehicle.description"] = "Зберігає штатну зміну гравця й транспорту та анімацію Blizzard у вибраній позиції. Потрібні активний розширений режим і підтримка переміщення в Control. Зміна режиму потребує перезавантаження інтерфейсу.",
-    ["ui.unit_frames.vehicle.unavailable"] = "Підтримку переміщення PlayerFrame у Control не виявлено. Увімкніть окремий пункт транспорту в Control і повністю перезапустіть гру.",
-    ["ui.unit_frames.vehicle.reload"] = "Зміна поведінки рамки гравця у транспорті потребує перезавантаження інтерфейсу.",
     ["ui.unit_frames.vehicle.pet_note"] = "У режимі Blizzard для транспорту мала рамка використовує штатні положення й масштаб відносно гравця. Ваші налаштування збережено.",
     ["ui.unit_frames.vehicle.status"] = "Рамка гравця та транспорт",
 })
 
-SarychUI.RegisterUIMap("ukUA", { ["ui.unit_frames.vehicle.pending"] = "Поведінка транспорту зміниться після перезавантаження інтерфейсу (/reload)." })
 
 SarychUI.RegisterUIMap("ukUA", {
     ["ui.unit_frames.vehicle.anchor_conflict"] = "Конфлікт прив’язки PlayerFrame: вимкніть переміщення рамки іншим аддоном і перезавантажте інтерфейс.",
     ["ui.unit_frames.vehicle.frames_pending"] = "Очікує завантаження рамок Blizzard.",
     ["ui.unit_frames.vehicle.combat_pending"] = "Зміна позиції очікує завершення бою.",
+    ["ui.loot.quick_disenchant"] = "Швидке розпилення",
+    ["ui.loot.quick_disenchant_desc"] = "Утримуйте вибрану клавішу й натисніть «Розпилити» під час розіграшу здобичі, щоб пропустити підтвердження.",
     ["ui.unit_frames.vehicle.invalid_request"] = "Запит переміщення відхилено: перевірте координати.",
 })

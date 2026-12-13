@@ -5,8 +5,11 @@ local module = SUI:GetModule("frame")
 if not module then return end
 
 local function Backend()
-    local value = _G.SarychPlayerVehiclePosition
-    if type(value) == "table" and value.apiVersion == 1 and value.available == true then return value end
+    local api = type(_G.Sarych) == "table" and _G.Sarych.EditMode
+    if type(api) ~= "table" or api.provider ~= "warcraft-lab" or api.apiVersion ~= 1
+        or type(api.SetPlayerFrameFallback) ~= "function" then return end
+    local value = api.PlayerFrame
+    if type(value) == "table" and value.apiVersion == 1 and value.available == true then return api end
 end
 
 function module:IsNativePlayerVehicleAvailable()
@@ -19,10 +22,36 @@ function module:IsNativePlayerVehicleAllowed()
         and compat:IsAwesomeWotlkEnabled() or false
 end
 
+-- ToPlayerArt assigns "pet" before the return slide. PetFrame_Update
+-- defers its visibility decision until SequenceFinished calls it again.
+-- Fade the entire subtree, including mana feedback attached while this
+-- frame represented the player. Blizzard still owns Show/Hide and unit.
+local savedPetAlpha
+local function UpdateReturningPetArt(frame)
+    if frame ~= PetFrame then return end
+    local layers = SUI.UnitFrameLayers
+    if (frame.unit == "player" or PlayerFrame.inSequence) and layers and layers.RefreshVehicleHealthColors then
+        layers:RefreshVehicleHealthColors()
+    end
+    if PlayerFrame.inSequence and PlayerFrame.animating and PlayerFrame.animReverse
+        and frame.unit == "pet" and not UnitIsVisible("pet") then
+        local alpha = frame:GetAlpha()
+        if alpha > 0 then
+            savedPetAlpha = alpha
+            frame:SetAlpha(0)
+        end
+    elseif savedPetAlpha then
+        if frame:GetAlpha() == 0 then frame:SetAlpha(savedPetAlpha) end
+        savedPetAlpha = nil
+    end
+end
+
 function module:InitializePlayerVehicleMode()
     if self._nativeVehicleModeLatched ~= nil then return end
-    self._nativeVehicleModeLatched = self.db and self.db.playerVehicleBlizzard == true
-        and self:IsNativePlayerVehicleAllowed() or false
+    self._nativeVehicleModeLatched = self:IsNativePlayerVehicleAllowed()
+    if self._nativeVehicleModeLatched and PetFrame and type(PetFrame_Update) == "function" then
+        hooksecurefunc("PetFrame_Update", UpdateReturningPetArt)
+    end
 end
 
 function module:IsNativePlayerVehicleMode()
@@ -34,12 +63,7 @@ local function Submit(enabled, x, y)
     if not value then return false end
     x, y = tonumber(x) or 0, tonumber(y) or 0
     if x ~= x or y ~= y or math.abs(x) > 20000 or math.abs(y) > 20000 then return false end
-    if value.desiredEnabled == enabled and value.offsetX == x and value.offsetY == y then return true end
-    value.offsetX, value.offsetY = x, y
-    value.desiredEnabled = enabled == true
-    value.revision = (tonumber(value.revision) or 0) + 1
-    value.pending = true
-    return true
+    return value.SetPlayerFrameFallback(enabled, x, y)
 end
 
 function module:GetPlayerPositionFrame()

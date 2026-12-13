@@ -725,7 +725,13 @@ function module:GetOptions()
     general.typeRow.order = 3
     general.typeRow.name = ""
     general.typeRow.args.select.name = ""
-    general.typeRow.disabled = settings.disabled
+    local function CastDisabled()
+        local db = DB()
+        return not db or not db.enabled or db.castbarsEnabled == false
+    end
+    options.suiBodyDisabled = CastDisabled
+    general.typeRow.disabled = CastDisabled
+    general.typeRow.args.select.disabled = CastDisabled
     general.modeHint.order = 4
     options.childGroups = "tree"
     options.suiTwoPane, options.suiTitleAccent = true, true
@@ -736,7 +742,22 @@ function module:GetOptions()
     positionArgs.scale.hidden = function() return not IsDragonflightStyle() or not positionEnabled.get() end
     options.args = {
         enabled = general.enabled,
-        heading = { type = "header", name = "ui.castbar.management", order = 2, suiTitleAccent = true },
+        title = {
+            type = "header", name = "ui.cast_bars_3981d22b", order = -1, suiTitleAccent = true,
+            suiHeaderAction = {
+                type = "toggle", name = "ui.enable_a54eaf37", disabled = settings.disabled,
+                get = function() return isTimerOn("castbarsEnabled") end,
+                set = function(_, value)
+                    local db = DB()
+                    if not db then return end
+                    db.castbarsEnabled = value == true
+                    module:RefreshConfig()
+                    NotifyOptionsChange()
+                    if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+                end,
+            },
+        },
+        heading = { type = "header", name = "ui.action_bars.appearance_type", order = 2, suiTitleAccent = true },
         typeRow = general.typeRow,
         modeHint = general.modeHint,
         position = Page(IsDragonflightStyle() and "ui.positions_and_scale_14cee8fd" or "ui.castbar.position", 10, positionEnabled, {
@@ -761,6 +782,9 @@ function module:GetOptions()
         }),
         icons = Page(icons.name, 50, iconEnabled, icons.args, icons.hidden),
     }
+    for _, key in ipairs({ "position", "ticks", "latency", "timers", "icons" }) do
+        options.args[key].disabled = CastDisabled
+    end
     options.args.ticks.childGroups = "tab"
     -- Sliders and colour pickers refresh the same sample without rebuilding it.
     local function BindPreview(option)

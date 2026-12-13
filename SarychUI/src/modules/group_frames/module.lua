@@ -288,6 +288,7 @@ function module:ApplyQuickControls()
     end
     local toggle = manager.toggleButton or CompactRaidFrameManagerToggleButton
     if db.showQuickControls == false then
+        if CompactRaidFrameManager_EndEdit then CompactRaidFrameManager_EndEdit() end
         if not self.quickControlsHidden then
             self.quickControlsRegions = {}
             for _, region in ipairs({ manager:GetRegions() }) do
@@ -343,8 +344,10 @@ function module:SetRaidStylePartyFrames(enabled)
 end
 
 local presetFields = { "enabled", "showQuickControls", "snapToPanel", "castbarEnabled", "castbarHidePlayer", "muteFullHealth", "fullHealthDimming", "nameFontSize", "nameFontSizeEnabled",
-    "classicCastbarFree", "classicCastbarScale", "classicCastbarPositions", "classicCastbarScaleEnabled", "classicFrameSpacing",
-    "classicFrameScaleEnabled", "classicFrameScale",
+    "classicCastbarFree", "classicCastbarScale", "classicCastbarPositions", "classicCastbarScaleEnabled",
+    "classicFrameSpacingEnabled", "classicFrameSpacing",
+    "classicFrameScaleEnabled", "classicFrameScale", "classicTextMode",
+    "classicNameSizeEnabled", "classicNameSize", "classicIndicatorSizeEnabled", "classicIndicatorSize", "classicHidePVP",
     "groupVisibility",
     "auraBlacklistEnabled", "groupBuffBlacklist", "groupDebuffBlacklist", "groupDispelExceptions" }
 local allyFields = { "enabled", "showPlayer", "displayMode", "contexts", "layouts" }
@@ -507,6 +510,7 @@ function module:ApplyPreset(name)
     local profile = GetActiveRaidProfile and GetActiveRaidProfile()
     if not profile then return false end
     self.pendingPreset = nil
+    if CompactRaidFrameManager_EndEdit then CompactRaidFrameManager_EndEdit() end
     self:AutoSaveActivePreset()
     preset = db.presets[name]
     self._applyingPreset = true
@@ -542,6 +546,7 @@ function module:ApplyPreset(name)
     self._presetDB, self._presetName = db, name
     if preset.partyFrames ~= nil then self:SetRaidStylePartyFrames(preset.partyFrames == "1" or preset.partyFrames == 1 or preset.partyFrames == true) end
     self:ApplySort()
+    if self.SetClassicTextMode and self:IsClassicParty() then self:SetClassicTextMode(db.classicTextMode) end
     self:ApplyQuickControls()
     self:RefreshRange()
     self:ApplyAuraBlacklist()
@@ -568,13 +573,24 @@ function module:RestoreActivePreset()
     self:ApplyPreset(db.activePreset)
 end
 
-function module:AutoPreset()
+function module:AutoPreset(keepManual)
+    -- Re-evaluate the final roster on PLAYER_REGEN_ENABLED. A transient
+    -- automatic candidate must never overwrite a queued manual selection.
+    if InCombatLockdown() then return end
     local db = DB()
     if not db or db.enabled == false then return end
     local count = RosterSize()
     local spec = GetActiveTalentGroup and GetActiveTalentGroup() or 1
     local winner, best = nil, -1
     local _, instanceType = IsInInstance()
+    -- World entry may report only the player before the arena roster arrives.
+    if instanceType == "arena" and count < 2 then return end
+    local function Consider(name, score)
+        if score > best or (score == best and winner ~= db.activePreset
+            and (name == db.activePreset or tostring(name) < tostring(winner))) then
+            winner, best = name, score
+        end
+    end
     local enemyType = (instanceType == "arena" or instanceType == "pvp") and "PvP" or "PvE"
     local buckets = { 2, 3, 5, 10, 15, 25, 40 }
     local bucket
@@ -584,14 +600,13 @@ function module:AutoPreset()
         if size and count <= size and (preset.autoSpec == "any" or tonumber(preset.autoSpec) == spec) then
             local score = 100 - size
             if tonumber(preset.autoSpec) == spec then score = score + 100 end
-            if score > best then winner, best = name, score end
+            Consider(name, score)
         end
         local settings = preset.settings or {}
         if bucket and settings["autoActivate" .. bucket .. "Players"]
             and settings["autoActivateSpec" .. spec]
             and settings["autoActivate" .. enemyType] then
-            local score = 300 - bucket
-            if score > best then winner, best = name, score end
+            Consider(name, 300 - bucket)
         end
     end
     -- Repeated roster/combat events must not undo a manual selection. Revisit
@@ -600,7 +615,7 @@ function module:AutoPreset()
         and self._autoPresetInstance == instanceType and self._autoPresetSpec == spec then return end
     self._autoPresetDB, self._autoPresetWinner = db, winner
     self._autoPresetInstance, self._autoPresetSpec = instanceType, spec
-    if winner and winner ~= db.activePreset then self:ApplyPreset(winner) end
+    if not keepManual and winner and winner ~= db.activePreset then self:ApplyPreset(winner) end
 end
 
 function module:Enable()
@@ -683,6 +698,7 @@ function module:Enable()
 end
 
 function module:Disable()
+    if CompactRaidFrameManager_EndEdit then CompactRaidFrameManager_EndEdit() end
     if self.HideMinimalPlayerHealth then self:HideMinimalPlayerHealth() end
     if self.DisableHeaderCastbars then self:DisableHeaderCastbars() end
     self:ApplyAuraBlacklist()
@@ -737,11 +753,12 @@ events:SetScript("OnEvent", function(_, event)
     local db = DB()
     if not db or db.enabled == false then return end
     module:RestoreActivePreset()
+    local manualApplied
     if event == "PLAYER_REGEN_ENABLED" then
         if module.pendingPreset then
             local preset = module.pendingPreset
             module.pendingPreset = nil
-            module:ApplyPreset(preset)
+            manualApplied = module:ApplyPreset(preset)
         end
         if module.pending then module.pending = nil; module:ApplySort(); module:ApplyQuickControls() end
         if module.pendingTestHide then module:HideTest() end
@@ -755,6 +772,6 @@ events:SetScript("OnEvent", function(_, event)
             module:SetRaidStylePartyFrames(CUF_CVar and CUF_CVar:GetCVarBool("useCompactPartyFrames"))
         end
     end
-    module:AutoPreset()
+    module:AutoPreset(manualApplied)
 end)
 

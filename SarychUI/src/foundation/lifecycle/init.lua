@@ -203,6 +203,17 @@ end
 
 -- Initialize function
 function SarychUI:OnInitialize()
+    local edit = type(_G.Sarych) == "table" and _G.Sarych.EditMode
+    if type(edit) == "table" and edit.provider == "warcraft-lab" and edit.BindStorage then
+        local account = _G.SarychEditModeAccount or {}
+        local character = _G.SarychEditModeCharacter or {}
+        local ok, err = pcall(edit.BindStorage, account, character)
+        if ok then
+            _G.SarychEditModeAccount, _G.SarychEditModeCharacter = account, character
+        else
+            print("SarychUI Sarych.EditMode: " .. tostring(err))
+        end
+    end
 
 
 	-- Load saved variables
@@ -259,6 +270,8 @@ function SarychUI:OnInitialize()
 	if not self.db.profile then
 		self.db.profile = self:GetDefaults().profile
 	end
+
+    if self.DragMode and self.DragMode.BindEditMode then self.DragMode:BindEditMode() end
 
 	if self.ApplyLockdownErrorSearchSettings then
 		self:ApplyLockdownErrorSearchSettings()

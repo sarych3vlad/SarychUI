@@ -20,6 +20,7 @@ local function ReloadAfterChange(revert)
 end
 
 local function RefreshStylePreviews()
+	if SUI.ActionBarTextPreview then SUI.ActionBarTextPreview:RefreshAll() end
 	if SUI.ActionBarAppearancePreview then SUI.ActionBarAppearancePreview:RefreshAll() end
 	if SUI.ActionBarColorPreview then SUI.ActionBarColorPreview:RefreshAll() end
 	if SUI.ActionBarTransparencyPreview then SUI.ActionBarTransparencyPreview:RefreshAll() end

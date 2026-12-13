@@ -333,8 +333,7 @@ local function IsNativeVehicleStatusBar(bar)
     -- UFL can refresh before this module's Initialize. Consult the same saved
     -- request/availability until the UI generation's mode has been latched.
     if not native and module._nativeVehicleModeLatched == nil then
-        local db = SarychUI.GetModuleProfile and SarychUI:GetModuleProfile(moduleName) or module.db
-        native = db and db.playerVehicleBlizzard == true and module.IsNativePlayerVehicleAllowed
+        native = module.IsNativePlayerVehicleAllowed
             and module:IsNativePlayerVehicleAllowed()
     end
     return native and (bar == PlayerFrameHealthBar or bar == PlayerFrameManaBar
@@ -1305,9 +1304,13 @@ function module:ApplyFramePositions()
             and relativePoint == "CENTER" and oldX == x and oldY == y then return end
         -- Prefer raw SetPoint: DragMode may intercept and re-apply getPoint().
         local data = SarychUI.DragMode and SarychUI.DragMode:GetFrameData(frameId)
-        local setPoint = (data and data.originalSetPoint) or frame.SetPoint
-        frame:ClearAllPoints()
-        setPoint(frame, "CENTER", UIParent, "CENTER", x, y)
+        if data and data.frame == frame and data.ApplyAnchor then
+            data:ApplyAnchor("CENTER", "CENTER", x, y, UIParent)
+        else
+            local setPoint = (data and data.originalSetPoint) or frame.SetPoint
+            frame:ClearAllPoints()
+            setPoint(frame, "CENTER", UIParent, "CENTER", x, y)
+        end
     end
 
     if self.IsNativePlayerVehicleMode and self:IsNativePlayerVehicleMode() then

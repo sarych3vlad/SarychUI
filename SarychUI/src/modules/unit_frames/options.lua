@@ -139,19 +139,20 @@ for cvar, event in pairs(statusTextCVars) do
 end
 local statusTextWatcher = CreateFrame("Frame")
 statusTextWatcher:RegisterEvent("CVAR_UPDATE")
-statusTextWatcher:SetScript("OnEvent", function(_, _, name)
-    if statusTextEvents[string.lower(tostring(name))] then
-        if module.RefreshStatusText then module:RefreshStatusText() end
-        RefreshConfig()
+local function StatusTextChanged(name)
+    local key = string.lower(tostring(name))
+    if not statusTextEvents[key] then return end
+    local groups = SarychUI.modules and SarychUI.modules.group_frames
+    if groups and groups.OnClassicTextCVar and (key == "partystatustext" or key == "status_text_party"
+        or key == "statustextpercentage" or key == "status_text_percent") then
+        groups:OnClassicTextCVar(key == "partystatustext" or key == "status_text_party")
     end
-end)
+    if module.RefreshStatusText then module:RefreshStatusText() end
+    RefreshConfig()
+end
+statusTextWatcher:SetScript("OnEvent", function(_, _, name) StatusTextChanged(name) end)
 -- SetCVar without its optional event argument is also used by other addons.
-hooksecurefunc("SetCVar", function(name)
-    if statusTextEvents[string.lower(tostring(name))] then
-        if module.RefreshStatusText then module:RefreshStatusText() end
-        RefreshConfig()
-    end
-end)
+hooksecurefunc("SetCVar", StatusTextChanged)
 
 local function StatusTextOption(cvar, name, order)
     return {
@@ -400,44 +401,6 @@ local function PositionBox(prefix, title, frameName, dragFlag, defaultX, default
             ResetFramePos(frameId .. "X", frameId .. "Y", defaultX, defaultY, frameId, _G[frameName])
         end,
     }
-    if prefix == "player" then
-        args.playerVehicleBlizzard = {
-            type = "toggle", name = "ui.unit_frames.vehicle.label",
-            desc = "ui.unit_frames.vehicle.description",
-            order = 4, width = "full",
-            disabled = function()
-                return not Enabled() or InCombatLockdown() or not module.IsNativePlayerVehicleAllowed
-                    or not module:IsNativePlayerVehicleAllowed()
-            end,
-            get = function() local db = FrameDB(); return db and db.playerVehicleBlizzard == true end,
-            set = function(_, value)
-                if not Enabled() or InCombatLockdown() or not module:IsNativePlayerVehicleAllowed() then return end
-                local db = FrameDB(); if not db then return end
-                local previous = db.playerVehicleBlizzard == true
-                value = value == true
-                if value == previous then return end
-                db.playerVehicleBlizzard = value
-                CloseFramePositionEditor(frameId, dragFlag)
-                RefreshConfig()
-                -- A clean UI load avoids carrying addon-owned PetFrame unit
-                -- fields or stored animation methods into the stock lifecycle.
-                SarychUI:ShowReloadPopup(SarychUI:T("ui.unit_frames.vehicle.reload"), function()
-                    db.playerVehicleBlizzard = previous
-                    RefreshConfig()
-                end)
-            end,
-        }
-        args.playerVehiclePending = {
-            type = "description", order = 6, width = "full",
-            name = "ui.unit_frames.vehicle.pending",
-            hidden = function()
-                local db = FrameDB()
-                local wanted = db and db.playerVehicleBlizzard == true and module.IsNativePlayerVehicleAllowed
-                    and module:IsNativePlayerVehicleAllowed() or false
-                return not module.IsNativePlayerVehicleMode or wanted == module:IsNativePlayerVehicleMode()
-            end,
-        }
-    end
     return { type = "group", name = title, order = order, inline = true, args = args }
 end
 
@@ -478,8 +441,6 @@ local function FramePositionPage(prefix, title, frameName, dragFlag, defaultX, d
     local frameId = prefix .. "Frame"
     local function Enabled() return module:IsFrameLayoutEnabled(frameId) end
     return { type = "group", name = title, order = order,
-        suiClientModeNote = prefix == "player",
-        suiClientModeFeature = prefix == "player" and "ui.unit_frames.vehicle.label" or nil,
         disabled = prefix == "pet" and function() return module.IsNativePlayerVehicleMode and module:IsNativePlayerVehicleMode() end or nil,
         suiDetailFooter = prefix == "pet" and function()
             if module.IsNativePlayerVehicleMode and module:IsNativePlayerVehicleMode() then

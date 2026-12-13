@@ -108,6 +108,8 @@ local function MakePetPreview(parent)
 	border:SetSize(128, 64)
 	border:SetPoint("TOPLEFT", 0, -2)
 	border:SetTexture("Interface\\TargetingFrame\\UI-SmallTargetingFrame")
+	local style = SarychUI_InterfaceStyle
+	if style and style.SetClassicBorder then style:SetClassicBorder(border, true) end
 
 	-- PetHitIndicator: CENTER TOPLEFT 28,-27 ; NumberFontNormalHuge
 	local hitFrame = CreateFrame("Frame", nil, f, nil, "unit_frames.appearance.pet:10")

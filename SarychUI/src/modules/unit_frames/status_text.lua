@@ -125,7 +125,7 @@ function module:ApplyStatusTextStyle()
         if not self:IsTextSectionEnabled("visibility") or db.textIndicatorMode == "bfa" then
             module:RefreshStatusBarText(bar)
         end
-    end, true)
+    end)
 end
 
 function module:ResetStatusTextStyle()

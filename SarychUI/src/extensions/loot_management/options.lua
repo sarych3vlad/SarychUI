@@ -14,6 +14,7 @@ function extension:Enable()
     self:Applypretty_lootalert()
     self:ApplyLootHistory()
     self:ApplyAdaptiveLootFrame()
+    self:ApplyQuickDisenchant()
     local tools = SUI.modules
     SarychUI.modules.loot_management:ApplyLootReanchor()
     SarychUI.modules.loot_management:ApplyLootRollCounts()
@@ -107,6 +108,7 @@ function extension:RefreshConfig() self:Enable() end
 function extension:Disable()
     self:Applypretty_lootalert(true)
     self:ApplyLootHistory(true)
+    self:ApplyQuickDisenchant(true)
     self:ApplyAdaptiveLootFrame(true)
     SarychUI.modules.loot_management:DisableLootReanchor()
     local counts = _G.SarychUI_LootRollCounts

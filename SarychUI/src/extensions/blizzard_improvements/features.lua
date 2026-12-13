@@ -20,6 +20,25 @@ local function DB()
     return SarychUI.db.profile.modules[moduleName]
 end
 
+-- A direct limit, independent of the current native distance multiplier.
+-- Only profile activation and explicit edits apply it. No zoom or CVar hooks.
+function SarychUI.modules.blizzard_improvements:GetCameraDistance()
+    local db = DB()
+    return max(0, min(50, floor((tonumber(db and db.cameraDistanceLimit) or 50) + 0.5)))
+end
+
+function SarychUI.modules.blizzard_improvements:ApplyCameraDistance()
+    local db = DB()
+    if not db or (db.enableCameraDistance ~= 1 and db.enableCameraDistance ~= true)
+        or not SarychUI:IsBlizzardImprovementsEnabled() then return end
+    local limit = self:GetCameraDistance()
+    local current = tonumber(GetCVar("cameraDistanceMax"))
+    if not current then return end
+    local factor = tonumber(GetCVar("cameraDistanceMaxFactor"))
+    if factor and factor ~= 1 then SetCVar("cameraDistanceMaxFactor", "1") end
+    if current ~= limit then SetCVar("cameraDistanceMax", tostring(limit)) end
+end
+
 local mouseButton = "1"
 
 S.escToOkHooked, S.origCancelOnClick = false, nil

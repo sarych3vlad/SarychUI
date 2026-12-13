@@ -229,19 +229,20 @@ local function NativeRowY(position)
     return y
 end
 
-function Framework:UpdateNativePetPosition(style)
+function Framework:ComputePetPosition(style)
     if not style.active or not MainMenuBar or not PetActionBarFrame then return end
+    local x, y = PETACTIONBAR_XPOS, PETACTIONBAR_YPOS
     local position = UIPARENT_MANAGED_FRAME_POSITIONS and UIPARENT_MANAGED_FRAME_POSITIONS.PETACTIONBAR_YPOS
     if position and type(position.baseY) == "number" then
         -- Pets are beside stances, so ignore the stock extra row named
         -- justBottomRightAndShapeshift. Rebuild Y instead of subtracting twice.
-        PETACTIONBAR_YPOS = NativeRowY(position)
+        y = NativeRowY(position)
     end
-    if not ActionButton1 or not ActionButton12 or not PetActionButton1 or not PetActionButton10 then return end
+    if not ActionButton1 or not ActionButton12 or not PetActionButton1 or not PetActionButton10 then return x, y end
     local left, right = ActionButton1:GetLeft(), ActionButton12:GetRight()
     local petLeft, petRight = PetActionButton1:GetLeft(), PetActionButton10:GetRight()
     local barLeft, frameLeft = MainMenuBar:GetLeft(), PetActionBarFrame:GetLeft()
-    if not left or not right or not petLeft or not petRight or not barLeft or not frameLeft then return end
+    if not left or not right or not petLeft or not petRight or not barLeft or not frameLeft then return x, y end
     left = left * ActionButton1:GetEffectiveScale()
     right = right * ActionButton12:GetEffectiveScale()
     petLeft = petLeft * PetActionButton1:GetEffectiveScale()
@@ -262,11 +263,23 @@ function Framework:UpdateNativePetPosition(style)
         local _, frameY = PetActionBarFrame:GetCenter()
         local bottomInset = (buttonY - PetActionButton1:GetHeight()/2) * PetActionButton1:GetEffectiveScale()
             - (frameY - PetActionBarFrame:GetHeight()/2) * petScale
-        PETACTIONBAR_XPOS = (targetLeft - barLeft * mainScale - inset) / petScale
-        PETACTIONBAR_YPOS = (targetBottom - bottomInset) / petScale + PetActionBarFrame:GetHeight()
-        return
+        x = (targetLeft - barLeft * mainScale - inset) / petScale
+        y = (targetBottom - bottomInset) / petScale + PetActionBarFrame:GetHeight()
+    else
+        local forms = self:HasClassBar() and 1 or 0
+        local targetLeft = self:PetLeft(left, right, petRight - petLeft, forms)
+        x = (targetLeft - barLeft * MainMenuBar:GetEffectiveScale() - inset) / petScale
     end
-    local forms = self:HasClassBar() and 1 or 0
-    local targetLeft = self:PetLeft(left, right, petRight - petLeft, forms)
-    PETACTIONBAR_XPOS = (targetLeft - barLeft * MainMenuBar:GetEffectiveScale() - inset) / petScale
+    return x, y
+end
+
+function Framework:UpdateNativePetPosition(style)
+    local x, y = self:ComputePetPosition(style)
+    -- Stock combat slides read these globals. Keep custom offsets local
+    -- when the shared AnimationSystem is also swapping Player/Pet.
+    if not self:UsesNativeVehicleSwap() then
+        if x ~= nil and x ~= PETACTIONBAR_XPOS then PETACTIONBAR_XPOS = x end
+        if y ~= nil and y ~= PETACTIONBAR_YPOS then PETACTIONBAR_YPOS = y end
+    end
+    return x, y
 end

@@ -73,7 +73,7 @@ function A:LayoutGCD()
     local host=module:GetStyleFrame("player") or CastingBarFrame
     if not host then return end
     SUI.TimingBars:LayoutGCD(self.gcd,host,cfg,module:IsDragonflight())
-    if self.testCast then self.testCast:Refresh(host,module:IsDragonflight()) end
+    if self.showTestCast and self.testCast then self.testCast:Refresh(host,module:IsDragonflight()) end
 end
 function A:IsHandActive(hand)
     local lib=Lib()
@@ -107,7 +107,7 @@ function A:Tick(now)
         else bar:Hide() end
     end
     if self.testing then
-        if self.testCast then self.testCast:Draw((now-self.testStart)%5,5);self.testCast:Show() end
+        if self.showTestCast and self.testCast then self.testCast:Draw((now-self.testStart)%5,5);self.testCast:Show() end
         pending=true
     elseif self.testCast then self.testCast:Hide() end
     if self.testing and self.gcdOn then
@@ -166,10 +166,11 @@ function A:Refresh()
     if not castEnabled then self.testing=false;self.testStart=nil end
     if not (castEnabled and swing.enabled) and not gcdEnabled and not self.testing then self:Disable();return end
     self:Ensure();self.active=true
-    if self.testing and not self.testCast and SUI.CastbarTimerPreview then
+    self.showTestCast=self.testing and module:IsCastbarEnabled()
+    if self.showTestCast and not self.testCast and SUI.CastbarTimerPreview then
         self.testCast=SUI.CastbarTimerPreview:CreatePlayerTest()
     end
-    if not self.testing and self.testCast then self.testCast:Hide() end
+    if not self.showTestCast and self.testCast then self.testCast:Hide() end
     self.swingOn=castEnabled and swing.enabled==true
     self.gcdOn=gcdEnabled
     if self.swingOn and not self.subscribed then
@@ -231,6 +232,7 @@ function A:Move(hand)
     self:Layout();self:Wake()
 end
 function A:Disable()
+    self.showTestCast=false
     self.testing=false;self.testStart=nil
     if self.testCast then self.testCast:Hide() end
     self.active=false;self.swingOn=false;self.gcdOn=false;self.gcdStart=nil;self.updating=false

@@ -18,9 +18,11 @@ local unitFrames = {
 	"MiniMapMeetingStoneBorder", "MiniMapRecordingBorder",
 	"CharacterFrameTitleBg", "CharacterFrameBg",
 }
+local partyFrames = {}
 for i = 1, 4 do
-	unitFrames[#unitFrames + 1] = "PartyMemberFrame" .. i .. "Texture"
-	unitFrames[#unitFrames + 1] = "PartyMemberFrame" .. i .. "PetFrameTexture"
+	partyFrames[#partyFrames + 1] = "PartyMemberFrame" .. i .. "Texture"
+	partyFrames[#partyFrames + 1] = "PartyMemberFrame" .. i .. "VehicleTexture"
+	partyFrames[#partyFrames + 1] = "PartyMemberFrame" .. i .. "PetFrameTexture"
 end
 
 local bars = {
@@ -80,6 +82,12 @@ function Style:TintTexture(region)
 		or not region or not region.SetVertexColor or not region.GetVertexColor then return end
 	local state = tinted[region]
 	if not state then
+		-- Exclude the toggle even when reached through a generic region scan.
+		local path = region.GetTexture and region:GetTexture()
+		if type(path) == "string" then
+			local file = path:lower():match("[^/\\]+$")
+			if file == "raidpanel-toggle" or file == "raidpanel-toggle.blp" then return end
+		end
 		local r, g, b, a = region:GetVertexColor()
 		state = { setter = region.SetVertexColor, color = { r or 1, g or 1, b or 1, a or 1 } }
 		tinted[region] = state
@@ -96,9 +104,36 @@ function Style:TintTexture(region)
 	SarychUI.Frameworks.SetVertexColorIfChanged(region, state.setter, r, g, b, state.color[4] * a)
 end
 
+local function RestoreTint(region)
+	local state = tinted[region]
+	if not state then return end
+	region.SetVertexColor = state.setter
+	state.setter(region, unpack(state.color))
+	tinted[region] = nil
+end
+
+-- Keep dynamically created borders available across style switches.
+local classicBorders = setmetatable({}, { __mode = "k" })
+function Style:SetClassicBorder(region, classic)
+	if not region then return end
+	if classic then
+		classicBorders[region] = true
+		self:TintTexture(region)
+	elseif classicBorders[region] then
+		classicBorders[region] = nil
+		RestoreTint(region)
+	end
+end
+
+function Style:ApplyPartyArtwork()
+	if self.enabled then TintList(partyFrames) end
+end
+
 function Style:ApplyFrames()
 	if not self.enabled then return end
 	TintList(unitFrames)
+	self:ApplyPartyArtwork()
+	for region in pairs(classicBorders) do self:TintTexture(region) end
 	TintList(bars)
 	TintList(arena)
 	TintList({ "MainMenuBarLeftEndCap", "MainMenuBarRightEndCap" })
@@ -216,7 +251,8 @@ function Style:ApplyCompactRaid()
 	end
 	local toggle = _G.CompactRaidFrameManagerToggleButton
 	if toggle then
-		for _, method in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetHighlightTexture" }) do
+		-- RaidPanel-Toggle uses both halves of the normal texture. Leave its color native.
+		for _, method in ipairs({ "GetPushedTexture", "GetHighlightTexture" }) do
 			if toggle[method] then self:TintTexture(toggle[method](toggle)) end
 		end
 	end
@@ -243,11 +279,7 @@ function Style:RestoreFrames()
 		state.iconCrop = SarychUI.Frameworks.SetIconCrop(nil, state.iconCrop, false)
 		state.border:Hide()
 	end
-	for region, state in pairs(tinted) do
-		region.SetVertexColor = state.setter
-		state.setter(region, unpack(state.color))
-		tinted[region] = nil
-	end
+	for region in pairs(tinted) do RestoreTint(region) end
 end
 
 function Style:RefreshFrameGloss()

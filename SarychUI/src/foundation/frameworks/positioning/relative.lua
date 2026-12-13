@@ -43,7 +43,11 @@ function RelativePosition:Apply(frameId, frame, anchor, x, y)
     local drag = SarychUI.DragMode
     local data = drag and drag:GetFrameData(frameId)
     if data and (data.isMoving or data.justDragged) then return end
-    local setPoint = (data and data.originalSetPoint) or frame.SetPoint
-    frame:ClearAllPoints()
-    setPoint(frame, anchor[1], anchor[2], anchor[3], anchor[4] + x, anchor[5] + y)
+    if data and data.frame == frame and data.ApplyAnchor then
+        data:ApplyAnchor(anchor[1], anchor[3], anchor[4] + x, anchor[5] + y, anchor[2])
+    else
+        local setPoint = (data and data.originalSetPoint) or frame.SetPoint
+        frame:ClearAllPoints()
+        setPoint(frame, anchor[1], anchor[2], anchor[3], anchor[4] + x, anchor[5] + y)
+    end
 end

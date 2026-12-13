@@ -57,6 +57,25 @@ function SarychUI.modules.loot_management:GetLootOptions()
 									Refresh()
 								end,
 							},
+							quickDisenchant = {
+								type = "toggle", name = "ui.loot.quick_disenchant", order = 1.1,
+								desc = "ui.loot.quick_disenchant_desc", suiHelpIcon = true, width = "full",
+								get = function() return SarychUI.db.profile.modules.loot_management.quickDisenchant == true end,
+								set = function(_, value)
+									SarychUI.db.profile.modules.loot_management.quickDisenchant = value == true
+									module:ApplyQuickDisenchant()
+									Refresh()
+								end,
+							},
+							quickDisenchantKey = {
+								type = "select", name = "ui.modifier_key_47d87a5e", order = 1.2, width = "full",
+								values = { [1] = "SHIFT", [2] = "ALT", [3] = "CTRL", __order = { 1, 2, 3 } },
+								hidden = function() return SarychUI.db.profile.modules.loot_management.quickDisenchant ~= true end,
+								get = function() return SarychUI.db.profile.modules.loot_management.quickDisenchantKey or 1 end,
+								set = function(_, value)
+									SarychUI.db.profile.modules.loot_management.quickDisenchantKey = tonumber(value) or 1
+								end,
+							},
 							enableLootRollCounts = {
 								type = "toggle",
 								name = "ui.show_counters_on_loot_roll_icons_ee0c0f95",

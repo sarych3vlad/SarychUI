@@ -80,6 +80,31 @@ local function GetBasePosition()
 end
 
 local function GetSideBarOffsetX()
+	-- MainMenuBar_ToPlayerArt shows the bars before hiding VehicleMenuBar.
+	-- The last UIParent pass can therefore still describe vehicle art.
+	local rule = UIPARENT_MANAGED_FRAME_POSITIONS and UIPARENT_MANAGED_FRAME_POSITIONS.CONTAINER_OFFSET_X
+	if rule and MultiBarRight and MultiBarLeft and MultiBarRight.IsShown and MultiBarLeft.IsShown then
+		local base = tonumber(rule.baseX) or 0
+		if VehicleMenuBar and VehicleMenuBar.IsShown and VehicleMenuBar:IsShown() then return base end
+		local width
+		if MultiBarLeft:IsShown() then width = rule.rightLeft
+		elseif MultiBarRight:IsShown() then width = rule.rightRight
+		else return base end
+		if width then
+			-- Follow the actual FrameXML slide, including reverse playback.
+			-- Its travel exceeds the resting reservation: stop at the saved X.
+			if MultiBarRight.animating and MultiBarRight.GetPoint then
+				local p, parent, rp, x = MultiBarRight:GetPoint(1)
+				if p == "BOTTOMRIGHT" and parent == UIParent and rp == p and x then
+					return base + math.max(0, width - math.max(0, x))
+				end
+			elseif MainMenuBar and MainMenuBar.state == "vehicle" then
+				-- The slide can finish before UNIT_ENTERED_VEHICLE hides the bars.
+				return base
+			end
+			return base + width
+		end
+	end
 	return tonumber(CONTAINER_OFFSET_X) or 0
 end
 
@@ -373,7 +398,9 @@ local function RegisterQuestTrackerDrag()
 		dragWidth = 230,
 		dragHeight = 280,
 		dragText = "Трекер заданий",
-		interceptSetPoint = true,
+		-- Blizzard moves WatchFrame, never our private anchor. DragMode's
+		-- native-frame interceptor would discard our own slide points in combat.
+		interceptSetPoint = false,
 		getPoint = function()
 			local x, y = GetEffectivePosition()
 			return { "TOPRIGHT", UIParent, "TOPRIGHT", x, y }
@@ -474,6 +501,48 @@ end
 local function InstallQuestTrackerHooks()
 	if QT.hooksInstalled then return end
 	if not WatchFrame then return end
+	-- Read the final state once, outside Blizzard's show/hide stack.
+	local function RefreshSideBars()
+		QT.sideBarsPending = nil
+		if QT.applied then ApplyDragonflightPosition() end
+	end
+	local function QueueSideBars()
+		if QT.sideBarsPending or not QT.applied or not IsDragonflightPositionEnabled() then return end
+		QT.sideBarsPending = true
+		ScheduleTimer(0, RefreshSideBars)
+	end
+	local function ObserveBar(bar)
+		if not bar or not bar.HookScript then return end
+		bar:HookScript("OnShow", QueueSideBars)
+		bar:HookScript("OnHide", QueueSideBars)
+	end
+	ObserveBar(MultiBarRight)
+	ObserveBar(MultiBarLeft)
+	ObserveBar(VehicleMenuBar)
+	if SetUpAnimation and hooksecurefunc then
+		local slide = CreateFrame("Frame")
+		local function FollowSideBar(self)
+			if not QT.applied or not IsDragonflightPositionEnabled() then
+				self:SetScript("OnUpdate", nil)
+				return
+			end
+			if not MultiBarRight.animating then
+				self:SetScript("OnUpdate", nil)
+				ApplyDragonflightPosition()
+			elseif QT.anchor and not IsQuestTrackerDragging() then
+				-- Replace only the existing point. Never clear WatchFrame's
+				-- rectangle or trigger a full quest layout on animation ticks.
+				local x, y = GetEffectivePosition()
+				QT.anchor:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
+			end
+		end
+		hooksecurefunc("SetUpAnimation", function(frame)
+			if frame == MultiBarRight and QT.applied and IsDragonflightPositionEnabled() then
+				slide:SetScript("OnUpdate", FollowSideBar)
+			end
+		end)
+		if MultiBarRight and MultiBarRight.animating then slide:SetScript("OnUpdate", FollowSideBar) end
+	end
 	if VehicleSeatIndicator then
 		local function RefreshSeatReservation()
 			if QT.applied then ApplyDragonflightPosition() end

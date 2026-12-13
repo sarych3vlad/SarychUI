@@ -286,7 +286,7 @@ function BFA:ApplyAppearance()
 end
 
 function BFA:UpdatePetPositionValues()
-	Framework:UpdateNativePetPosition(self)
+	return Framework:UpdateNativePetPosition(self)
 end
 
 function BFA:EnablePetVisibility()
@@ -345,10 +345,10 @@ function BFA:ApplyPlayerLayout()
 	StyleStatusBars()
 	self:EnablePetVisibility()
     module:LayoutPresetSidePanels(self)
-	self:UpdatePetPositionValues()
-	if PetActionBarFrame and (self.petDriverRegistered or PetActionBarFrame:IsShown()) and PETACTIONBAR_YPOS
+	local petX, petY = self:UpdatePetPositionValues()
+	if PetActionBarFrame and (self.petDriverRegistered or PetActionBarFrame:IsShown()) and petX and petY
 		and PetActionBarFrame.mode ~= "show" and PetActionBarFrame.mode ~= "hide" then
-		SetPoint(PetActionBarFrame, "TOPLEFT", MainMenuBar, "BOTTOMLEFT", PETACTIONBAR_XPOS, PETACTIONBAR_YPOS)
+		SetPoint(PetActionBarFrame, "TOPLEFT", MainMenuBar, "BOTTOMLEFT", petX, petY)
 	end
 	StyleAllHotkeys()
 	self:ApplyAppearance()

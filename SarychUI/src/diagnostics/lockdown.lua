@@ -55,7 +55,13 @@ function SarychUI:ApplyLockdownErrorSearchSettings()
 	SetEnabled(system and (system.lockdownErrorSearch == true or system.lockdownErrorSearch == 1) or false)
 end
 
+-- Keep the earliest vehicle block in a burst, even if later errors
+-- scroll it out of the chat history. No frame references or saved data.
+local firstVehicle, lastVehicleTime, capturing
+local exitTime, exitPhase, quietCapture, exitReport
 local function Chat(msg)
+    if capturing and #capturing < 48 then capturing[#capturing+1] = msg end
+    if quietCapture then return end
 	if DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.AddMessage then
 		DEFAULT_CHAT_FRAME:AddMessage(msg)
 	elseif print then
@@ -111,10 +117,11 @@ end
 -- Read-only, bounded snapshot. Recorded writers are clues, not proof of the
 -- original taint source; an event stack cannot reconstruct prior writes.
 local function IsVehicleReport(func, stack)
+    if exitReport then return true end
     -- The client reports the callback name, not the animated frame/method.
     if type(stack) == "string" and stack:find("AnimationSystem.lua:", 1, true) then return true end
     if type(func) ~= "string" then return false end
-    for _, name in ipairs({ "MainMenu", "Possess", "Shapeshift", "Vehicle", "MultiBar" }) do
+    for _, name in ipairs({ "MainMenu", "Possess", "Shapeshift", "Vehicle", "MultiBar", "PetFrame", "PlayerFrame" }) do
         if func:find(name, 1, true) then return true end
     end
     return false
@@ -139,7 +146,7 @@ local function PrintSecuritySnapshot(func, stack)
         fields[field] = true
         local ok, secure, writer = pcall(issecurevariable, object, field)
         if not ok then failed = failed + 1
-        elseif secure == false then
+        elseif secure == false or (secure == nil and writer ~= nil) then
             shown = shown + 1
             Chat(PREFIX .. " taint " .. Text(label) .. " <- " .. Text(writer))
         end
@@ -167,6 +174,23 @@ local function PrintSecuritySnapshot(func, stack)
                 "animStartTime", "animReverse", "animPostFunc", "ignoreFramePositionManager",
                 "inSeat", "inSequence", "animFinished", "unit" }) do
                 Check(frame, field, name .. "." .. field)
+            end
+        end
+        for _, field in ipairs({"showgrid","mode","slideTimer","completed","locked","ctrlPressed"}) do
+            Check(PetActionBarFrame, field, "PetActionBarFrame." .. field)
+        end
+        for _, name in ipairs({ "AuraButton_Update", "RefreshDebuffs", "BuffFrame_Update",
+            "BUFF_ACTUAL_DISPLAY", "DEBUFF_ACTUAL_DISPLAY", "CONSOLIDATE_BUFFS" }) do
+            Check(_G, name, name)
+        end
+        for _, name in ipairs({ "PETACTIONBAR_XPOS", "PETACTIONBAR_YPOS", "PetFrame_Update",
+            "UnitFrame_SetUnit", "UnitFrame_Update", "PlayerFrame_Update", "PetActionBar_UpdatePositionValues" }) do
+            Check(_G, name, name)
+        end
+        for _, name in ipairs({ "PlayerFrameHealthBar", "PlayerFrameManaBar", "PetFrameHealthBar", "PetFrameManaBar" }) do
+            for _, field in ipairs({ "unit", "lockValues", "lockColor", "powerType", "showNumeric",
+                "forceShow", "textLockable", "TextString", "isZero", "zeroText", "value" }) do
+                Check(_G[name], field, name .. "." .. field)
             end
         end
         for _, name in ipairs({ "MainMenuBar_OnEvent", "MainMenuBar_UpdateArt",
@@ -248,6 +272,12 @@ local function PrintLockdown(source, addon, func, stack, now, repeats)
             .. " vehicleUnit=" .. Flag(Call(UnitExists, "vehicle"))
             .. " | raid=" .. Text(Call(GetNumRaidMembers))
             .. " party=" .. Text(Call(GetNumPartyMembers)))
+        local modules = SarychUI.modules or {}
+        local edit = type(_G.Sarych) == "table" and _G.Sarych.EditMode
+        local backend = type(edit) == "table" and edit.PlayerFrame
+        Chat(PREFIX .. " панели=" .. Text(modules.mainmenubar and modules.mainmenubar._bootBarStyle)
+            .. " swap=" .. Flag(modules.frame and modules.frame._nativeVehicleModeLatched)
+            .. " EditMode=" .. Text(type(backend) == "table" and backend.status or "нет"))
         -- Snapshot only; never hook or replay the shared native animation loop.
         for _, name in ipairs({ "MainMenuBar", "VehicleMenuBar", "MultiBarRight", "PlayerFrame", "PetFrame" }) do
             local frame = _G[name]
@@ -279,12 +309,14 @@ local function PrintLockdown(source, addon, func, stack, now, repeats)
     end
 end
 
-local function Report(source, addon, func, automatic)
-    if reporting or (not automatic and not IsEnabled()) then return end
+local function Report(source, addon, func, automatic, duringExit)
+    if reporting then return end
+    local quiet = not automatic and not IsEnabled()
+    if quiet and (not duringExit or firstVehicle) then return end
     local now = Call(GetTime) or 0
     local key = tostring(source) .. "|" .. tostring(addon) .. "|" .. tostring(func)
     local previous = recent[key]
-    if previous and now >= previous.time and now - previous.time < REPEAT_SECONDS then
+    if not (duringExit and not firstVehicle) and previous and now >= previous.time and now - previous.time < REPEAT_SECONDS then
         previous.repeats = previous.repeats + 1
         return
     end
@@ -302,8 +334,17 @@ local function Report(source, addon, func, automatic)
     -- Capture synchronously, before the protected pcall used to print details.
     local luaError = source == "LuaError"
     local stack = Call(debugstack, 3, luaError and 24 or 12, luaError and 8 or 4)
+    exitReport, quietCapture = duringExit, quiet
+    if not luaError and IsVehicleReport(func, stack) then
+        if not lastVehicleTime or now < lastVehicleTime or now - lastVehicleTime >= REPEAT_SECONDS then
+            firstVehicle = {}
+            capturing = firstVehicle
+        end
+        lastVehicleTime = now
+    end
     local ok, err = pcall(PrintLockdown, source, addon, func, stack, now, repeats)
-    if not ok then pcall(Chat, PREFIX .. " часть отчёта недоступна: " .. Text(err)) end
+    capturing, quietCapture, exitReport = nil, nil, nil
+    if not ok and not quiet then pcall(Chat, PREFIX .. " часть отчёта недоступна: " .. Text(err)) end
     reporting = false
 end
 
@@ -365,6 +406,9 @@ end
 local watcher = CreateFrame("Frame")
 watcher:RegisterEvent("ADDON_ACTION_FORBIDDEN")
 watcher:RegisterEvent("ADDON_ACTION_BLOCKED")
+watcher:RegisterEvent("MACRO_ACTION_BLOCKED")
+watcher:RegisterEvent("UNIT_EXITING_VEHICLE")
+watcher:RegisterEvent("UNIT_EXITED_VEHICLE")
 watcher:RegisterEvent("ADDON_LOADED")
 watcher:RegisterEvent("PLAYER_LOGIN")
 watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -374,10 +418,22 @@ watcher:SetScript("OnEvent", function(_, event, addon, func)
         if addon == "Blizzard_DebugTools" then InstallNativeErrorHooks() end
     elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
         reloadPhase = event
-    elseif event == "ADDON_ACTION_FORBIDDEN" or event == "ADDON_ACTION_BLOCKED" then
+    elseif event == "UNIT_EXITING_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
+        if addon ~= "player" then return end
+        local now = Call(GetTime) or 0
+        -- An animation can finish between these events. Keep its first
+        -- failure through EXITED, even if the second callback fails too.
+        if event == "UNIT_EXITING_VEHICLE" or exitPhase ~= "UNIT_EXITING_VEHICLE" then
+            firstVehicle, lastVehicleTime = nil, nil
+        end
+        exitTime, exitPhase = now, event
+    elseif event == "ADDON_ACTION_FORBIDDEN" or event == "ADDON_ACTION_BLOCKED" or event == "MACRO_ACTION_BLOCKED" then
         -- UIParent handles these first: only FORBIDDEN opens the addon popup.
         local popup = event == "ADDON_ACTION_FORBIDDEN" and Call(StaticPopup_Visible, event)
-        Report(event, addon, func, popup or IsCombatReloadTrace())
+        local elapsed = exitTime and (Call(GetTime) or 0) - exitTime
+        local duringExit = elapsed and elapsed >= 0 and elapsed <= 5
+        if event == "MACRO_ACTION_BLOCKED" and not duringExit then return end
+        Report(event, addon, func, popup or IsCombatReloadTrace(), duringExit)
     end
 end)
 InstallNativeErrorHooks()
@@ -412,6 +468,11 @@ end
 SLASH_SARYCHUILOCKDOWN1 = "/slockdown"
 SlashCmdList["SARYCHUILOCKDOWN"] = function(msg)
     msg = (strlower or string.lower)(msg or "")
+    if msg == "first" then
+        if not firstVehicle then Chat(PREFIX .. " нет сохранённой блокировки транспорта"); return end
+        for _, line in ipairs(firstVehicle) do Chat(line) end
+        return
+    end
     if msg == "off" then
         COMBAT_RELOAD_TRACE = false
         SetEnabled(false)

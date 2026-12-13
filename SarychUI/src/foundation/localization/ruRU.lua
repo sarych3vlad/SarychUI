@@ -2072,6 +2072,7 @@ SarychUI.RegisterUIMap("ruRU", {
     ["ui.cc.gcd_timer"] = "Отображать таймер GCD",
     ["ui.cc.gcd_edge"] = "Золотистый край GCD",
     ["ui.cc.gcd_edge_desc"] = "Показывать золотистый луч кругового GCD на панелях действий, питомца и стоек.",
+    ["ui.cc.aura_text_hint"] = "Если на аурах цели или фокуса нет текста таймера, уменьшите минимальный масштаб и размер иконки в блоке «Условия отображения».",
     ["ui.cc.gcd_bar_display"] = "Отображение полосы",
     ["ui.attack.gcd"] = "Полоса GCD",
 
@@ -2780,15 +2781,10 @@ SarychUI.RegisterUIMap("ruRU", {
 
 
 SarychUI.RegisterUIMap("ruRU", {
-    ["ui.unit_frames.vehicle.label"] = "Стандартное поведение Blizzard при транспорте",
-    ["ui.unit_frames.vehicle.description"] = "Сохраняет штатную смену игрока и транспорта и анимацию Blizzard в выбранной позиции. Требуются активный расширенный режим и поддержка перемещения в Control. Изменение режима применяется после перезагрузки интерфейса.",
-    ["ui.unit_frames.vehicle.unavailable"] = "Поддержка перемещения PlayerFrame в Control не обнаружена. Включите отдельный пункт транспорта в Control и полностью перезапустите игру.",
-    ["ui.unit_frames.vehicle.reload"] = "Для смены поведения рамки игрока при транспорте требуется перезагрузка интерфейса.",
     ["ui.unit_frames.vehicle.pet_note"] = "В режиме Blizzard при транспорте малая рамка использует штатные положение и масштаб относительно игрока. Ваши настройки сохранены.",
     ["ui.unit_frames.vehicle.status"] = "Рамка игрока и транспорт",
 })
 
-SarychUI.RegisterUIMap("ruRU", { ["ui.unit_frames.vehicle.pending"] = "Поведение транспорта изменится после перезагрузки интерфейса (/reload)." })
 
 SarychUI.RegisterUIMap("ruRU", {
     ["ui.unit_frames.vehicle.anchor_conflict"] = "Конфликт привязки PlayerFrame: отключите перемещение рамки другим аддоном и перезагрузите интерфейс.",

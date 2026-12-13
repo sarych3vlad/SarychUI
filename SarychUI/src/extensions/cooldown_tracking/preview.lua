@@ -68,6 +68,8 @@ local function Classic(parent, sample)
 	chrome:EnableMouse(false)
 	local art = chrome:CreateTexture(nil, "ARTWORK")
 	art:SetTexture(PARTY_ART)
+	local style = SarychUI_InterfaceStyle
+	if style and style.SetClassicBorder then style:SetClassicBorder(art, true) end
 	art:SetSize(128, 64)
 	art:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -2)
 	local name = chrome:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -104,6 +106,8 @@ local function Arena(parent, sample)
 	chrome:SetFrameLevel(math.max(health:GetFrameLevel(), power:GetFrameLevel()) + 1)
 	local art = chrome:CreateTexture(nil, "ARTWORK")
 	art:SetTexture("Interface\\ArenaEnemyFrame\\UI-ArenaTargetingFrame")
+	local style = SarychUI_InterfaceStyle
+	if style and style.SetClassicBorder then style:SetClassicBorder(art, true) end
 	art:SetTexCoord(0, 0.796, 0, 0.5)
 	art:SetSize(102, 32)
 	art:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -2)

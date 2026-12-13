@@ -732,6 +732,7 @@ CUFProfileActionTable = {
 							end,
 
 	--State
-	locked = CompactUnitFrameProfiles_GenerateRaidManagerSetting("Locked"),
+	-- Never resume an interrupted editing session from an older preset.
+	locked = function() CompactRaidFrameManager_SetSetting("Locked", true) end,
 	shown = CompactUnitFrameProfiles_GenerateRaidManagerSetting("IsShown"),
 }

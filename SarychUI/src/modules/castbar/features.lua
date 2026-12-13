@@ -11,7 +11,9 @@ function S.CastbarTimersDB()
 	return modules and modules.castbar
 end
 
-S.castbarTimersHooked = false
+-- A private driver lets us detach OnUpdate completely without touching
+-- another addon's bar.timer, updateInterval or native frame scripts.
+local drivers = {}
 
 local function CreateCastingBarTimer(parentFrame, offsetX, offsetY, fontSize)
     if not parentFrame then return nil end
@@ -56,21 +58,18 @@ function S.ResolveCastbarUnit(bar)
 end
 
 function S.HideCastbarTimer(bar)
-    if bar and bar.timer then
-        bar.timer:SetText("")
-        bar.timer:Hide()
+    local driver = drivers[bar]
+    if driver then
+        driver:SetScript("OnUpdate", nil)
+        driver.timer:Hide()
+        driver:Hide()
     end
 end
 
-local function UpdateCastingBar(self, elapsed)
-    if not self.timer then return end
-
-    -- Settings live under «Кастбар».
+local function UpdateCastingBar(driver, elapsed)
+    local self = driver:GetParent()
     local db = S.CastbarTimersDB()
-    if not db or not db.enabled then
-        self.timer:SetText("")
-        return
-    end
+    if not db or not db.enabled or db.castbarsEnabled == false then return end
 
     local unitType = S.ResolveCastbarUnit(self)
     local function IsCastbarEnabled()
@@ -86,23 +85,19 @@ local function UpdateCastingBar(self, elapsed)
     end
 
     if not IsCastbarEnabled() then
-        self.timer:SetText("")
+        driver.timer:SetText("")
         return
     end
 
-    -- Update interval check
-    if not self.updateInterval then
-        self.updateInterval = 0.1
-    end
-    self.updateInterval = self.updateInterval - elapsed
-    if self.updateInterval > 0 then return end
-    self.updateInterval = 0.1
+    driver.remaining = driver.remaining - elapsed
+    if driver.remaining > 0 then return end
+    driver.remaining = 0.1
 
     local timeLeft, maxValue, casting, channeling
     if self.castingEx or self.channelingEx then
         maxValue = (self.endTime or 0) - (self.startTime or 0)
         if maxValue <= 0 then
-            self.timer:SetText("")
+            driver.timer:SetText("")
             return
         end
         if self.channelingEx then
@@ -121,7 +116,7 @@ local function UpdateCastingBar(self, elapsed)
         maxValue = self.maxValue or 0
         channeling = true
     else
-        self.timer:SetText("")
+        driver.timer:SetText("")
         return
     end
 
@@ -130,33 +125,23 @@ local function UpdateCastingBar(self, elapsed)
     local maximum = formatter and formatter.CompactMinutes(maxValue)
     if casting then
         if unitType == "player" then
-            self.timer:SetText(format(" %s / %s ", compact or format("%2.1f", timeLeft), maximum or format("%1.1f", maxValue)))
+            driver.timer:SetText(format(" %s / %s ", compact or format("%2.1f", timeLeft), maximum or format("%1.1f", maxValue)))
         else
-            self.timer:SetText(compact and (" "..compact.." ") or format(" %.1f ", timeLeft))
+            driver.timer:SetText(compact and (" "..compact.." ") or format(" %.1f ", timeLeft))
         end
     elseif channeling then
-        self.timer:SetText(compact and (" "..compact.." ") or format(" %.1f ", timeLeft))
+        driver.timer:SetText(compact and (" "..compact.." ") or format(" %.1f ", timeLeft))
     else
-        self.timer:SetText("")
+        driver.timer:SetText("")
     end
 end
 
 function SarychUI.modules.castbar:ApplyCastbarTimers()
     local db = S.CastbarTimersDB()
-    if not db or not db.enabled then
-        -- Disable if module is disabled
-        if S.castbarTimersHooked then
-            SarychUI.modules.castbar:DisableCastbarTimers()
-        end
-        return
-    end
-
-    if db.enableCastbarTimers == 1 then
-        SarychUI.modules.castbar:EnableCastbarTimers()
+    if db and db.enabled and db.enableCastbarTimers == 1 and self:IsCastbarEnabled() then
+        self:EnableCastbarTimers()
     else
-        if S.castbarTimersHooked then
-            SarychUI.modules.castbar:DisableCastbarTimers()
-        end
+        self:DisableCastbarTimers()
     end
 end
 
@@ -173,30 +158,29 @@ end
 
 function S.ApplyPlayerCastbarTimerOffset()
     local bar = S.GetCastbarStyleFrame("player")
-    if not bar or not bar.timer then
-        return
-    end
+    local driver = drivers[bar]
+    if not driver then return end
     local ox, oy = S.GetPlayerCastbarTimerOffset()
-    bar.timer:ClearAllPoints()
-    bar.timer:SetPoint("CENTER", bar, "CENTER", ox, oy)
+    driver.timer:ClearAllPoints()
+    driver.timer:SetPoint("CENTER", bar, "CENTER", ox, oy)
 end
 
 function S.EnsureCastbarTimer(bar, offsetX, offsetY, fontSize)
     if not bar then return end
-    if not bar.timer then
-        bar.timer = CreateCastingBarTimer(bar, offsetX, offsetY, fontSize)
+    local driver = drivers[bar]
+    if not driver then
+        driver = CreateFrame("Frame", nil, bar)
+        driver.timer = CreateCastingBarTimer(bar, offsetX, offsetY, fontSize)
+        drivers[bar] = driver
     else
-        bar.timer:ClearAllPoints()
-        bar.timer:SetPoint("CENTER", bar, "CENTER", offsetX, offsetY)
-        bar.timer:Show()
+        driver.timer:ClearAllPoints()
+        driver.timer:SetPoint("CENTER", bar, "CENTER", offsetX, offsetY)
     end
-    if not bar.updateInterval then
-        bar.updateInterval = 0.1
-    end
-    if not bar._suiCastTimerHooked then
-        bar:HookScript("OnUpdate", UpdateCastingBar)
-        bar._suiCastTimerHooked = true
-    end
+    driver.remaining = 0
+    driver.timer:SetText("")
+    driver.timer:Show()
+    driver:Show()
+    driver:SetScript("OnUpdate", UpdateCastingBar)
 end
 
 function SarychUI.modules.castbar:ApplyPlayerCastbarTimerOffset()
@@ -204,8 +188,7 @@ function SarychUI.modules.castbar:ApplyPlayerCastbarTimerOffset()
 end
 
 function SarychUI.modules.castbar:EnableCastbarTimers()
-    local db = S.CastbarTimersDB()
-    if not db or not db.enabled then return end
+    if not self:IsCastbarEnabled() then return end
 
     local playerBar = S.GetCastbarStyleFrame("player") or CastingBarFrame
     local targetBar = S.GetCastbarStyleFrame("target") or TargetFrameSpellBar
@@ -230,23 +213,8 @@ function SarychUI.modules.castbar:EnableCastbarTimers()
     S.EnsureCastbarTimer(targetBar, 92, 0, 12)
     S.EnsureCastbarTimer(focusBar, 92, 0, 12)
 
-    S.castbarTimersHooked = true
 end
 
 function SarychUI.modules.castbar:DisableCastbarTimers()
-    S.HideCastbarTimer(CastingBarFrame)
-    S.HideCastbarTimer(TargetFrameSpellBar)
-    S.HideCastbarTimer(FocusFrameSpellBar)
-    local castbarMod = S.GetCastbarModule()
-    if castbarMod and castbarMod.GetStyleFrame then
-        S.HideCastbarTimer(castbarMod:GetStyleFrame("player"))
-        S.HideCastbarTimer(castbarMod:GetStyleFrame("target"))
-        S.HideCastbarTimer(castbarMod:GetStyleFrame("focus"))
-    end
-    if castbarMod and castbarMod.DF and castbarMod.DF.GetFrame then
-        S.HideCastbarTimer(castbarMod.DF:GetFrame("player"))
-        S.HideCastbarTimer(castbarMod.DF:GetFrame("target"))
-        S.HideCastbarTimer(castbarMod.DF:GetFrame("focus"))
-    end
-    S.castbarTimersHooked = false
+    for bar in pairs(drivers) do S.HideCastbarTimer(bar) end
 end

@@ -628,7 +628,7 @@ function module:GetOptions()
                                     if module.consolidationExceptionsWindow then module.consolidationExceptionsWindow:Hide() end
                                     module._playerAuraSlots = nil
                                     if DB().enabled then module:UpdateLayoutHooks() end
-                                    if BuffFrame_Update then BuffFrame_Update() end
+                                    module:RefreshPlayerAuraDisplay()
                                     RefreshConfig()
                                 end,
                             },
@@ -660,6 +660,7 @@ function module:GetOptions()
                             exceptions = {
                                 type = "execute", name = SarychUI:T("ui.options_ea65534c79"), order = 3,
                                 desc = SarychUI:T("ui.auras.exceptions_desc"),
+                                disabled = function() return module.UsesNativeAuraRenderer and module:UsesNativeAuraRenderer() end,
                                 hidden = function()
                                     local db = DB()
                                     return GetCVar("consolidateBuffs") ~= "1" or not (db and db.consolidateForeignBuffs)
@@ -670,6 +671,7 @@ function module:GetOptions()
                                 type = "toggle", name = SarychUI:T("ui.auras.foreign_only"), order = 2,
                                 width = "full", suiFullRow = true,
                                 desc = SarychUI:T("ui.auras.foreign_only_desc"),
+                                disabled = function() return module.UsesNativeAuraRenderer and module:UsesNativeAuraRenderer() end,
                                 hidden = function() return GetCVar("consolidateBuffs") ~= "1" end,
                                 get = function() local db = DB(); return db and db.consolidateForeignBuffs == true end,
                                 set = function(_, value)
@@ -677,7 +679,7 @@ function module:GetOptions()
                                     db.consolidateForeignBuffs = value and true or false
                                     if not value and module.consolidationExceptionsWindow then module.consolidationExceptionsWindow:Hide() end
                                     if module.UpdateLayoutHooks and db.enabled then module:UpdateLayoutHooks() end
-                                    if BuffFrame_Update then BuffFrame_Update() end
+                                    module:RefreshPlayerAuraDisplay()
                                     RefreshConfig()
                                 end,
                             },

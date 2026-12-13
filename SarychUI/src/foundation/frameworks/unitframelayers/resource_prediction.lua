@@ -8,6 +8,12 @@ local predictionEnabled
 local auraDirty = true
 local dispersionDuration, dispersionExpiration
 local Tick
+local ticking = false
+local function SetTicking(active)
+    if active == ticking then return end
+    ticking, elapsed = active, 0
+    driver:SetScript("OnUpdate", active and Tick or nil)
+end
 
 function UFL:RegisterResourceGainProvider(key, provider)
     providers[key] = provider
@@ -34,7 +40,7 @@ UFL:RegisterResourceGainProvider("dispersion", function()
     return 0, UnitPowerMax("player", 0) * 0.06 * math.max(0, math.ceil(remaining))
 end)
 
-function UFL:GetPredictedResourceGain(unit, powerType)
+local function RawGain(unit, powerType)
     if unit ~= "player" or UnitIsDeadOrGhost(unit) then return 0 end
     -- Alternatives are not added together: display the largest available recovery.
     local gain = 0
@@ -42,6 +48,12 @@ function UFL:GetPredictedResourceGain(unit, powerType)
         local kind, amount = provider(unit, powerType)
         if kind == powerType and type(amount) == "number" then gain = math.max(gain, amount) end
     end
+    return gain
+end
+
+function UFL:GetPredictedResourceGain(unit, powerType)
+    local gain = RawGain(unit, powerType)
+    if gain <= 0 then return 0 end
     return math.max(0, math.min(gain, UnitPowerMax(unit, powerType) - UnitPower(unit, powerType)))
 end
 
@@ -66,25 +78,35 @@ function UFL:RefreshResourcePrediction(useAuraCache)
     local settings = self:Settings()
     local enabled = self:AreUnitFrameEffectsEnabled()
         and (not settings or settings.resourceGainPrediction ~= false)
-    if predictionEnabled ~= enabled then
-        predictionEnabled = enabled
-        elapsed = 0
-        driver:SetScript("OnUpdate", enabled and Tick or nil)
-    end
+    predictionEnabled = enabled
     if not enabled then
+        SetTicking(false)
         for frame in pairs(self.frames) do
             if frame._suiResourceGain then frame._suiResourceGain:Hide() end
         end
         if PlayerFrame and PlayerFrame._suiResourceGain then PlayerFrame._suiResourceGain:Hide() end
+        if PetFrame and PetFrame._suiResourceGain then PetFrame._suiResourceGain:Hide() end
         return
     end
     local powerType = UnitPowerType("player")
+    local gain = RawGain("player", powerType)
+    if gain <= 0 and not ticking then return end
+    SetTicking(gain > 0)
     local maximum = UnitPowerMax("player", powerType)
     local current = UnitPower("player", powerType)
-    local gain = enabled and self:GetPredictedResourceGain("player", powerType) or 0
-    for frame, unit in pairs(self.frames) do self:DrawResourceGain(frame, unit == "player" and gain or 0, maximum, current) end
-    -- Stock PlayerFrame uses FrameXML hooks, not the external-frame registry.
-    if PlayerFrame and not self.frames[PlayerFrame] then self:DrawResourceGain(PlayerFrame, gain, maximum, current) end
+    gain = math.max(0, math.min(gain, maximum - current))
+    for frame, unit in pairs(self.frames) do
+        if unit == "player" or frame._suiResourceGain then
+            self:DrawResourceGain(frame, unit == "player" and gain or 0, maximum, current)
+        end
+    end
+    local swapped = PetFrame and PetFrame.unit == "player"
+    if PlayerFrame and not self.frames[PlayerFrame] then
+        self:DrawResourceGain(PlayerFrame, swapped and 0 or gain, maximum, current)
+    end
+    if PetFrame and not self.frames[PetFrame] and (swapped or PetFrame._suiResourceGain) then
+        self:DrawResourceGain(PetFrame, swapped and gain or 0, maximum, current)
+    end
 end
 
 function UFL:SyncResourcePredictionState()
@@ -102,14 +124,14 @@ Tick = function(_, delta)
 end
 
 driver:SetScript("OnEvent", function(_, event, unit)
-    if event == "UNIT_AURA" and unit ~= "player" then return end
+    if unit and unit ~= "player" then return end
     auraDirty = true
     UFL:RefreshResourcePrediction(true)
 end)
-for _, event in ipairs({"PLAYER_ENTERING_WORLD", "UNIT_AURA"}) do
+for _, event in ipairs({"PLAYER_ENTERING_WORLD", "UNIT_AURA", "UNIT_DISPLAYPOWER", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "UNIT_PET", "UNIT_ENTERED_VEHICLE", "UNIT_EXITED_VEHICLE"}) do
     driver:RegisterEvent(event)
 end
--- Initial activation also occurs through the shared UFL driver after profile load.
+-- The provider is awakened by aura and lifecycle changes, even when idle.
 
 -- Appearance samples use the same resource textures and clipping as live bars.
 -- They do not enter the live unit registry or query a sample unit's auras.

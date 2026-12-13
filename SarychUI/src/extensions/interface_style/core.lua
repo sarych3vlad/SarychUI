@@ -60,6 +60,10 @@ end
 
 function Style:GetBorderColor(original)
 	local r, g, b, a = self.GetColor()
+	-- Black is the default dark skin. Multiplying it by any brightness
+	-- erases the entire grayscale highlight in gloss.tga. Keep the native
+	-- black rim and let the slider scale its highlights independently.
+	if r == 0 and g == 0 and b == 0 then r, g, b = 1, 1, 1 end
 	local brightness = self:GetGlossBrightness()
 	return SarychUI.Frameworks.ModulateTextureColor(r, g, b, a, brightness, original)
 end

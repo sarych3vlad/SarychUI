@@ -93,6 +93,7 @@ function AnimatedHealthLossMixin:UpdateHealth(currentHealth, previousHealth)
 end
 
 function AnimatedHealthLossMixin:UpdateLossAnimation(currentHealth)
+	if not self.animationStartTime then return end
 	local totalAbsorb = SarychUI.UnitFrameLayers:GetAbsorbs(self.unit);
 	if totalAbsorb > 0 then
 		self:CancelAnimation();

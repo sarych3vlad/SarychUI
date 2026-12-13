@@ -249,11 +249,6 @@ function module:GetOptions()
     local autoArgs = {}
     for order, size in ipairs({ 2, 3, 5, 10, 15, 25, 40 }) do
         autoArgs["size" .. size] = AutoFlagOption("autoActivate" .. size .. "Players", SarychUI:T("ui.options_f8c5b8ce30") .. size .. SarychUI:T("ui.options_c55f91575a"), order)
-        if size <= 5 then
-            autoArgs["size" .. size].disabled = function()
-                return not CUF_CVar or not CUF_CVar:GetCVarBool("useCompactPartyFrames")
-            end
-        end
     end
     autoArgs.spec1 = AutoFlagOption("autoActivateSpec1", SarychUI:T("ui.options_ffff1c1b58"), 8)
     autoArgs.spec2 = AutoFlagOption("autoActivateSpec2", SarychUI:T("ui.options_1371b3e2de"), 9)
@@ -489,7 +484,7 @@ function module:GetOptions()
     for _, key in ipairs({"displayPowerBar", "displayAggroHighlight", "displayMainTankAndAssist",
         "displayBorder", "displayNonBossDebuffs", "displayOnlyDispellableDebuffs", "dispelExceptions",
         "healthText", "frameHeight", "frameWidth", "nameFontSizeEnabled", "nameFontSize", "resetSizes",
-        "horizontalGroups", "customSort"}) do
+        "horizontalGroups", "customSort", "keepGroupsTogether"}) do
         local option = main[key]
         local hidden = option.hidden
         option.hidden = function() return ClassicParty() or (type(hidden) == "function" and hidden()) end
@@ -512,11 +507,11 @@ function module:GetOptions()
     local cast = root.args.settings.args.castbars.args
     root.args.settings.suiCompactColumns = ClassicParty
     root.args.settings.args.classicScale = {
-        type = "group", name = "ui.frame_scale_6bfd4954", inline = true, order = 1.5,
+        type = "group", name = "ui.appearance_c407960b", inline = true, order = 1.5,
         hidden = function() return not ClassicParty() end,
         args = {
-            enabled = {
-                type = "toggle", name = "ui.enable_a54eaf37", order = 1,
+            changeScale = {
+                type = "toggle", name = "ui.nameplates.change_scale", order = 1, width = "full",
                 disabled = InCombatLockdown,
                 get = function() return DB() and DB().classicFrameScaleEnabled ~= false end,
                 set = function(_, value)
@@ -543,13 +538,79 @@ function module:GetOptions()
             },
         },
     }
-    main.classicSpacing = {type="range",name="ui.group_frames.spacing",order=8.5,min=0,max=80,step=1,
-        width="full",suiFullRow=true,hidden=function() return not ClassicParty() end,disabled=InCombatLockdown,
-        get=function() return DB().classicFrameSpacing or 12 end,
-        set=function(_,value)
-            DB().classicFrameSpacing=value;module:ApplyClassicParty()
-            if module.testCount then module:RefreshTest() end
-        end}
+    local appearance = root.args.settings.args.classicScale.args
+    local function UpdateSpacing(key, value)
+        local db = DB()
+        if not db or InCombatLockdown() then return end
+        db[key] = value
+        module:ApplyClassicParty()
+        if module.testCount then module:RefreshTest() end
+        module:RefreshPresetButtons()
+    end
+    appearance.changeSpacing = {
+        type = "toggle", name = "ui.group_frames.change_spacing", order = 3, width = "full",
+        disabled = InCombatLockdown,
+        get = function() return module:IsClassicSpacingEnabled() end,
+        set = function(_, value) UpdateSpacing("classicFrameSpacingEnabled", value and true or false) end,
+    }
+    appearance.classicSpacing = {
+        type = "range", name = "ui.group_frames.spacing", order = 4, min = 0, max = 80, step = 1,
+        width = "full", suiFullRow = true, disabled = InCombatLockdown,
+        hidden = function() return not module:IsClassicSpacingEnabled() end,
+        get = function() return module:GetClassicSpacing() end,
+        set = function(_, value) UpdateSpacing("classicFrameSpacing", value) end,
+    }
+    local function FontOptions(key, toggleLabel, sizeLabel, order)
+        local enabledKey = key .. "Enabled"
+        local function Enabled() return DB() and DB()[enabledKey] == true end
+        local function Update(field, value)
+            local db = DB()
+            if not db or InCombatLockdown() then return end
+            db[field] = value
+            module:RefreshClassicFonts()
+            module:RefreshPresetButtons()
+        end
+        appearance[enabledKey] = {
+            type = "toggle", name = toggleLabel, order = order, width = "full",
+            disabled = InCombatLockdown, get = Enabled,
+            set = function(_, value) Update(enabledKey, value and true or false) end,
+        }
+        appearance[key] = {
+            type = "range", name = sizeLabel, order = order + 1, width = "full",
+            min = 6, max = 24, step = 1, suiFullRow = true, disabled = InCombatLockdown,
+            hidden = function() return not Enabled() end,
+            get = function() return module:GetClassicFontSize(key) end,
+            set = function(_, value) Update(key, value) end,
+        }
+    end
+    FontOptions("classicNameSize", "ui.group_frames.change_name_size", "ui.group_frames.name_size", 5)
+    appearance.textMode = {
+        type = "select", name = "ui.indicator_text_771c2829", order = 7, width = "full",
+        values = {
+            off = "|cffffd700" .. SarychUI:T("ui.tooltip.hidden") .. "|r",
+            blizzard = "|cffffd700" .. SarychUI:T("ui.map.ally_blizzard") .. "|r",
+            value = SarychUI:T("ui.group_frames.current_value"),
+            percent = SarychUI:T("ui.options_b5a569460b"),
+        },
+        disabled = InCombatLockdown,
+        get = function() return module:GetClassicTextMode() end,
+        set = function(_, value)
+            module:SetClassicTextMode(value)
+            module:RefreshPresetButtons()
+        end,
+    }
+    FontOptions("classicIndicatorSize", "ui.group_frames.change_indicator_size", "ui.group_frames.indicator_size", 8)
+    appearance.classicHidePVP = {
+        type = "toggle", name = "ui.group_frames.hide_pvp", order = 10, width = "full",
+        get = function() return DB() and DB().classicHidePVP == true end,
+        set = function(_, value)
+            local db = DB()
+            if not db then return end
+            db.classicHidePVP = value and true or false
+            module:RefreshClassicPVP()
+            module:RefreshPresetButtons()
+        end,
+    }
     local function PositionHidden() return not DB().classicCastbarFree end
     local function Selected() return module.classicCastbarSelected or 1 end
     local position={type="group",name="ui.group_castbar.position",inline=true,order=3,

@@ -1569,10 +1569,14 @@ local function MoveMinimap()
         if MinimapCluster.SetUserPlaced then
             pcall(MinimapCluster.SetUserPlaced, MinimapCluster, true)
         end
-        MinimapCluster:ClearAllPoints()
         local data = SarychUI.DragMode and SarychUI.DragMode.GetFrameData and SarychUI.DragMode:GetFrameData("minimap")
-        local setPoint = (data and data.originalSetPoint) or MinimapCluster.SetPoint
-        setPoint(MinimapCluster, point, UIParent, relPoint, x, y)
+        if data and data.frame == MinimapCluster and data.ApplyAnchor then
+            data:ApplyAnchor(point, relPoint, x, y, UIParent)
+        else
+            MinimapCluster:ClearAllPoints()
+            local setPoint = (data and data.originalSetPoint) or MinimapCluster.SetPoint
+            setPoint(MinimapCluster, point, UIParent, relPoint, x, y)
+        end
     else
         -- Restore Blizzard-managed position (real-time)
         MinimapCluster.ignoreFramePositionManager = false

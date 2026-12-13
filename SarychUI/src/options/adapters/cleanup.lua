@@ -255,6 +255,7 @@ function SarychUI:StopOptionsTests()
 		Stop(attacks, "SetTest", false)
 	end
 	local groups = modules.group_frames
+	if groups and CompactRaidFrameManager_EndEdit then CompactRaidFrameManager_EndEdit() end
 	if groups and (groups.testCount or groups.pendingTestCount or groups.pendingTest) then
 		Stop(groups, "StopTestMode")
 	end

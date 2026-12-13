@@ -944,9 +944,13 @@ function style:ApplyPanelPosition(entry)
     local key = entry.def.key
     local canScale = key ~= "pages" and key ~= "experience" and key ~= "reputation"
     holder:SetScale(canScale and cfg.scaleEnabled and cfg.scale or 1)
-    holder:ClearAllPoints()
-    local setPoint = drag and drag.originalSetPoint or holder.SetPoint
-    setPoint(holder, cfg.point or "CENTER", self:GetPanelAnchor(key), cfg.relativePoint or "BOTTOM", cfg.x or 0, cfg.y or 0)
+    if drag and drag.frame == holder and drag.ApplyAnchor then
+        drag:ApplyAnchor(cfg.point or "CENTER", cfg.relativePoint or "BOTTOM", cfg.x or 0, cfg.y or 0, self:GetPanelAnchor(key))
+    else
+        holder:ClearAllPoints()
+        local setPoint = drag and drag.originalSetPoint or holder.SetPoint
+        setPoint(holder, cfg.point or "CENTER", self:GetPanelAnchor(key), cfg.relativePoint or "BOTTOM", cfg.x or 0, cfg.y or 0)
+    end
     if StackBar(key) then
         entry.stackPosition = {point=cfg.point, relativePoint=cfg.relativePoint, x=cfg.x, y=cfg.y}
     end
@@ -1089,6 +1093,13 @@ function style:LayoutBagsAndMicroMenu()
     end
 end
 
+local function MatchesPlayerLayout(button, holder, saved)
+    if button:GetParent() ~= holder or button:GetScale() ~= saved.scale or button:GetNumPoints() ~= 1 then return false end
+    local point, parent, relative, x, y = button:GetPoint(1)
+    local p = saved.point
+    return point == p[1] and parent == p[2] and relative == p[3] and x == p[4] and y == p[5]
+end
+
 function style:PositionPlayerMicroMenu()
     -- FrameXML reparents the micro buttons on vehicle exit, even in combat.
     -- Restore the saved player geometry immediately, without running a full
@@ -1096,8 +1107,9 @@ function style:PositionPlayerMicroMenu()
     local entry = self.panels.micro
     for _, saved in ipairs(entry and entry.playerLayout or {}) do
         local button = saved.button
-        if not InCombatLockdown() or not (button.IsProtected and button:IsProtected()) then
-            button:SetParent(entry.holder)
+        if (not InCombatLockdown() or not (button.IsProtected and button:IsProtected()))
+            and not MatchesPlayerLayout(button, entry.holder, saved) then
+            if button:GetParent() ~= entry.holder then button:SetParent(entry.holder) end
             button:SetScale(saved.scale)
             button:ClearAllPoints()
             button:SetPoint(unpack(saved.point))
@@ -1107,6 +1119,16 @@ function style:PositionPlayerMicroMenu()
 end
 -- Registration stores callbacks by value; point it at the overridden method.
 style.runtime.options.positionMicroMenu = style.PositionPlayerMicroMenu
+
+-- The full layout waits for native art. Stock/binding anchors can return
+-- independently when combat ends, before that delay expires.
+local centralEvent = style.runtime.options.onEvent
+style.runtime.options.onEvent = function(self, event, ...)
+    centralEvent(self, event, ...)
+    if event == "PLAYER_REGEN_ENABLED" and not InCombatLockdown() and not F:VehicleLayoutBlocked() then
+        self:PositionPlayerMicroMenu()
+    end
+end
 
 function style:PositionVehicleMicroMenu()
     -- FrameXML moves only the first buttons of its two vehicle rows; the other
@@ -1131,7 +1153,10 @@ style.runtime.options.positionVehicleMicroMenu = style.PositionVehicleMicroMenu
 local baseLayout, baseUpdate, baseEnable, baseDisable = style.Layout, style.UpdateBars, style.Enable, style.Disable
 function style:Layout()
     if self.layingOut or not self.runtime:CanLayout() then return end
-    if self.layoutPending and (self.layoutDelay or 0) > 0 then return end
+    if self.layoutPending and (self.layoutDelay or 0) > 0 then
+        self:PositionPlayerMicroMenu()
+        return
+    end
     self.layingOut = true
     baseLayout(self)
     if self.rightHolder then self.rightHolder:EnableMouse(false); self.rightHolder:Hide() end

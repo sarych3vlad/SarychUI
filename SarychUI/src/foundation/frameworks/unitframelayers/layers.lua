@@ -83,7 +83,8 @@ function UpdateHealthBarColor(frame)
     -- Обрабатываем только игроков, для остальных (NPC/мобов) ничего не делаем
     -- Пусть Blizzard сам управляет цветом для не-игроков
     if UnitIsPlayer(frame.unit) then
-        local isPlayerFrame = (frame:GetName() == "PlayerFrame")
+        local isPlayerFrame = frame:GetName() == "PlayerFrame"
+            or (frame == PetFrame and frame.unit == "player")
         local playerClassColorEnabled = false
         
         if isPlayerFrame then
@@ -115,6 +116,20 @@ function UpdateHealthBarColor(frame)
             end
         end
     end
+end
+
+-- PetFrame_Update follows both stock SetUnit calls and runs again at
+-- SequenceFinished, when Blizzard can reset the visible bar to green.
+function UFL:RefreshVehicleHealthColors()
+    if not self:IsEnabled() then return end
+    local player = PetFrame.unit == "player" and PetFrame or PlayerFrame
+    local other = player == PetFrame and PlayerFrame or PetFrame
+    -- Drop the old class tint so range/dimming cannot replay it on a pet.
+    if other.unit ~= "player" and other.healthbar and other._suiLayerBarColors then
+        other._suiLayerBarColors[other.healthbar] = nil
+    end
+    if player.unit == "player" then UpdateHealthBarColor(player) end
+    if self.QueueVehicleRefresh then self:QueueVehicleRefresh() end
 end
 
 -- Do not replace the PowerBarColor global. PartyMemberFrame_OnEvent reads it
@@ -172,6 +187,26 @@ local function UnitFrameHealPredictionBars_Update(frame)
 		or (isArenaEnemy and 0 or (UFL:GetIncomingHeals(visualUnit) or 0));
 	local totalAbsorb = previewData and maxHealth * previewData.absorb
 		or (testIndex == 2 and maxHealth * 0.20 or (UFL:GetAbsorbs(visualUnit) or 0));
+	local pending = false
+	if totalAbsorb == 0 and not previewData and not testIndex and UFL.GetPendingShield then
+		totalAbsorb = UFL:GetPendingShield(frame)
+		pending = totalAbsorb > 0
+	end
+	local shield = frame.totalAbsorbBar
+	if pending ~= (shield._uflPending == true) then
+		shield._uflPending = pending
+		shield:SetAlpha(pending and .35 or 1)
+		if shield.overlay then shield.overlay:SetAlpha(pending and .35 or 1) end
+	end
+	-- Unit amounts and normalized bar values need the same coordinate system.
+	if not previewData and not testIndex and (totalAbsorb > 0 or allIncomingHeal > 0) then
+		local maximum = UnitHealthMax(visualUnit)
+		if maximum and maximum > 0 and maximum ~= maxHealth then
+			local factor = maxHealth / maximum
+			myIncomingHeal, allIncomingHeal, totalAbsorb =
+				myIncomingHeal * factor, allIncomingHeal * factor, totalAbsorb * factor
+		end
+	end
 	local myCurrentHealAbsorb = 0;
 
 	if ( frame.healAbsorbBar ) then
@@ -199,7 +234,7 @@ local function UnitFrameHealPredictionBars_Update(frame)
 	--We don't fill outside the the health bar with absorbs.  Instead, an overAbsorbGlow is shown.
 	local overAbsorb = false;
 	if ( health - myCurrentHealAbsorb + allIncomingHeal + totalAbsorb >= maxHealth or health + totalAbsorb >= maxHealth ) then
-		if ( totalAbsorb > 0 ) then
+		if totalAbsorb > 0 and not pending then
 			overAbsorb = true;
 		end
 		if ( allIncomingHeal > myCurrentHealAbsorb ) then
@@ -366,6 +401,8 @@ function UnitFrameLayers_AttachHealPrediction(frame, skipColor, skipCallback)
 	pred:ClearAllPoints();
 	pred:SetAllPoints(healthbar);
 	frame.uflPredictionFrame = pred;
+	-- Watch the addon-owned child, never a protected unit button.
+	if UFL.WatchLayerVisibility then UFL:WatchLayerVisibility(frame, pred) end
 	frame.uflSkipColor = skipColor ~= false;
 
 	local glowFrame = _G[predictionName.."FrameOverAbsorb"];
@@ -420,6 +457,8 @@ function UnitFrameLayers_AttachHealPrediction(frame, skipColor, skipCallback)
 
 	if not skipCallback then
 		SarychUI.UnitFrameLayers.RegisterLibraryCallbacks(frame);
+	elseif frame.unit:match("^arena%d+$") and UFL.WatchArenaAbsorbs then
+		UFL:WatchArenaAbsorbs(frame, pred)
 	end
 
 	if ( not frame._suiTestData and not frame.uflNoAnimatedLoss
@@ -486,6 +525,7 @@ local function UnitFrameLayers_HealthBar_OnUpdate(self, unitFrame)
 			self._uflPrevHealth = nil
 			if animatedLossBar then
 				animatedLossBar:CancelAnimation()
+				animatedLossBar.unit = visualUnit
 				animatedLossBar:UpdateHealthMinMax()
 			end
 		end
@@ -502,8 +542,8 @@ local function UnitFrameLayers_HealthBar_OnUpdate(self, unitFrame)
 			end
 			UnitFrameHealPredictionBars_Update(unitFrame or self:GetParent());
 		end
-		if animatedLossBar then
-			animatedLossBar:UpdateLossAnimation(currValue);
+		if animatedLossBar and animatedLossBar.animationStartTime then
+			animatedLossBar:UpdateLossAnimation(currValue)
 		end
 	end
 end
@@ -704,16 +744,6 @@ UnitFrameManaBar_UpdateType = function(manaBar)
 	end
 end
 
-local function UnitFrameHealPredictionBars_UpdateMax(self)
-	if not IsEnabled() then
-		return;
-	end
-	if ( not self.myHealPredictionBar ) then
-		return;
-	end
-	UnitFrameHealPredictionBars_Update(self);
-end
-
 -- Own event frame only. A hooksecurefunc on UnitFrame_OnEvent / UnitFrame_Update
 -- runs inside PartyMemberFrame_OnEvent and taints the later Show/SetPoint/SetAttribute.
 -- Party frames are protected. Parenting a prediction frame to them, or storing
@@ -770,7 +800,6 @@ local function RefreshUnitFrameLayers(self, event, ...)
 	if self.healthbar and self.healthbar.AnimatedLossBar then
 		self.healthbar.AnimatedLossBar:UpdateHealthMinMax()
 	end
-	UnitFrameHealPredictionBars_UpdateMax(self)
 	UnitFrameHealPredictionBars_Update(self)
 	if self.unit == "player" then
 		UnitFrameManaCostPredictionBars_Update(self)
