@@ -68,13 +68,17 @@ local function GetSliderUpdater()
 	return f
 end
 
+function W:IsColorPickerOpen()
+	return ColorPickerFrame and ColorPickerFrame._suiOwner ~= nil
+end
+
 local FlushPendingOptionsValueSync
 
 local function FlushPendingOptionsRefresh()
 	if not SUI._pendingOptionsRefresh then
 		return
 	end
-	if SUI._optionsSliderDragging or SUI._optionsTextEditing then
+	if SUI._optionsSliderDragging or SUI._optionsTextEditing or W:IsColorPickerOpen() then
 		return
 	end
 	-- Nested rebuild while RenderCurrentContent/ClearContent is live tears the window.
@@ -257,7 +261,7 @@ function SUI:SyncOpenOptionsValues()
 	if not self.OptionsCore or not self.OptionsCore._open then
 		return
 	end
-	if self.IsOptionsInteractBusy() then
+	if self.IsOptionsInteractBusy() or W:IsColorPickerOpen() then
 		self._pendingOptionsValueSync = true
 		return
 	end
@@ -404,7 +408,7 @@ local function PreviewNameForKey(key)
 		return "PlatesAurasLayoutPreview"
 	end
 	if key:find("PVP") or key:find("^pvp") or key:find("^classIcon") or key == "portrait3D"
-		or key == "hideFrameLevel" or key == "hidePlayerRestState" or key == "hideLeaderIcon"
+		or key == "hideFrameLevel" or key == "hideEliteBorder" or key == "hidePlayerRestState" or key == "hideLeaderIcon"
 		or key:find("^nameBackground") or key:find("^classColored") then
 		return "FramePvpPreview"
 	end
@@ -1854,6 +1858,10 @@ local function ClearOwnedColorPicker(picker)
 	-- Legacy OK calls func unconditionally, even after Hide released its owner.
 	-- Keep a closure-free callable; no callback may retain a recycled option row.
 	picker.func, picker.opacityFunc, picker.cancelFunc = ColorPickerNoop, nil, nil
+	-- Finish the setter (which may open another picker) before retrying.
+	if SUI.OptionsCore and SUI.OptionsCore._open and (SUI._pendingOptionsRefresh or SUI._pendingOptionsValueSync) then
+		ScheduleFlushAfterEdit()
+	end
 end
 
 local function InstallColorPickerActions(picker)
@@ -3279,7 +3287,14 @@ function W:Dropdown(parent, text, values, get, set, placeholder, flagPathFn, inl
 		if not tex then
 			return false
 		end
-		local path = flagPathFn and key and flagPathFn(key) or nil
+		-- Status-bar media can supply a tint. Locale flags keep their native colors.
+		local path, tint
+		if flagPathFn and key then path, tint = flagPathFn(key) end
+		if type(tint) == "table" then
+			tex:SetSize(58, 14)
+			tex:SetDesaturated(false)
+			tex:SetVertexColor(tint[1], tint[2], tint[3], 1)
+		end
 		if type(path) == "string" and path ~= "" then
 			tex:SetTexture(path)
 			tex:Show()

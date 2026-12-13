@@ -7,8 +7,7 @@ _G.SarychUI_DebugLockdown = false
 local REPEAT_SECONDS, MAX_RECENT = 10, 32
 local recent, recentOrder, recentIndex = {}, {}, 0
 local reportNumber, reporting = 0, false
--- Temporary investigation: catch combat reload blocks before profile opt-in loads.
-local COMBAT_RELOAD_TRACE = true
+-- Attach startup context only to reports requested through diagnostics.
 local reloadTraceStarted = GetTime and GetTime() or 0
 local reloadPhase, lastLoadedAddon = "loading", nil
 
@@ -83,7 +82,7 @@ end
 
 local function IsCombatReloadTrace()
     local elapsed = (Call(GetTime) or 0) - reloadTraceStarted
-    return COMBAT_RELOAD_TRACE and elapsed >= 0 and elapsed <= 30
+    return IsEnabled() and elapsed >= 0 and elapsed <= 30
         and (Call(InCombatLockdown) or Call(UnitAffectingCombat, "player"))
 end
 
@@ -433,7 +432,7 @@ watcher:SetScript("OnEvent", function(_, event, addon, func)
         local elapsed = exitTime and (Call(GetTime) or 0) - exitTime
         local duringExit = elapsed and elapsed >= 0 and elapsed <= 5
         if event == "MACRO_ACTION_BLOCKED" and not duringExit then return end
-        Report(event, addon, func, popup or IsCombatReloadTrace(), duringExit)
+        Report(event, addon, func, popup, duringExit)
     end
 end)
 InstallNativeErrorHooks()
@@ -474,7 +473,6 @@ SlashCmdList["SARYCHUILOCKDOWN"] = function(msg)
         return
     end
     if msg == "off" then
-        COMBAT_RELOAD_TRACE = false
         SetEnabled(false)
         Chat(PREFIX .. " дополнительная диагностика выключена; автоматический отчёт только при штатном окне ошибки")
     else

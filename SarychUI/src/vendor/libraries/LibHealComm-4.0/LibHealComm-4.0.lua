@@ -2557,11 +2557,16 @@ HealComm.parseHealEnd = parseHealEnd
 
 -- Heal delayed
 local function parseHealDelayed(casterGUID, startTimeRelative, endTimeRelative, spellID)
+	-- A delay can arrive without a start or after roster cleanup.
+	if not (casterGUID and spellID and startTimeRelative and endTimeRelative) then return end
 	local spellName = GetSpellInfo(spellID)
+	if not spellName then return end
+	local heals, hots = pendingHeals[casterGUID], pendingHots[casterGUID]
+	local pending = (heals and heals[spellName]) or (hots and hots[spellName])
+	if not pending then return end
+
 	local startTime = startTimeRelative + GetTime()
 	local endTime = endTimeRelative + GetTime()
-	if not casterGUID then return end
-	local pending = (pendingHeals[casterGUID][spellName] or pendingHots[casterGUID][spellName])
 	-- It's possible to get duplicate interrupted due to raid1 = party1, player = raid# etc etc, just block it here
 	if( pending.endTime == endTime and pending.startTime == startTime ) then return end
 

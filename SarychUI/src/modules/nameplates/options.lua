@@ -381,26 +381,6 @@ function module:GetOptions()
                                     },
                                 },
                             },
-                            levelBackgroundBox = {
-                                type = "group", name = "ui.nameplates.level_background", order = 4, inline = true,
-                                hidden = function() return GetCurrentNameplateMode() ~= "classic" end,
-                                args = {
-                                    levelBackground = {
-                                        type = "select", name = "ui.display_205c4b9e", order = 1,
-                                        values = {show = "ui.show_d61d6efc", hide = "ui.tooltip.hidden", __order = {"show", "hide"}},
-                                        disabled = function() return not IsModuleEnabled() end,
-                                        get = function()
-                                            local db = DB()
-                                            return db and db.classicLevelBackground or "show"
-                                        end,
-                                        set = function(_, value)
-                                            local db = DB(); if not db then return end
-                                            db.classicLevelBackground = value
-                                            module:ApplyNameplateScale()
-                                        end,
-                                    },
-                                },
-                            },
                             friendlyNames = {
                                 type = "group", name = "ui.nameplates.friendly_names", order = 6, inline = true,
                                 args = {
@@ -664,23 +644,20 @@ function module:GetOptions()
 	scaleBox.args.scale.suiFadeDisabledRow = true
 	scaleBox.suiTitleAccent = true
 	scaleBox.args.scale.name = "ui.nameplates.indicator_size"
-	local levelBox = appearance.args.levelBackgroundBox
-	levelBox.name = "ui.nameplates.hide_level_background"
-	levelBox.args = {
-		enabled = {
-			type = "toggle", name = "ui.enable_a54eaf37", order = 0,
-			get = function() local db = DB(); return db and db.classicLevelBackground == "hide" end,
+	local function ClassicDetail(name, order, key, onValue, offValue)
+		return {
+			type = "toggle", name = name, order = order, width = "full",
+			get = function() local db = DB(); return db and db[key] == onValue end,
 			set = function(_, value)
 				local db = DB(); if not db then return end
-				db.classicLevelBackground = value and "hide" or "show"
+				db[key] = value and onValue or offValue
 				SyncNameplateControls()
 				module:ApplyNameplateScale()
 				RefreshDistancePreview()
 				ApplyAutolosAndNotify()
 			end,
-		},
-	}
-	levelBox.suiTitleAccent = true
+		}
+	end
 	local namesBox = appearance.args.friendlyNames
 	namesBox.name = "ui.nameplates.friendly_class_name_colors"
 	namesBox.args.enabled = namesBox.args.classColor
@@ -725,14 +702,21 @@ function module:GetOptions()
 				args = {openSettings = openElvuiSettings},
 			},
 			scaleBox = scaleBox,
-			levelBackgroundBox = levelBox,
+			levelBackgroundBox = {
+				type = "group", name = "ui.appearance_c407960b", order = 2, suiTitleAccent = true,
+				hidden = function() return GetCurrentNameplateMode() ~= "classic" end,
+				args = {
+					background = ClassicDetail("ui.nameplates.hide_level_background", 1, "classicLevelBackground", "hide", "show"),
+					elite = ClassicDetail("ui.nameplates.hide_elite_dragon", 2, "classicHideElite", true, false),
+					level = ClassicDetail("ui.nameplates.hide_level_skull", 3, "classicHideLevel", true, false),
+				},
+			},
 			friendlyNames = namesBox,
 			totems = classic.args.totems,
 			pets = classic.args.pets,
 		},
 	}
 	scaleBox.inline = nil; scaleBox.order = 1
-	levelBox.inline = nil; levelBox.order = 2
 	namesBox.inline = nil; namesBox.order = 3
 	settings.args.totems.order = 4
 	settings.args.pets.order = 5

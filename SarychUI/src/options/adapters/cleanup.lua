@@ -72,7 +72,7 @@ local function ClearKeyboardFocus()
 	end
 end
 
-local function HideTooltipsAndPickers()
+local function HideTooltipsAndPickers(closing)
 	if GameTooltip and GameTooltip.Hide then
 		GameTooltip:Hide()
 	end
@@ -81,7 +81,7 @@ local function HideTooltipsAndPickers()
 	elseif SarychUIOptionsCooltip and SarychUIOptionsCooltip.Hide then
 		SarychUIOptionsCooltip:Hide()
 	end
-	if ColorPickerFrame and ColorPickerFrame.Hide then
+	if closing and ColorPickerFrame and ColorPickerFrame._suiOwner and ColorPickerFrame.Hide then
 		if not ColorPickerFrame.IsShown or ColorPickerFrame:IsShown() then
 			ColorPickerFrame:Hide()
 		end
@@ -297,7 +297,7 @@ function SarychUI:CleanupOptionsUI(opts)
 	end
 
 	ClearKeyboardFocus()
-	HideTooltipsAndPickers()
+	HideTooltipsAndPickers(opts.closing or opts.forceHideFrame or opts.fromOnHide)
 
 	if openWidget then
 		CloseOpenWidgetTransientUI(openWidget)

@@ -92,11 +92,7 @@ local function timerToggleSet(key, applyFn)
         if tools and applyFn and tools[applyFn] then
             tools[applyFn](tools)
         end
-        -- Update timer previews immediately (hide/show sample timers).
-        if SarychUI.CastbarTimerPreview and SarychUI.CastbarTimerPreview.RefreshAll then
-            SarychUI.CastbarTimerPreview:RefreshAll()
-        end
-        if SarychUI.CountdownTimerPreview and SarychUI.CountdownTimerPreview.RefreshAll then
+        if key == "enableInviteCountdown" and SarychUI.CountdownTimerPreview and SarychUI.CountdownTimerPreview.RefreshAll then
             SarychUI.CountdownTimerPreview:RefreshAll()
         end
         -- Rebuild options UI so dependent disabled states update immediately.
@@ -106,6 +102,41 @@ local function timerToggleSet(key, applyFn)
             SarychUI:RefreshConfig()
         end
     end
+end
+
+function module:GetArenaCountdownOptions()
+    return {
+        type = "group", inline = true, name = "ui.until_doors_open_8746f383",
+        order = 2, suiHeaderToggleKey = "enableArenaCountdown", suiBorderless = true,
+        disabled = function() return not isEnabled() end,
+        args = {
+            enableArenaCountdown = {
+                type = "toggle",
+                name = "ui.enable_a54eaf37",
+                desc = "ui.shows_a_countdown_timer_in_the_screen_center_unt_13b97172",
+                order = 2,
+                width = "full",
+                get = timerToggleGet("enableArenaCountdown"),
+                set = timerToggleSet("enableArenaCountdown", "ApplyArenaCountdown"),
+            },
+            arenaCountdownOffset = {
+                type = "range",
+                name = "ui.cc.arena_countdown_offset",
+                desc = "ui.cc.arena_countdown_offset_desc",
+                order = 3,
+                width = "full",
+                min = -5, max = 5, step = 0.001,
+                hidden = function() return not timerToggleGet("enableArenaCountdown")() end,
+                get = function() return GetSetting("arenaCountdownOffset", 0) end,
+                set = function(_, value)
+                    local db = SarychUI:GetModuleProfile(moduleName)
+                    if not db then return end
+                    db.arenaCountdownOffset = value
+                    module:ApplyArenaCountdown()
+                end,
+            },
+        },
+    }
 end
 
 function module:GetOptions()
@@ -457,7 +488,7 @@ function module:GetOptions()
                 },
             },
 
-            -- Timers (invite / arena countdown; castbar timers live under Кастбар)
+            -- Timers (invite countdown; castbar timers live under Кастбар)
             timers = {
                 type = "group",
                 name = "ui.timers_46d928b9",
@@ -467,7 +498,7 @@ function module:GetOptions()
                     countdownBox = {
                         type = "group",
                         name = "ui.countdown_1f080ebd",
-                        desc = "ui.countdown_timers_on_invites_the_party_raid_invit_f476f420",
+                        desc = "ui.shows_a_countdown_on_party_raid_invite_and_dunge_ea691b2e",
                         order = 1,
                         inline = true,
                         args = {
@@ -486,31 +517,6 @@ function module:GetOptions()
                                 width = "full",
                                 get = timerToggleGet("enableInviteCountdown"),
                                 set = timerToggleSet("enableInviteCountdown", "ApplyInviteCountdown"),
-                            },
-                            enableArenaCountdown = {
-                                type = "toggle",
-                                name = "ui.until_doors_open_8746f383",
-                                desc = "ui.shows_a_countdown_timer_in_the_screen_center_unt_13b97172",
-                                order = 2,
-                                width = "full",
-                                get = timerToggleGet("enableArenaCountdown"),
-                                set = timerToggleSet("enableArenaCountdown", "ApplyArenaCountdown"),
-                            },
-                            arenaCountdownOffset = {
-                                type = "range",
-                                name = "ui.cc.arena_countdown_offset",
-                                desc = "ui.cc.arena_countdown_offset_desc",
-                                order = 3,
-                                width = "full",
-                                min = -5, max = 5, step = 0.001,
-                                hidden = function() return not timerToggleGet("enableArenaCountdown")() end,
-                                get = function() return GetSetting("arenaCountdownOffset", 0) end,
-                                set = function(_, value)
-                                    local db = SarychUI:GetModuleProfile(moduleName)
-                                    if not db then return end
-                                    db.arenaCountdownOffset = value
-                                    module:ApplyArenaCountdown()
-                                end,
                             },
                         },
                     },

@@ -736,7 +736,13 @@ function OC:HiddenStateChanged()
 end
 
 -- True while the user is mid-gesture: rebuilding now would eat the interaction.
+local function ColorEditing()
+	local widgets = SUI.OptionsWidgets
+	return widgets and widgets.IsColorPickerOpen and widgets:IsColorPickerOpen()
+end
+
 local function InteractionBusy()
+	if ColorEditing() then return true end
 	if SUI.IsOptionsInteractBusy and SUI.IsOptionsInteractBusy() then
 		return true
 	end
@@ -881,6 +887,12 @@ end
 function OC:Refresh()
 	if not self._open then return end
 	-- Full rebuild mid-drag/edit destroys the active widget (slider capture / focus).
+	if ColorEditing() then
+		-- A direct refresh must still rebuild after the picker closes.
+		self._forceSmartRebuild = true
+		SUI._pendingOptionsRefresh = true
+		return
+	end
 	if SUI._optionsSliderDragging or SUI._optionsTextEditing then
 		SUI._pendingOptionsRefresh = true
 		return

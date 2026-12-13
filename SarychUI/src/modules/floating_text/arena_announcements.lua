@@ -46,7 +46,8 @@ end
 
 function module:ApplyArenaAnnouncementFilter()
     local db = SarychUI:GetModuleProfile("floating_text")
-    if not db or not db.enabled or db.hideArenaStartAnnouncement ~= true then
+    local arena = SarychUI:GetModuleProfile("arena")
+    if (arena and arena.arenaStartEnabled == false) or not db or not db.enabled or db.hideArenaStartAnnouncement ~= true then
         self:DisableArenaAnnouncementFilter()
         return
     end

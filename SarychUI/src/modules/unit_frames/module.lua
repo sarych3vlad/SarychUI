@@ -2119,6 +2119,7 @@ function module:HideFrameLevels(fromBlizzard)
     if self._applyingFrameLevels then return end
     self._applyingFrameLevels = true
 
+    local hideElite = SettingOn("hideEliteBorder", 0)
     local hide = SettingOn("hideFrameLevel", 0)
     -- Imported/saved profiles may still contain both options. Replacement
     -- icons need the original level borders, including after Blizzard updates.
@@ -2138,6 +2139,11 @@ function module:HideFrameLevels(fromBlizzard)
         end
     end
 
+    -- FrameXML also sizes the threat flash and sets haveElite for the cast bar.
+    if TargetFrame_CheckClassification and not fromBlizzard then
+        if TargetFrame then TargetFrame_CheckClassification(TargetFrame, hideElite) end
+        if FocusFrame then TargetFrame_CheckClassification(FocusFrame, hideElite) end
+    end
     local playerBorder = _G["PlayerFrameTexture"]
     if hide then
         if playerBorder then
@@ -2145,7 +2151,7 @@ function module:HideFrameLevels(fromBlizzard)
         end
         local function ApplyUnitBorder(unit, border, flash)
             if not border then return end
-            local key = ClassificationKey(unit)
+            local key = hideElite and "normal" or ClassificationKey(unit)
             SetBorderTexture(border, NOLEVEL_BORDER[key] or NOLEVEL_BORDER.normal, TARGET_BORDER_TCOORDS)
             if flash then
                 flash:SetTexture(NOLEVEL_FLASH)
@@ -2165,10 +2171,7 @@ function module:HideFrameLevels(fromBlizzard)
         if playerBorder then
             SetBorderTexture(playerBorder, BLIZZARD_BORDER.normal, PLAYER_BORDER_TCOORDS)
         end
-        if _G.TargetFrame_CheckClassification then
-            if TargetFrame then TargetFrame_CheckClassification(TargetFrame) end
-            if FocusFrame then TargetFrame_CheckClassification(FocusFrame) end
-        else
+        if not TargetFrame_CheckClassification then
             SetBorderTexture(
                 _G["TargetFrameTextureFrameTexture"] or (TargetFrame and TargetFrame.borderTexture),
                 BLIZZARD_BORDER.normal,
@@ -2202,6 +2205,17 @@ end
 function module:EnsureLevelHooks()
     if self._levelHooksInstalled then return end
     self._levelHooksInstalled = true
+    if TargetFrame_CheckClassification then
+        self:SecureHook("TargetFrame_CheckClassification", function(frame, forceNormal)
+            if self._applyingFrameLevels or not self.db or not self.db.enabled then return end
+            if frame ~= TargetFrame and frame ~= FocusFrame then return end
+            if not forceNormal and frame.haveElite and SettingOn("hideEliteBorder", 0) then
+                TargetFrame_CheckClassification(frame, true)
+            elseif SettingOn("hideFrameLevel", 0) then
+                self:HideFrameLevels(true)
+            end
+        end)
+    end
     local function reapply()
         if not self.db or not self.db.enabled then return end
         self:HideFrameLevels()
@@ -2341,7 +2355,7 @@ local function GetCombatIconOffset(unit)
         local classification = UnitClassification(unit)
 
         -- Смещение для всех элитных и редких мобов
-        if module:IsCombatSectionEnabled("elite") and (classification == "elite" or classification == "rare"
+        if not SettingOn("hideEliteBorder", 0) and module:IsCombatSectionEnabled("elite") and (classification == "elite" or classification == "rare"
             or classification == "rareelite" or classification == "worldboss") then
             posX = posX + GetSetting('combatIndicatorEliteOffset', 30)
         end

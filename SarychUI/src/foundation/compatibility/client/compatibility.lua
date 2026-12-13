@@ -317,25 +317,6 @@ function Compat:GetDllStatusBlock(forceRefresh)
 	local lines = {}
 	local registry = self:GetDllRegistry()
 	for i = 1, #registry do lines[#lines + 1] = self:FormatDllStatusLine(registry[i]) end
-    local edit = type(_G.Sarych) == "table" and _G.Sarych.EditMode
-    local vehicle = type(edit) == "table" and edit.provider == "warcraft-lab" and edit.apiVersion == 1 and edit.PlayerFrame
-    local vehicleAvailable = type(vehicle) == "table" and vehicle.apiVersion == 1 and vehicle.available == true
-    local vehicleState = vehicleAvailable and (vehicle.active == true and "supported" or "inactive") or "not_detected"
-    local vehicleDetails = {
-        ["anchor-conflict"] = "ui.unit_frames.vehicle.anchor_conflict",
-        ["frames-pending"] = "ui.unit_frames.vehicle.frames_pending",
-        ["combat-pending"] = "ui.unit_frames.vehicle.combat_pending",
-        ["invalid-request"] = "ui.unit_frames.vehicle.invalid_request",
-    }
-    local vehicleDetail = vehicleAvailable and vehicleDetails[vehicle.status]
-    if vehicleDetail then
-        vehicleState = (vehicle.status == "anchor-conflict" or vehicle.status == "invalid-request") and "incompatible" or "inactive"
-    end
-    lines[#lines + 1] = string.format("|cffcccccc%s:|r |cff%s%s|r",
-        SarychUI:T("ui.unit_frames.vehicle.status"),
-        vehicleState == "supported" and "00ff00" or vehicleState == "inactive" and "ffcc00"
-            or vehicleState == "incompatible" and "ff8800" or "ff4444",
-        vehicleDetail and SarychUI:T(vehicleDetail) or GetStatusLabel(vehicleState))
 	self._dllStatusBlockCache = table.concat(lines, "\n")
 	self._dllStatusBlockCacheTime = now
 	self._dllStatusProvider = provider

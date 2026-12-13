@@ -281,6 +281,7 @@ function SarychUI.NameplatePreview:Refresh(root, mode)
 		name:SetTextColor(1, .82, 0); level:SetTextColor(1, .82, 0)
 	end
 	StylePreviewBorder(border, mode)
+	if mode == "classic" and db and db.enabled ~= false and db.classicHideLevel then level:Hide() end
 	if mode == "legion" then Module():StyleLegionPreview(root,bar,name,level,border,root.background) end
 	local mod, distance = Module(), root.distance
 	local profile = ActiveProfile()
@@ -731,6 +732,10 @@ function Preview:Create(parent, noticeText)
 		end
 
 
+        if mode == "classic" and db and db.enabled ~= false and db.classicHideLevel then
+            level:Hide()
+            for _, sample in pairs(samples) do sample.level:Hide() end
+        end
         if mode == "legion" then
             mod:StyleLegionPreview(plate,health,name,level,border,background)
             for kind,sample in pairs(samples) do

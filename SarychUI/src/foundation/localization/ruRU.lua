@@ -1591,7 +1591,7 @@ SarychUI.RegisterUIMap("ruRU", {
 
     ["ui.options_f191b65fd4"] = "2 |cff00ff00(включено)|r",
 
-    ["ui.text_626eb562"] = "Привязка к рамкам арены",
+    ["ui.text_626eb562"] = "Условия привязки",
 
     ["ui.text_f19b13c1"] = "Рамки персонажей",
 
@@ -1655,6 +1655,8 @@ SarychUI.RegisterUIMap("ruRU", {
 
     ["ui.nameplates.change_scale"] = "Изменить масштаб",
 
+    ["ui.nameplates.hide_elite_dragon"] = "Отключить дракона элиты",
+    ["ui.nameplates.hide_level_skull"] = "Отключить уровень",
     ["ui.nameplates.hide_level_background"] = "Отключить подложку уровня",
 
     ["ui.nameplates.friendly_class_name_colors"] = "Цвет имени союзников по классу",
@@ -1777,6 +1779,8 @@ SarychUI.RegisterUIMap("ruRU", {
 
 SarychUI.RegisterUIMap("ruRU", {
 
+    ["ui.until_doors_open_8746f383"] = "Время до открытия дверей",
+    ["ui.arena.reduce_spam"] = "Сократить спам на арене",
     ["ui.cc.arena_countdown_offset"] = "Смещение отсчёта (сек.)",
 
     ["ui.cc.arena_countdown_offset_desc"] = "Сдвиг окончания отсчёта от −5 до +5 секунд. Отрицательное значение — раньше, положительное — позже. 0 — без поправки. Шаг 0.001 секунды (1 мс); точное значение можно ввести в поле.",

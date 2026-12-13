@@ -110,6 +110,34 @@ blizzMoveBox = {
                 },
             },
         },
+        disenchantBox = {
+            type = "group", inline = true, name = "ui.disenchant.easy",
+            suiHeaderToggleKey = "enableEasyDisenchant",
+            args = {
+                enableEasyDisenchant = {
+                    type = "toggle", order = 1, name = "ui.enable_a54eaf37",
+                    desc = "ui.disenchant.help", get = toggleGetter,
+                    set = function(_, value)
+                        local db = DB(); if not db then return end
+                        db.enableEasyDisenchant = value and 1 or 0
+                        module:ApplyEasyDisenchant()
+                        Refresh()
+                    end,
+                },
+                disenchantModifier = {
+                    type = "select", order = 2, name = "ui.modifier_key_47d87a5e",
+                    width = "full", suiFullRow = true, desc = "ui.disenchant.help",
+                    values = { ALT = "Alt", CTRL = "Ctrl", SHIFT = "Shift", __order = {"ALT","CTRL","SHIFT"} },
+                    hidden = function() return not isOn("enableEasyDisenchant") end,
+                    get = function() local db = DB(); return db and db.disenchantModifier or "ALT" end,
+                    set = function(_, value)
+                        local db = DB(); if not db then return end
+                        db.disenchantModifier = value
+                        module:ApplyEasyDisenchant()
+                    end,
+                },
+            },
+        },
 quickActionsBox = {
 						type = "group",
 						name = "ui.quick_actions_29fa2be4",

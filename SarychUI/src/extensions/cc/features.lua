@@ -474,7 +474,10 @@ end
 
 local function IsArenaCountdownEnabled()
     local db = TimersDB()
-    return db and db.enabled and (db.enableArenaCountdown == 1 or db.enableArenaCountdown == true)
+    if not db or not db.enabled then return false end
+    local arena = SarychUI.db.profile.modules.arena
+    if arena and arena.arenaStartEnabled == false then return false end
+    return db.enableArenaCountdown == 1 or db.enableArenaCountdown == true
 end
 
 local function ArenaCountdownOffset()

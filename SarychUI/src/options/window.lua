@@ -675,7 +675,7 @@ function OW:SetTabBarExtra(optOrList)
 			end, descFn, function()
 				local text = type(opt.name) == "function" and opt.name() or opt.name
 				return SarychUI:T(tostring(text or ""))
-			end, opt.suiTabBarGlow and {borderGlow=opt.suiTabBarGlow} or nil)
+			end, opt.suiButtonStyle or (opt.suiTabBarGlow and {borderGlow=opt.suiTabBarGlow} or nil))
 		else
 		local createToggle = opt.suiModuleEnable and W.Switch or W.Checkbox
 		widget = createToggle(W, self.tabBar, name, function()
@@ -697,12 +697,15 @@ function OW:SetTabBarExtra(optOrList)
 			widget.label:SetFontObject(T.fonts.small)
 			needW = math.max(70, widget.label:GetStringWidth() + 2 * (opt.suiTabBarTextPad or T.sizes.tabTextPad))
 		end
-		if (opt.suiModuleEnable and opt.type == "toggle") or opt.suiTestActive then
+		local style = opt.type == "execute" and opt.suiButtonStyle
+		if (opt.suiModuleEnable and opt.type == "toggle") or opt.suiTestActive
+			or (style and (style.fitText or style.fitTextWidth)) then
 			needW = widget:GetWidth()
 		end
 		widget:ClearAllPoints()
 		widget:SetWidth(needW)
-		if not (opt.suiModuleEnable and opt.type == "toggle") and not opt.suiTestActive then
+		if not (opt.suiModuleEnable and opt.type == "toggle") and not opt.suiTestActive
+			and not (style and (style.compact or style.fitText)) then
 			widget:SetHeight(opt.suiTabBarHeight or T.sizes.tabH or 22)
 		end
 		local anchorH = i == 1 and (T.sizes.tabH or 22) or anchor:GetHeight()

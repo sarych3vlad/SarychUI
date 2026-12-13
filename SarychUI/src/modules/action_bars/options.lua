@@ -1876,9 +1876,7 @@ local function GetOptions()
         appearance.args = SarychUI.modules.mainmenubar:GetPanelSettingsOptions(appearance.args, barStyle)
         if capabilities.freePanels then
             local native = options.args.general.args.nativeBars.args.bars.args
-            for _, key in ipairs({"bottomLeft", "bottomRight", "right", "rightTwo"}) do
-                native[key].hidden = true
-            end
+            SarychUI.modules.mainmenubar.FreeStyle:BindNativePanelOptions(appearance.args, native)
         end
     end
 

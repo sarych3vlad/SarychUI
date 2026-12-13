@@ -245,6 +245,12 @@ function Search:Navigate(entry)
         node = node and node.args and node.args[key]
         local nextKey = path[i + 1]
         local child = node and node.args and node.args[nextKey]
+        -- Inline panels remain on their original paths in the options index.
+        if child and node._panelTree and node._panelTree[nextKey] then
+            local prefix = concat(path, "/", 1, i)
+            core._twoPaneSelected[prefix .. "/" .. nextKey] = path[i + 2]
+            if core._twoPaneCollapsed then core._twoPaneCollapsed[prefix] = nil end
+        end
         if child and child.type == "group" and not child.inline and not child.dialogInline and not child.guiInline then
             local prefix = concat(path, "/", 1, i)
             core._inlineTabState[prefix] = nextKey

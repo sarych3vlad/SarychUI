@@ -25,11 +25,6 @@ local function RefreshAppearance()
 	extension:RefreshConfig()
 	if SUI.PartyAbilitiesPreview then SUI.PartyAbilitiesPreview:RefreshAll() end
 end
-local function Rebuild()
-	extension:RefreshConfig()
-	if SUI.PartyAbilitiesPreview then SUI.PartyAbilitiesPreview:RefreshAll(true) end
-	if SUI.RefreshExtensionOptions then SUI:RefreshExtensionOptions() end
-end
 local function Spell()
 	local db = DB()
 	return db and db.spells and selectedSpell and db.spells[selectedSpell]
@@ -53,7 +48,7 @@ local function BindSpellControls(controls, spellID)
 					local previous = selectedSpell
 					selectedSpell = spellID
 					local result = { callback(...) }
-					selectedSpell = previous
+					if field ~= "func" then selectedSpell = previous end
 					return unpack(result)
 				end
 			end
@@ -83,6 +78,18 @@ local function ContextToggle(key, label, order)
 end
 
 function extension:GetOptions(forGroupFrames)
+	local PopulateSpells, refreshList
+	local function Rebuild(id)
+		ApplySpell()
+		if refreshList then
+			PopulateSpells()
+			refreshList(id and "spell" .. id)
+			if SUI.OptionsSearch then SUI.OptionsSearch:Invalidate() end
+			SUI:NotifySarychUIOptionsChange()
+		elseif SUI.RefreshExtensionOptions then
+			SUI:RefreshExtensionOptions()
+		end
+	end
 	local db = DB()
 	if not viewClass then
 		viewClass = selectedSpell and db.spells[selectedSpell] and db.spells[selectedSpell].class
@@ -183,7 +190,7 @@ function extension:GetOptions(forGroupFrames)
 					DB().spells[id] = DB().spells[id] or { class = selectedClass, cooldown = 0,
 							order = 100, enabled = true, glowWhen = "cooldown" }
 						selectedSpell = id; viewClass = DB().spells[id].class or selectedClass
-						newSpellID = ""; Rebuild()
+						newSpellID = ""; Rebuild(id)
 					end },
 				remove = { type = "execute", name = function() return L["PA_Remove"] end, order = 99, width = "full",
 					disabled = function() return not Spell() end,
@@ -376,21 +383,31 @@ function extension:GetOptions(forGroupFrames)
 					confirm = function() return L["PA_ResetConfirm"] end,
 					func = function() extension:ResetSpellDefaults(); selectedSpell = nil; Rebuild() end } } },
 	}
-	for id, data in pairs(db.spells) do
-		if data.class == viewClass then
-			local spellID = id
-			spells.args["spell" .. spellID] = { type = "group", order = tonumber(data.order) or 100,
-				name = function() return extension:EntryLabel(spellID, DB().spells[spellID]) end,
-				icon = function() return extension:EntryIcon(spellID, DB().spells[spellID]) end,
-				desc = function()
-					local spell = DB().spells[spellID]
-					if spell and spell.item then return "Item: " .. spell.item end
-					return "ID: " .. spellID
-				end,
-				suiOnSelect = function() selectedSpell = spellID end,
-				args = BindSpellControls(controls, spellID) }
+	spells.suiBindListRefresh = function(refresh)
+		refreshList = refresh
+		return function()
+			if refreshList == refresh then refreshList = nil end
 		end
 	end
+	PopulateSpells = function()
+		spells.args = { addSpell = spells.args.addSpell, configure = spells.args.configure }
+		for id, data in pairs(DB().spells) do
+			if data.class == viewClass then
+				local spellID = id
+				spells.args["spell" .. spellID] = { type = "group", order = tonumber(data.order) or 100,
+					name = function() return extension:EntryLabel(spellID, DB().spells[spellID]) end,
+					icon = function() return extension:EntryIcon(spellID, DB().spells[spellID]) end,
+					desc = function()
+						local spell = DB().spells[spellID]
+						if spell and spell.item then return "Item: " .. spell.item end
+						return "ID: " .. spellID
+					end,
+					suiOnSelect = function() selectedSpell = spellID end,
+					args = BindSpellControls(controls, spellID) }
+			end
+		end
+	end
+	PopulateSpells()
 	if self.AddEnemyDisplayOptions then self:AddEnemyDisplayOptions(group) end
 	return group
 end

@@ -81,11 +81,54 @@ local function AttachAutolosText(plate, visual)
 	fs:SetParent(visual)
 end
 
+-- The native Flash spans HP and level. Mirror its left margin around HP
+-- while both regions still have their original anchors and scale.
+local function CaptureLevelFlash(plate, visual, health, flash)
+    if not health or not flash or not flash.GetTexture or not flash.SetWidth
+        or not IsTexturePath(flash:GetTexture(), FLASH) or flash:GetNumPoints() ~= 1 then return end
+    local point, _, _, x = flash:GetPoint(1)
+    if point ~= "TOP" and point ~= "CENTER" then return end
+    local art = SarychUI.ClassicNameplateArt
+    local flashX = art:HorizontalOffset(flash, plate)
+    local healthX = art:HorizontalOffset(health, plate)
+    local scale = SarychUI.Frameworks.RegionEffectiveScale(flash)
+    if not flashX or not healthX or not scale or scale <= 0 then return end
+    local shift = (flashX - healthX) / scale
+    local width = flash:GetWidth()
+    local healthWidth = health:GetWidth()
+    local margin = width - 2 * shift - healthWidth
+    if shift > 0 and margin >= 0 then
+        -- Fit each edge independently to the no-level artwork.
+        local leftInset = math.min(healthWidth * .02, margin * .5)
+        local rightInset = math.min(healthWidth * .03, margin * .5)
+        visual.levelFlash = {
+            texture=flash, width=width, x=x or 0,
+            fittedWidth=width - 2 * shift - leftInset - rightInset,
+            shift=shift + (rightInset - leftInset) * .5,
+        }
+    end
+end
+
+local function ApplyLevelFlash(visual, hide)
+    local state = visual.levelFlash
+    if not state or (not hide and not state.adjusted) then return end
+    local flash = state.texture
+    local point, relative, relativePoint, x, y = flash:GetPoint(1)
+    local shift = hide and state.shift or 0
+    local width = hide and state.fittedWidth or state.width
+    if math.abs(flash:GetWidth() - width) > .001 then flash:SetWidth(width) end
+    if math.abs((x or 0) - (state.x - shift)) > .001 then
+        flash:SetPoint(point, relative, relativePoint, state.x - shift, y)
+    end
+    state.adjusted = hide
+end
+
 local function ApplyLevelBackground(visual)
     local border = visual and visual.levelBorder
     if not border or visual.applyingLevelBorder then return end
     visual.applyingLevelBorder = true
     local hide = classicStarted and levelBackgroundHidden and GetMode() ~= "elvui"
+    ApplyLevelFlash(visual, hide)
     if hide then
         visual.levelBorderState = visual.levelBorderState or {coords = {border:GetTexCoord()}}
         if not IsTexturePath(border:GetTexture(), BORDER_NO_LEVEL) then
@@ -109,6 +152,37 @@ local function StyleHealthBorder(visual)
     end
 end
 
+-- Keep IsShown and GetText intact for LibNameplates. An alpha-zero parent
+-- also survives native Show/SetAlpha writes when the client reuses a plate.
+local function DetailParent(visual, region, hidden)
+    if not region then return end
+    local parent = region:GetParent()
+    if parent ~= visual and parent ~= visual.detailMask then return end
+    if hidden and not visual.detailMask then
+        local mask = CreateFrame("Frame", nil, visual)
+        mask._suiClassicRoot = visual._suiClassicRoot
+        mask:SetAllPoints(visual)
+        mask:SetAlpha(0)
+        visual.detailMask = mask
+    end
+    local target = hidden and visual.detailMask or visual
+    if parent ~= target then region:SetParent(target) end
+end
+
+function module:ApplyClassicDetails(plate)
+    local visual = Plates[plate]
+    if not visual or not classicStarted then return end
+    local db = GetMode() == "classic" and GetDB()
+    local hideLevel = db and db.classicHideLevel
+    local hideElite = db and db.classicHideElite
+    if not hideLevel and not hideElite and not visual.detailMask then return end
+    local regions = plate._suiClassicArt.regions
+    -- Stable native order: level, skull, raid marker (untouched), elite.
+    DetailParent(visual, regions[8], hideLevel)
+    DetailParent(visual, regions[9], hideLevel)
+    DetailParent(visual, regions[11], hideElite)
+end
+
 local function ApplyClassicPlateScale(plate)
 	local scale = module:GetNameplateScale()
 	local visual = plate and Plates[plate]
@@ -123,6 +197,7 @@ local function ApplyClassicPlateScale(plate)
 	end
 	ApplyLevelBackground(visual)
 	StyleHealthBorder(visual)
+	module:ApplyClassicDetails(plate)
 	if module.UpdateLegionPlate then module:UpdateLegionPlate(plate, visual) end
 	AttachAutolosText(plate, visual)
 	if not InCombat then
@@ -244,6 +319,7 @@ local function PlateAdd(plate)
 	end
 	visual:SetSize(visual.BaseWidth, visual.BaseHeight)
 
+	CaptureLevelFlash(plate, visual, art:GetChildren(), art:GetRegions())
 	ReparentChildren(plate, art:GetChildren())
 	ReparentRegions(plate, art:GetRegions())
 	visual:EnableDrawLayer("HIGHLIGHT")

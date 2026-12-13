@@ -1978,7 +1978,7 @@ M["ui.for_cffffd700warlocks_r_always_show_cffffd700tar_a08386de"] = "Para |cFFFF
 
 M["Для применения режима сумок требуется перезагрузка интерфейса."] = "La aplicación del modo bolsa requiere una recarga de la interfaz de usuario."
 
-M["ui.until_doors_open_8746f383"] = "Hasta que se abran las puertas"
+M["ui.until_doors_open_8746f383"] = "Tiempo hasta la apertura"
 
 M["Добавить"] = "Añadir"
 
@@ -4160,6 +4160,8 @@ M["Скрыть стрелку перемещения в конец чата"] =
 
 M["ui.hide_party_raid_text_cfcf6ed3"] = "Ocultar el texto «Grupo/banda»"
 
+M["ui.hide_elite_border"] = "Desactivar bordes de élite"
+M["ui.hide_elite_border_desc"] = "Oculta los dragones en los marcos de objetivo y foco de criaturas de élite, poco comunes y jefes de mundo."
 M["ui.hide_level_on_frames_ed781d3a"] = "Ocultar nivel en los marcos"
 
 M["Смена режима аур на неймплейтах требует перезагрузки интерфейса."] = "Cambiar el modo de auras en placas requiere recargar la interfaz."
@@ -5664,7 +5666,7 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.options_f191b65fd4"] = "2 |cff00ff00(activado)|r",
 
-    ["ui.text_626eb562"] = "Anclaje: marcos de arena",
+    ["ui.text_626eb562"] = "Condiciones de anclaje",
 
     ["ui.text_f19b13c1"] = "Configuración de marcos",
 
@@ -5928,6 +5930,10 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.nameplates.change_scale"] = "Cambiar escala",
 
+    ["ui.nameplates.hide_elite_dragon"] = "Ocultar dragón de élite",
+    ["ui.disenchant.easy"] = "Desencantamiento fácil",
+    ["ui.disenchant.help"] = "Mantén pulsada la tecla y haz clic izquierdo en un objeto resaltado de la bolsa para desencantarlo. Esto destruye el objeto. Requiere Encantamiento. No disponible en combate.",
+    ["ui.nameplates.hide_level_skull"] = "Ocultar nivel",
     ["ui.nameplates.hide_level_background"] = "Ocultar fondo del nivel",
 
     ["ui.nameplates.friendly_class_name_colors"] = "Color de clase para nombres aliados",
@@ -6068,6 +6074,7 @@ SarychUI.RegisterUIMap("esES", {
 
 SarychUI.RegisterUIMap("esES", {
 
+    ["ui.arena.reduce_spam"] = "Reducir avisos de arena",
     ["ui.cc.arena_countdown_offset"] = "Desfase de la cuenta atrás (s)",
 
     ["ui.cc.arena_countdown_offset_desc"] = "Desplaza el final entre −5 y +5 segundos. Un valor negativo termina antes; uno positivo, después. 0 no aplica corrección. Paso: 0.001 segundos (1 ms); puedes escribir el valor exacto en el campo.",
@@ -6853,6 +6860,7 @@ SarychUI.RegisterUIMap("esES", {
     ["ui.cooldown_tracking.from_center"] = "Desde el centro",
 
     ["ui.cooldown_tracking.grow_up"] = "Crecer hacia arriba",
+    ["ui.cooldown_tracking.center_rows"] = "Centrar filas verticalmente",
 
     ["ui.cooldown_tracking.highlight_new"] = "Resaltar nuevas reutilizaciones",
 
@@ -7742,6 +7750,12 @@ SarychUI.RegisterUIMap("esES", { ["ui.nameplates.flexible.title"] = "Ajustes ava
 
 SarychUI.RegisterUIMap("esES", { ["ui.common.reset"] = "Restablecer" })
 
+SarychUI.RegisterUIMap("esES", { ["ui.arena.choose_style"] = "Elige el estilo de los marcos de arena" })
+SarychUI.RegisterUIMap("esES", { ["ui.arena.extra_title"] = "Funciones adicionales de arena" })
+SarychUI.RegisterUIMap("esES", { ["ui.arena.general"] = "Generales" })
+SarychUI.RegisterUIMap("esES", { ["ui.arena.fill_settings"] = "Ajustes del relleno" })
+SarychUI.RegisterUIMap("esES", { ["ui.arena.move"] = "Mover" })
+SarychUI.RegisterUIMap("esES", { ["ui.arena.reset_all_confirm"] = "¿Restablecer el estilo %s, la posición de los marcos y los ajustes comunes de arena, incluidos los temporizadores y abalorios? Se conservarán los ajustes del otro estilo." })
 SarychUI.RegisterUIMap("esES", { ["ui.nameplates.flexible.reset_confirm"] = "¿Restablecer los ajustes de «%s» a sus valores predeterminados?" })
 
 

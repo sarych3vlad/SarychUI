@@ -1600,7 +1600,7 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.options_f191b65fd4"] = "2 |cff00ff00(вкл)|r",
 
-    ["ui.text_626eb562"] = "Кріплення: рамки арени",
+    ["ui.text_626eb562"] = "Умови прив’язки",
 
     ["ui.text_f19b13c1"] = "Настройка фреймов",
 
@@ -1970,6 +1970,10 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.nameplates.change_scale"] = "Змінити масштаб",
 
+    ["ui.nameplates.hide_elite_dragon"] = "Приховати дракона еліти",
+    ["ui.disenchant.easy"] = "Легке розпилення предметів",
+    ["ui.disenchant.help"] = "Утримуйте вибрану клавішу й клацніть лівою кнопкою миші підсвічений предмет у сумці. Розпилення знищить предмет. Потрібне накладання чар. У бою недоступно.",
+    ["ui.nameplates.hide_level_skull"] = "Приховати рівень",
     ["ui.nameplates.hide_level_background"] = "Приховати підкладку рівня",
 
     ["ui.nameplates.friendly_class_name_colors"] = "Колір імен союзників за класом",
@@ -2110,6 +2114,8 @@ SarychUI.RegisterUIMap("ukUA", {
 
 SarychUI.RegisterUIMap("ukUA", {
 
+    ["ui.until_doors_open_8746f383"] = "Час до відкриття дверей",
+    ["ui.arena.reduce_spam"] = "Зменшити спам на арені",
     ["ui.cc.arena_countdown_offset"] = "Зсув відліку (сек.)",
 
     ["ui.cc.arena_countdown_offset_desc"] = "Зсув завершення відліку від −5 до +5 секунд. Від’ємне значення — раніше, додатне — пізніше. 0 — без поправки. Крок 0.001 секунди (1 мс); точне значення можна ввести в полі.",
@@ -2907,6 +2913,7 @@ SarychUI.RegisterUIMap("ukUA", {
     ["ui.cooldown_tracking.from_center"] = "Від центру",
 
     ["ui.cooldown_tracking.grow_up"] = "Ріст угору",
+    ["ui.cooldown_tracking.center_rows"] = "Розташовувати відносно центру",
 
     ["ui.cooldown_tracking.highlight_new"] = "Виділяти нове відновлення",
 
@@ -3798,6 +3805,12 @@ SarychUI.RegisterUIMap("ukUA", { ["ui.nameplates.flexible.title"] = "Розши�
 
 SarychUI.RegisterUIMap("ukUA", { ["ui.common.reset"] = "Скинути" })
 
+SarychUI.RegisterUIMap("ukUA", { ["ui.arena.choose_style"] = "Виберіть стиль рамок арени" })
+SarychUI.RegisterUIMap("ukUA", { ["ui.arena.extra_title"] = "Додаткові можливості на арені" })
+SarychUI.RegisterUIMap("ukUA", { ["ui.arena.general"] = "Загальні" })
+SarychUI.RegisterUIMap("ukUA", { ["ui.arena.fill_settings"] = "Налаштування заливки" })
+SarychUI.RegisterUIMap("ukUA", { ["ui.arena.move"] = "Перемістити" })
+SarychUI.RegisterUIMap("ukUA", { ["ui.arena.reset_all_confirm"] = "Скинути налаштування стилю «%s», розташування рамок і спільні параметри арени, зокрема таймери та аксесуари? Налаштування іншого стилю збережуться." })
 SarychUI.RegisterUIMap("ukUA", { ["ui.nameplates.flexible.reset_confirm"] = "Скинути налаштування розділу «%s» до типових значень?" })
 
 

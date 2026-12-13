@@ -1683,6 +1683,52 @@ M["Стандартный вид иконок"] = "Standard icon appearance"
 
 M["Квадратные иконки способностей игрока с полной текстурой без увеличения и обрезки. Размер задаётся полем «Размер иконки»."] = "Square player ability icons with the full texture, without zoom or cropping. Uses the Icon size setting."
 
+M["ui.arena.bars.classic"] = "Classic"
+M["ui.arena.choose_style"] = "Choose an arena frame style"
+M["ui.arena.extra_title"] = "Additional arena features"
+M["ui.arena.general"] = "General"
+M["ui.arena.fill_settings"] = "Fill settings"
+M["ui.arena.move"] = "Move"
+M["ui.arena.reset_all_confirm"] = "Reset the %s style, frame positions and shared arena settings, including timers and trinkets? The other style will keep its settings."
+M["ui.arena.bars.sides"] = "Side panels"
+M["ui.arena.bars.trinkets"] = "Trinkets and racials"
+M["ui.arena.bars.heightHint"] = "Height with both bars enabled. A single visible bar fills their combined height."
+M["ui.arena.bars.fill"] = "Color and texture"
+M["ui.arena.bars.protected"] = "Uninterruptible casts"
+M["ui.arena.bars.spacing"] = "Scale and dimensions"
+M["ui.arena.bars.title"] = "Gladius bars"
+M["ui.arena.bars.section"] = "Edit bar"
+M["ui.arena.bars.hp"] = "Health"
+M["ui.arena.bars.mp"] = "Power"
+M["ui.arena.bars.cast"] = "Casting"
+M["ui.arena.bars.enabled"] = "Show bar"
+M["ui.arena.bars.width"] = "Bar width"
+M["ui.arena.bars.height"] = "Bar height"
+M["ui.arena.bars.widthHint"] = "Width follows the frame until adjusted. Use Auto width to restore the link."
+M["ui.arena.bars.format"] = "Value"
+M["ui.arena.bars.size"] = "Text size"
+M["ui.arena.bars.full"] = "Number"
+M["ui.arena.bars.short"] = "Compact"
+M["ui.arena.bars.percent"] = "Percent"
+M["ui.arena.bars.pair"] = "Current / maximum"
+M["ui.arena.bars.none"] = "Hidden"
+M["ui.arena.bars.name"] = "Left label"
+M["ui.arena.bars.inherit"] = "Use arena settings"
+M["ui.arena.bars.fullName"] = "Player name"
+M["ui.arena.bars.number"] = "Index · 1–5"
+M["ui.arena.bars.spec"] = "Icon and specialization"
+M["ui.arena.bars.specHint"] = "When used as the name, specialization only appears on the health bar."
+M["ui.arena.bars.auto"] = "Auto width"
+M["ui.arena.bars.spell"] = "Spell name"
+M["ui.arena.bars.time"] = "Time remaining"
+M["ui.arena.bars.remaining"] = "Remaining percentage"
+M["ui.arena.bars.texture"] = "Texture"
+M["ui.arena.bars.flat"] = "Solid"
+M["ui.arena.bars.opacity"] = "Fill opacity, %"
+M["ui.arena.bars.custom"] = "Custom fill color"
+M["ui.arena.bars.color"] = "Fill color"
+M["ui.arena.bars.trinket"] = "Trinket by color"
+M["ui.arena.bars.trinketHint"] = "Green means ready. Red shows the remaining cooldown in seconds."
 M["ui.arena_classic_font_size"] = "Default font size"
 
 M["ui.loot_window"] = "Loot window"
@@ -2187,7 +2233,7 @@ M["ui.for_cffffd700warlocks_r_always_show_cffffd700tar_a08386de"] = "For |cFFFFD
 
 M["Для применения режима сумок требуется перезагрузка интерфейса."] = "Applying the bag mode requires a UI reload."
 
-M["ui.until_doors_open_8746f383"] = "Until doors open"
+M["ui.until_doors_open_8746f383"] = "Time until doors open"
 
 M["Добавить"] = "Add"
 
@@ -4351,6 +4397,8 @@ M["Скрыть стрелку перемещения в конец чата"] =
 
 M["ui.hide_party_raid_text_cfcf6ed3"] = "Hide \"Party/Raid\" text"
 
+M["ui.hide_elite_border"] = "Disable elite borders"
+M["ui.hide_elite_border_desc"] = "Hide dragons on target and focus frames for elite and rare creatures and world bosses."
 M["ui.hide_level_on_frames_ed781d3a"] = "Hide level on frames"
 
 M["Смена режима аур на неймплейтах требует перезагрузки интерфейса."] = "Changing nameplate aura mode requires a UI reload."
@@ -5857,7 +5905,7 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.options_f191b65fd4"] = "2 |cff00ff00(enabled)|r",
 
-    ["ui.text_626eb562"] = "Anchor to arena frames",
+    ["ui.text_626eb562"] = "Anchoring conditions",
 
     ["ui.text_f19b13c1"] = "Unit frames",
 
@@ -6137,6 +6185,10 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.nameplates.change_scale"] = "Change scale",
 
+    ["ui.nameplates.hide_elite_dragon"] = "Hide elite dragon",
+    ["ui.disenchant.easy"] = "Easy disenchanting",
+    ["ui.disenchant.help"] = "Hold the modifier and left-click a glowing bag item to disenchant it. This destroys the item. Requires Enchanting. Unavailable in combat.",
+    ["ui.nameplates.hide_level_skull"] = "Hide level",
     ["ui.nameplates.hide_level_background"] = "Hide level background",
 
     ["ui.nameplates.friendly_class_name_colors"] = "Class color for friendly names",
@@ -6277,6 +6329,7 @@ SarychUI.RegisterUIMap("enUS", {
 
 SarychUI.RegisterUIMap("enUS", {
 
+    ["ui.arena.reduce_spam"] = "Reduce arena spam",
     ["ui.cc.arena_countdown_offset"] = "Countdown offset (sec.)",
 
     ["ui.cc.arena_countdown_offset_desc"] = "Shift the countdown end by −5 to +5 seconds. Negative values finish earlier, positive values later. 0 applies no correction. Step: 0.001 seconds (1 ms); enter an exact value in the field.",
@@ -7030,6 +7083,7 @@ SarychUI.RegisterUIMap("enUS", {
     ["ui.cooldown_tracking.from_center"] = "From center",
 
     ["ui.cooldown_tracking.grow_up"] = "Grow upward",
+    ["ui.cooldown_tracking.center_rows"] = "Center rows vertically",
 
     ["ui.cooldown_tracking.highlight_new"] = "Highlight new cooldowns",
 

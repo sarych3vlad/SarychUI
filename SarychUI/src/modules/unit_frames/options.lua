@@ -1093,6 +1093,24 @@ function module:GetOptions()
                                     },
                                 },
                             },
+                            hideEliteBox = {
+                                type = "group",
+                                name = "ui.hide_elite_border",
+                                order = 1.05,
+                                inline = true,
+                                args = {
+                                    hide_elite_border = {
+                                        type = "toggle",
+                                        name = "ui.enable_a54eaf37",
+                                        desc = "ui.hide_elite_border_desc",
+                                        order = 1,
+                                        width = "full",
+                                        suiPreviewKey = "hideEliteBorder",
+                                        get = function() return FrameDB().hideEliteBorder == 1 end,
+                                        set = function(_, v) FrameDB().hideEliteBorder = v and 1 or 0; ApplyFrameSettings() end,
+                                    },
+                                },
+                            },
                             classNamesBox = {
                                 type = "group",
                                 name = "ui.class_colored_names_07036e8e",
@@ -1713,6 +1731,7 @@ function module:GetOptions()
     }
     local appearancePages = {
         {"hideLevelBox", "hide_frame_level"},
+        {"hideEliteBox", "hide_elite_border"},
         {"classNamesBox", "class_colored_names"},
         {"classColorHPBox", "classColorHP", "health"},
         {"restStateBox", "hide_player_rest_state"},

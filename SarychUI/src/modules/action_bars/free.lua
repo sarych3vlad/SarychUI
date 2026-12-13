@@ -44,10 +44,30 @@ style.definitions = definitions
 local function PanelTitle(def)
     return SarychUI:T(def.title, def.page)
 end
+-- Native pages run in a different order than the four Blizzard controls.
+local barIndex = {bar6=1, bar5=2, bar3=3, bar4=4}
+function style:SyncNativePanels()
+    if not self.active or not SarychUI.NativeActionBarVisibility then return false end
+    local changed = false
+    for key, index in pairs(barIndex) do
+        local cfg = self:Config(key)
+        local enabled = module:IsNativeActionBarEnabled(index)
+        if cfg.enabled ~= enabled then
+            cfg.enabled = enabled
+            changed = true
+        end
+    end
+    return changed
+end
+
+local function RequiresRight(key)
+    return key == "bar4" and SarychUI.NativeActionBarVisibility and not module:IsNativeActionBarEnabled(3)
+end
+
 local sharedSections = {fps=true, pages=true, experience=true, reputation=true}
 function style:IsPanelEnabled(key)
     if sharedSections[key] then return module:IsAppearanceSectionEnabled(key) end
-    return self:Config(key).enabled ~= false
+    return not RequiresRight(key) and self:Config(key).enabled ~= false
 end
 
 function style:SetPanelEnabled(key, enabled)
@@ -55,7 +75,13 @@ function style:SetPanelEnabled(key, enabled)
     if sharedSections[key] then
         module:SetAppearanceSectionEnabled(key, enabled, true)
     else
-        self:Config(key).enabled = enabled == true
+        local index = barIndex[key]
+        if index and SarychUI.NativeActionBarVisibility then
+            if not module:SetNativeActionBarEnabled(index, enabled) then return end
+            self:SyncNativePanels()
+        else
+            self:Config(key).enabled = enabled == true
+        end
         self:Layout()
     end
 end
@@ -890,7 +916,7 @@ function style:RegisterMover(entry)
         title=PanelTitle(entry.def), getConfig=function() return self:Config(key) end,
         getEnabled=function() return self:IsPanelEnabled(key) end,
         setEnabled=function(value) self:SetPanelEnabled(key, value) end,
-        enabledLocked=function() return not self.active or F:VehicleLayoutBlocked() end,
+        enabledLocked=function() return not self.active or RequiresRight(key) or F:VehicleLayoutBlocked() end,
         getDefaultPosition=function()
             if key == "bags" or key == "micro" then return self:GetDefaultAuxiliaryPosition(entry) end
             return DefaultPosition(key)
@@ -1158,6 +1184,7 @@ function style:Layout()
         return
     end
     self.layingOut = true
+    self:SyncNativePanels()
     baseLayout(self)
     if self.rightHolder then self.rightHolder:EnableMouse(false); self.rightHolder:Hide() end
     for _, def in ipairs(definitions) do self:LayoutPanel(self:EnsurePanel(def)) end
@@ -1351,6 +1378,7 @@ end
 
 function style:Enable()
     if self.active or InCombatLockdown() then return end
+    module:WatchNativeActionBars()
     baseEnable(self)
     self.fadeController = self.fadeController or CreateFrame("Frame")
     self.fadeController:SetScript("OnUpdate", function(_, elapsed) self:UpdateVisibility(elapsed) end)
@@ -1415,6 +1443,19 @@ function style:InstallMethods()
         module[name] = function(owner, ...)
             if original then original(owner, ...) end
             if self.active then self:UpdateBars() end
+        end
+    end
+end
+
+function style:BindNativePanelOptions(pages, controls)
+    local names = {"bottomLeft", "bottomRight", "right", "rightTwo"}
+    for key, index in pairs(barIndex) do
+        local option = pages[key].args.enabled
+        local nativeOption = controls[names[index]]
+        option.suiNativeCheckbox = nativeOption.suiNativeCheckbox
+        option.get = nativeOption.get
+        option.disabled = function()
+            return module:GetBootBarStyle() ~= "free" or nativeOption.disabled()
         end
     end
 end
@@ -1499,7 +1540,7 @@ function module:GetFreePanelOptions(existing)
             if sharedSections[key] and existing and existing[key] then
                 return not module:IsAppearanceSectionEnabled(key)
             end
-            return Config().enabled == false
+            return RequiresRight(key) or Config().enabled == false
         end
         local function ControlsLocked() return Locked() or BodyDisabled() end
         local function Field(kind, name, field, index, low, high, values)
@@ -1528,6 +1569,13 @@ function module:GetFreePanelOptions(existing)
                 disabled=Locked, hidden=function() return not style:CanDetachStackPanel(key) end,
                 func=function() style:UnstackPanel(key) end} or nil,
         }
+        if barIndex[key] then
+            args.enabled.set = function(_, value)
+                if Locked() then return end
+                style:SetPanelEnabled(key, value)
+                Refresh(true)
+            end
+        end
         args.enabled.suiSwitch = {compact=true, neutralBorder=true, color=panelListColors.enabled}
         args.alpha.step, args.fadeTime.step, args.scale.step = 0.05, 0.05, 0.05
         args.scale.isPercent = true

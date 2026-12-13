@@ -18,31 +18,51 @@ local function GetDB()
 	return root and root[moduleName]
 end
 
-function module:GetGladiusPrimaryContent()
+local function PrimaryContent(kind)
 	local db = GetDB()
 	if not db then return "none" end
-	local choice = db.styles and db.styles.gladius and db.styles.gladius.rightPrimary
-	if choice == "racial" or choice == "procTrinkets" or choice == "none" then return choice end
-	return db.Trinkets and db.Trinkets.racialEnabled == true and "racial" or "none"
+	local style = db.styles and db.styles[kind]
+	local choice = style and style.rightPrimary
+	if choice == "procTrinkets" or choice == "none" then return choice end
+	if not db.Trinkets or not db.Trinkets.enabled then return "none" end
+	return (choice == "racial" or db.Trinkets.racialEnabled == true) and "racial" or "none"
 end
 
-function module:GetClassicPrimaryContent()
-	local db = GetDB()
-	if not db then return "none" end
-	local choice = db.styles and db.styles.classic and db.styles.classic.rightPrimary
-	if choice == "racial" or choice == "procTrinkets" or choice == "none" then return choice end
-	return db.Trinkets and db.Trinkets.racialEnabled == true and "racial" or "none"
+function module:GetGladiusPrimaryContent() return PrimaryContent("gladius") end
+function module:GetClassicPrimaryContent() return PrimaryContent("classic") end
+
+-- Arena switches never change standalone tracking or other unit frames.
+function module:ArenaFeatureAvailable(key)
+	local extensions = SarychUI.extensions
+	if key == "diminishings" then
+		local dr = extensions and extensions.diminishings
+		return dr and dr:IsArenaEnabled() or false
+	end
+	local tracker = extensions and extensions.party_abilities
+	local settings = SarychUI.db.profile.modules.party_abilities
+	return tracker ~= nil and (not settings or settings.masterEnabled ~= false)
+		and (not tracker.IsArenaDisplayEnabled or tracker:IsArenaDisplayEnabled())
 end
 
-function module:IsDRShown(kind)
+function module:ArenaFeatureEnabled(key, kind)
 	local db = GetDB()
 	if not db then return false end
-	local dr = SarychUI.extensions and SarychUI.extensions.diminishings
-	if not dr or not dr:IsArenaEnabled() then return false end
+	local settings = db[key]
+	local layout = settings and settings.byStyle and settings.byStyle[kind or db.frameType]
+	return (not layout or layout.enabled ~= false) and self:ArenaFeatureAvailable(key)
+end
+
+function module:DRSlotSelected(kind)
+	local db = GetDB()
+	if not db then return false end
 	local style = self:GetStyleSettings(kind or db.frameType)
 	local choice = style and style.diminishingDisplay
 	if choice ~= nil then return choice == "show" end
 	return db.diminishingDisplay == "show"
+end
+
+function module:IsDRShown(kind)
+	return self:ArenaFeatureEnabled("diminishings", kind) and self:DRSlotSelected(kind)
 end
 
 function module:GetClassicLeftContent()
@@ -54,20 +74,15 @@ function module:GetClassicLeftContent()
 	return choice == "procTrinkets" and choice or "none"
 end
 
-local function ArenaCooldownsEnabled()
-    local tracker = SarychUI.extensions and SarychUI.extensions.party_abilities
-    return not tracker or not tracker.IsArenaDisplayEnabled or tracker:IsArenaDisplayEnabled()
-end
-
 function module:GetClassicRightContent()
 	local db = GetDB()
 	if not db then return "none" end
 	local dr = self.GetDRSettings and self:GetDRSettings("classic")
 	if self:IsDRShown("classic") and dr and dr.side == "RIGHT" then return "diminishings" end
 	local choice = db.styles and db.styles.classic and db.styles.classic.rightContent
-	if choice == "enemyAbilities" and not ArenaCooldownsEnabled() then return "none" end
+	if choice == "enemyAbilities" and not self:ArenaFeatureEnabled("enemyAbilities", "classic") then return "none" end
 	if choice == "enemyAbilities" or choice == "procTrinkets" or choice == "none" then return choice end
-	if db.additionalInfo == "enemyAbilities" and ArenaCooldownsEnabled() then return "enemyAbilities" end
+	if db.additionalInfo == "enemyAbilities" and self:ArenaFeatureEnabled("enemyAbilities", "classic") then return "enemyAbilities" end
 	return db.procTrinkets and db.procTrinkets.enabled == true and "procTrinkets" or "none"
 end
 
@@ -82,7 +97,7 @@ function module:GetGladiusLeftContent(ignoreCastBar)
 	local db = GetDB()
 	if not db then return "none" end
 	if not ignoreCastBar and db.styles and db.styles.gladius
-		and db.styles.gladius.castBarPos == "LEFT" then return "none" end
+		and db.styles.gladius.castEnabled ~= false and db.styles.gladius.castBarPos == "LEFT" then return "none" end
 	local dr = self.GetDRSettings and self:GetDRSettings("gladius")
 	if self:IsDRShown("gladius") and dr and dr.side ~= "RIGHT" then
 		return "diminishings"
@@ -99,11 +114,11 @@ function module:GetGladiusRightContent()
 		return "diminishings"
 	end
 	local choice = db.styles and db.styles.gladius and db.styles.gladius.rightContent
-	if choice == "enemyAbilities" and not ArenaCooldownsEnabled() then return "none" end
+	if choice == "enemyAbilities" and not self:ArenaFeatureEnabled("enemyAbilities", "gladius") then return "none" end
 	if choice == "enemyAbilities" or choice == "procTrinkets" or choice == "none" then
 		return choice
 	end
-	if db.additionalInfo == "enemyAbilities" and ArenaCooldownsEnabled() then return "enemyAbilities" end
+	if db.additionalInfo == "enemyAbilities" and self:ArenaFeatureEnabled("enemyAbilities", "gladius") then return "enemyAbilities" end
 	return db.procTrinkets and db.procTrinkets.enabled == true and "procTrinkets" or "none"
 end
 
@@ -136,6 +151,18 @@ function module:GetStyleSettings(kind)
 			arenaA = classic.arenaA, arenaR = classic.arenaR,
 			arenaX = classic.arenaX, arenaY = classic.arenaY,
 		}
+	end
+	-- Import each previous fill option once. Keep the old fields for rollback.
+	local g = db.styles.gladius
+	if g.barOpacity == nil then
+		g.barOpacity = g.hpOpacity or g.mpOpacity or g.castOpacity or 100
+		g.barTexture = g.hpTexture or g.mpTexture or g.castTexture
+		for _, prefix in ipairs({"hp","mp","cast"}) do
+			if g[prefix.."Custom"] ~= nil or g[prefix.."Color"] then
+				g.barCustom, g.barColor = g[prefix.."Custom"], g[prefix.."Color"]
+				break
+			end
+		end
 	end
 	if not db.styles.gladius.barWidth then
 		local oldCastWidth = tonumber(db.styles.gladius.castBarWidth)
@@ -345,6 +372,29 @@ local function PlaceArenaIcon(icon, frame, anchorFrame, paired)
     end
 end
 
+-- The first slot also represents Every Man for Himself. Leave racial/proc slots alone.
+function module:PaintGladiusTrinket(icon, enabled, expires, now)
+	if not icon then return end
+	-- Keep the regular cooldown and its counter above the color swatch.
+	local layer = icon._suiReadyLayer
+	if not enabled then
+		if layer then layer:Hide() end
+		return
+	end
+	if not layer then
+		layer = icon:CreateTexture(nil, "OVERLAY")
+		layer:SetAllPoints(icon)
+		icon._suiReadyLayer = layer
+	end
+	local cooling = (expires or 0) > now
+	if icon._suiTrinketCooling ~= cooling then
+		icon._suiTrinketCooling = cooling
+		if cooling then layer:SetTexture(0.82,0.07,0.08,1)
+		else layer:SetTexture(0.04,0.74,0.24,1) end
+	end
+	if not layer:IsShown() then layer:Show() end
+end
+
 local function UpdateArenaIconCooldownColor(icon, enabled, now)
 	local texture = icon and icon.Icon and icon.Icon.Texture
 	if not texture then return end
@@ -359,7 +409,10 @@ function module:UpdateTrinketCooldownColors()
 	local db = GetDB()
 	local enabled = db and db.Trinkets and db.Trinkets.desaturateOnCooldown == true
 	local now = GetTime()
+	local colored = db and db.frameType == "gladius" and self:GetStyleSettings("gladius").colorTrinket
 	for index = 1, (MAX_ARENA_ENEMIES or 5) do
+		local item = self.Trinkets["arena" .. index .. "Trinket1"]
+		if item then self:PaintGladiusTrinket(item, colored, item._cooldownEnd, now) end
 		for _, suffix in ipairs({ "Trinket1", "Trinket2" }) do
 			UpdateArenaIconCooldownColor(self.Trinkets["arena" .. index .. suffix], enabled, now)
 		end
@@ -510,6 +563,10 @@ function module.Trinkets:CreateIcon(frame)
     self._iconGUID = self._iconGUID or {}
     self._iconRace[id] = race
     self._iconGUID[id] = guid or priorGUID
+    local item = self[unit .. "Trinket1"]
+    if item and GladiusIcons() then
+        module:PaintGladiusTrinket(item, module:GetStyleSettings("gladius").colorTrinket, item._cooldownEnd, GetTime())
+    end
 
 end
 
@@ -601,6 +658,9 @@ local function StartArenaTrinketCooldown(icon, duration)
 	if not icon or not icon.Cooldown then return end
 	local start = GetTime()
 	icon._cooldownEnd = start + duration
+	if icon._suiReadyLayer and icon._suiReadyLayer:IsShown() then
+		module:PaintGladiusTrinket(icon, true, icon._cooldownEnd, start)
+	end
 	CooldownFrame_SetTimer(icon.Cooldown, start, duration, 1)
 	if SarychUI_NotifyCooldown then
 		SarychUI_NotifyCooldown(icon.Cooldown, start, duration, 1, "arena")
@@ -1115,8 +1175,7 @@ local function EnsureTestCastbar(id)
 			bar._suiGladiusIcon:SetSize(source:GetHeight(), source:GetHeight())
 		end
 		if bar._suiGladiusSpellText then
-			bar._suiGladiusSpellText:SetFont(STANDARD_TEXT_FONT, castTextSize)
-			bar._suiGladiusTimeText:SetFont(STANDARD_TEXT_FONT, castTextSize)
+			module:StyleGladiusSample(bar,style,source:GetWidth(),source:GetHeight())
 		end
 		if bar._suiGladiusSpark then
 			module:UpdateGladiusSpark(bar)
@@ -1221,6 +1280,7 @@ local function EnsureTestCastbar(id)
 	end
 
 	bar:Hide()
+	if gladius then module:StyleGladiusSample(bar,style,source:GetWidth(),source:GetHeight()) end
 	arenaTestCastbars[id] = bar
 	return bar
 end
@@ -2031,6 +2091,9 @@ function module:GetOrCreateTestTrinket(frame, id, suffix, anchorFrame)
 				if self._testTick >= 0.2 then
 					self._testTick = 0
 					StartTestIconCooldown(self, self._testDuration)
+					if suffix == "Trinket1" then
+						module:PaintGladiusTrinket(self, GladiusIcons() and module:GetStyleSettings("gladius").colorTrinket, self._cooldownEnd, GetTime())
+					end
 				end
 			end
 		end)
@@ -2126,8 +2189,9 @@ function module:UpdateArenaAppearance()
 			end
 			if testing then
 				local castbar = arenaTestCastbars[i]
-				if range then range:ApplyLinkedAlpha(frame, castbar, dead and 0 or 1)
-				elseif castbar then castbar:SetAlpha(dead and 0 or effectiveAlpha) end
+				local hidden = dead or (db.frameType == "gladius" and self:GetStyleSettings("gladius").castEnabled == false)
+				if range then range:ApplyLinkedAlpha(frame, castbar, hidden and 0 or 1)
+				elseif castbar then castbar:SetAlpha(hidden and 0 or effectiveAlpha) end
 				for _, suffix in ipairs({ "Trinket1", "Racial" }) do
 					local icon = _G["SarychUIArenaTestTrinket" .. i .. suffix]
 					if range then range:ApplyLinkedAlpha(frame, icon, 1)
@@ -2142,7 +2206,7 @@ function module:UpdateArenaAppearance()
 			end
 			local cast = _G["ArenaEnemyFrame" .. i .. "CastingBar"]
 			if cast then
-				if dead then
+				if dead or (db.frameType == "gladius" and self:GetStyleSettings("gladius").castEnabled == false) then
 					deathCastHidden[cast] = true
 					if range then range:ApplyLinkedAlpha(frame, cast, 0) else cast:SetAlpha(0) end
 				elseif deathCastHidden[cast] then
@@ -2165,7 +2229,7 @@ function module:UpdateArenaAppearance()
 			local idleBg = frame._suiGladiusCastBackground
 			if idleBg then
 				local style = self:GetStyleSettings("gladius") or {}
-				local backgroundAlpha = dead and 0 or (style.castBarPos == "LEFT" and 0 or 0.3)
+				local backgroundAlpha = dead and 0 or ((style.castEnabled == false or style.castBarPos == "LEFT") and 0 or 0.3)
 				if idleBg:GetAlpha() ~= backgroundAlpha then idleBg:SetAlpha(backgroundAlpha) end
 			end
 		end
@@ -2189,7 +2253,7 @@ function module:ResetArenaAppearance()
 			end
 			if frame._suiGladiusCastBackground then
 				local style = self:GetStyleSettings("gladius") or {}
-				frame._suiGladiusCastBackground:SetAlpha(style.castBarPos == "LEFT" and 0 or 0.3)
+				frame._suiGladiusCastBackground:SetAlpha((style.castEnabled == false or style.castBarPos == "LEFT") and 0 or 0.3)
 			end
 		end
 		local cast = _G["ArenaEnemyFrame" .. i .. "CastingBar"]

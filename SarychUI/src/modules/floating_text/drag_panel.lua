@@ -434,6 +434,15 @@ local function ConfigDB(meta)
 	return db
 end
 
+-- Arena drag/grid flags belong to the module, coordinates to its active style.
+local function PositionDB(meta)
+	if meta == FRAME_MAP.arenaContainer then
+		local arena = SarychUI.modules and SarychUI.modules.arena
+		if arena and arena.GetStyleSettings then return arena:GetStyleSettings() end
+	end
+	return ConfigDB(meta)
+end
+
 local function CoordinateRange(meta, axis, draft)
 	if meta and meta.getRange then
 		return meta.getRange(axis, draft and draft.point, draft and draft.relativePoint)
@@ -535,7 +544,7 @@ local function AnyOtherDragActive(exceptId)
 end
 
 local function WriteDraftToDB(meta, draft, commitGrid)
-	local db = ConfigDB(meta)
+	local db = PositionDB(meta)
 	if not db then return end
 	db[meta.xKey] = draft.x
 	db[meta.yKey] = draft.y
@@ -598,6 +607,7 @@ local function RaisePanel(f)
 	if f.enableSwitch then f.enableSwitch:SetFrameLevel(f:GetFrameLevel()+25) end
 end
 
+local panelWidth, panelHeight = 260, 146
 local function EnsureUI()
 	if root then
 		RaisePanel(root)
@@ -605,7 +615,7 @@ local function EnsureUI()
 	end
 
 	local f = CreateFrame("Frame", "SarychUI_PositionDragPanel", UIParent)
-	f:SetSize(260, 196)
+	f:SetSize(panelWidth, panelHeight)
 	f:SetPoint("TOP", UIParent, "TOP", 0, -80)
 	RaisePanel(f)
 	f:EnableMouse(true)
@@ -650,15 +660,17 @@ local function EnsureUI()
 		return slider
 	end
 
+	-- About three UI pixels per unit. The edit fields retain the full range.
+	local fineRadius = 25
 	local function MakeRow(labelText, y)
 		local label = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		label:SetPoint("TOPLEFT", 10, y)
-		label:SetWidth(18)
+		label:SetWidth(12)
 		label:SetJustifyH("LEFT")
 		label:SetText(labelText)
 
 		local edit = CreateFrame("EditBox", nil, f)
-		edit:SetSize(70, 20)
+		edit:SetSize(50, 20)
 		edit:SetPoint("LEFT", label, "RIGHT", 6, 0)
 		edit:SetAutoFocus(false)
 		edit:SetFontObject(GameFontHighlightSmall)
@@ -666,20 +678,20 @@ local function EnsureUI()
 		edit:SetNumeric(false)
 		ApplyTheme(edit, { 0.06, 0.06, 0.07, 1 }, { 0.24, 0.24, 0.26, 1 })
 
-		local slider = MakeSlider(130, -2000, 2000, 1)
+		local slider = MakeSlider(panelWidth - 98, -fineRadius, fineRadius, 1)
 		slider:SetPoint("LEFT", edit, "RIGHT", 8, 0)
 
 		return label, edit, slider
 	end
 
 	local _, xEdit, xSlider = MakeRow("X", -34)
-	local _, yEdit, ySlider = MakeRow("Y", -60)
+	local _, yEdit, ySlider = MakeRow("Y", -59)
 	f.xEdit, f.xSlider = xEdit, xSlider
 	f.yEdit, f.ySlider = yEdit, ySlider
 
 	local gridBtn = CreateFrame("Button", nil, f)
 	gridBtn:SetSize(16, 16)
-	gridBtn:SetPoint("TOPLEFT", 10, -90)
+	gridBtn:SetPoint("TOPLEFT", 10, -83)
 	ApplyTheme(gridBtn, { 0.06, 0.06, 0.07, 1 }, { 0.32, 0.32, 0.35, 1 })
 	local check = gridBtn:CreateTexture(nil, "OVERLAY")
 	check:SetTexture("Interface\\Buttons\\WHITE8X8")
@@ -691,7 +703,7 @@ local function EnsureUI()
 
 	local gridLabel = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	gridLabel:SetPoint("LEFT", gridBtn, "RIGHT", 6, 0)
-	gridLabel:SetText("Сетка выравнивания")
+	gridLabel:SetText("Сетка")
 	f.gridBtn = gridBtn
 
 	-- Шаг сетки (общая настройка SarychUI.DragMode, как в FrostAtomUI).
@@ -701,12 +713,12 @@ local function EnsureUI()
 	end
 
 	local stepLabel = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-	stepLabel:SetPoint("TOPLEFT", 10, -116)
+	stepLabel:SetPoint("LEFT", gridLabel, "RIGHT", 12, 0)
 	stepLabel:SetJustifyH("LEFT")
-	stepLabel:SetText("Шаг сетки")
+	stepLabel:SetText("Шаг")
 
 	local stepEdit = CreateFrame("EditBox", nil, f)
-	stepEdit:SetSize(40, 20)
+	stepEdit:SetSize(36, 20)
 	stepEdit:SetPoint("LEFT", stepLabel, "RIGHT", 6, 0)
 	stepEdit:SetAutoFocus(false)
 	stepEdit:SetFontObject(GameFontHighlightSmall)
@@ -770,7 +782,7 @@ local function EnsureUI()
 
 	local function MakeButton(text, x)
 		local btn = CreateFrame("Button", nil, f)
-		btn:SetSize(110, 24)
+		btn:SetSize((panelWidth - 32) / 2, 24)
 		btn:SetPoint("BOTTOMLEFT", x, 10)
 		ApplyTheme(btn, { 0.16, 0.16, 0.18, 1 }, { 0.24, 0.24, 0.26, 1 })
 		local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -786,9 +798,9 @@ local function EnsureUI()
 	end
 
 	f.applyBtn = MakeButton("Применить", 12)
-	f.resetBtn = MakeButton("Сброс", 138)
+	f.resetBtn = MakeButton("Сброс", panelWidth / 2 + 4)
 	f.detachBtn = MakeButton(SarychUI:T("ui.action_bars.detach"), 12)
-	f.detachBtn:SetWidth(236)
+	f.detachBtn:SetWidth(panelWidth - 24)
 	f.detachBtn:ClearAllPoints()
 	f.detachBtn:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 40)
 	f.detachBtn:Hide()
@@ -809,6 +821,22 @@ local function EnsureUI()
 
 	f._suppress = false
 
+	-- Retain the thumb position on release. Rebase only for a new position
+	-- outside the visible range, changed bounds, or a fresh editor session.
+	local function SyncAxis(slider, value, lo, hi)
+		if slider.adjusting then return end
+		local center = floor(value + 0.5)
+		if slider.boundLo ~= lo or slider.boundHi ~= hi
+			or center < slider.leftValue or center > slider.rightValue then
+			local span = math.min(2 * fineRadius, hi - lo)
+			local left = math.max(lo, math.min(center - fineRadius, hi - span))
+			slider.boundLo, slider.boundHi = lo, hi
+			slider.leftValue, slider.rightValue = left, left + span
+			if span > 0 then slider:SetMinMaxValues(left, left + span) end
+		end
+		slider:SetValue(center)
+	end
+
 	local function SyncEditsFromDraft()
 		if not session then return end
 		Panel:RefreshActions()
@@ -816,12 +844,9 @@ local function EnsureUI()
 		local minX, maxX = CoordinateRange(meta, "x", session.draft)
 		local minY, maxY = CoordinateRange(meta, "y", session.draft)
 		f._suppress = true
-		xSlider:SetMinMaxValues(minX, maxX)
-		ySlider:SetMinMaxValues(minY, maxY)
-		local x = session.draft.x
-		local y = session.draft.y
-		xSlider:SetValue(x)
-		ySlider:SetValue(y)
+		local x, y = session.draft.x, session.draft.y
+		SyncAxis(xSlider, x, minX, maxX)
+		SyncAxis(ySlider, y, minY, maxY)
 		SetCoordinateText(xEdit, x)
 		SetCoordinateText(yEdit, y)
 		local xEnabled = not meta or meta.lockX == nil
@@ -851,22 +876,62 @@ local function EnsureUI()
 		SyncEditsFromDraft()
 	end
 
-	xSlider:SetScript("OnValueChanged", function(_, value)
-		if f._suppress or not session then return end
-		local meta = FRAME_MAP[session.frameId]
-		local lo, hi = CoordinateRange(meta, "x", session.draft)
-		session.draft.x = Clamp(value, lo, hi)
-		SetCoordinateText(xEdit, session.draft.x)
-		Panel:SetDraft(session.draft.x, session.draft.y, true)
-	end)
-	ySlider:SetScript("OnValueChanged", function(_, value)
-		if f._suppress or not session then return end
-		local meta = FRAME_MAP[session.frameId]
-		local lo, hi = CoordinateRange(meta, "y", session.draft)
-		session.draft.y = Clamp(value, lo, hi)
-		SetCoordinateText(yEdit, session.draft.y)
-		Panel:SetDraft(session.draft.x, session.draft.y, true)
-	end)
+	local function BindAxis(slider, edit, axis)
+		local function Change(self, value)
+			if f._suppress or not session then return end
+			local meta = FRAME_MAP[session.frameId]
+			local lo, hi = CoordinateRange(meta, axis, session.draft)
+			local n = Clamp(value, lo, hi)
+			if n == floor(session.draft[axis] + 0.5) then return end
+			session.draft[axis] = n
+			self.adjusting = true
+			Panel:SetDraft(session.draft.x, session.draft.y, true)
+			SetCoordinateText(edit, session.draft[axis])
+		end
+		-- Beyond the track, pan by cursor displacement only. Holding still
+		-- at either edge must never keep moving the selected frame.
+		local function Extend(self)
+			if not session or not self.boundLo then return end
+			local x = GetCursorPosition() / self:GetEffectiveScale()
+			local outside = x - math.max(self:GetLeft(), math.min(x, self:GetRight()))
+			if outside * (self.overrun or 0) < 0 then self.overrun = nil end
+			local delta = outside - (self.overrun or 0)
+			if outside == 0 then self.overrun = nil; return end
+			if delta * outside <= 0 then return end
+			local steps = floor(math.abs(delta) / 3)
+			if steps == 0 then return end
+			local shift = outside < 0 and -steps or steps
+			self.overrun = (self.overrun or 0) + shift * 3
+			shift = math.max(self.boundLo - self.leftValue, math.min(shift, self.boundHi - self.rightValue))
+			if shift == 0 then return end
+			self.leftValue, self.rightValue = self.leftValue + shift, self.rightValue + shift
+			local edge = shift < 0 and self.leftValue or self.rightValue
+			f._suppress = true
+			self:SetMinMaxValues(self.leftValue, self.rightValue)
+			self:SetValue(edge)
+			f._suppress = false
+			Change(self, edge)
+		end
+		local function Stop(self)
+			self:SetScript("OnUpdate", nil)
+			self.adjusting, self.overrun = nil, nil
+		end
+		slider:SetScript("OnValueChanged", Change)
+		slider:SetScript("OnMouseDown", function(self, button)
+			if button == "LeftButton" then self:SetScript("OnUpdate", Extend) end
+		end)
+		slider:SetScript("OnMouseUp", function(self, button)
+			if button ~= "LeftButton" then return end
+			Stop(self)
+			SyncEditsFromDraft()
+		end)
+		slider:SetScript("OnHide", function(self)
+			Stop(self)
+			self.boundLo, self.boundHi = nil, nil
+		end)
+	end
+	BindAxis(xSlider, xEdit, "x")
+	BindAxis(ySlider, yEdit, "y")
 
 	local function BindEdit(edit, which)
 		edit:SetScript("OnEnterPressed", function(self)
@@ -964,7 +1029,7 @@ function Panel:SetDraft(x, y, fromUI, point, relativePoint, skipAnchor)
 		if (session.frameId == "questTracker" or session.frameId == "arenaContainer") and meta.onApply then
 			meta.onApply()
 			if session.frameId == "arenaContainer" then
-				local db = ConfigDB(meta)
+				local db = PositionDB(meta)
 				if db then
 					session.draft.x = tonumber(db[meta.xKey]) or session.draft.x
 					session.draft.y = tonumber(db[meta.yKey]) or session.draft.y
@@ -1031,7 +1096,7 @@ function Panel:RefreshActions()
 	if not root or not root.detachBtn or not session then return end
 	local meta = FRAME_MAP[session.frameId]
 	local visible = meta and meta.onDetach and meta.canDetach and meta.canDetach()
-	root:SetHeight(visible and 226 or 196)
+	root:SetHeight(visible and panelHeight + 30 or panelHeight)
 	if visible then root.detachBtn:Show() else root.detachBtn:Hide() end
 	local canToggle = meta and meta.getEnabled and meta.setEnabled
 	local widgets = SarychUI.OptionsWidgets
@@ -1098,7 +1163,7 @@ function Panel:Open(frameId)
 		self:Close(false)
 	end
 
-	local db = ConfigDB(meta) or {}
+	local db = PositionDB(meta) or {}
 	local x = tonumber(db[meta.xKey])
 	if x == nil then x = meta.defaultX end
 	local y = tonumber(db[meta.yKey])
@@ -1129,7 +1194,7 @@ function Panel:Open(frameId)
 	if (frameId == "questTracker" or frameId == "arenaContainer") and meta.onApply then
 		meta.onApply()
 		if frameId == "arenaContainer" then
-			local live = ConfigDB(meta)
+			local live = PositionDB(meta)
 			if live then
 				session.draft.x = tonumber(live[meta.xKey]) or session.draft.x
 				session.draft.y = tonumber(live[meta.yKey]) or session.draft.y

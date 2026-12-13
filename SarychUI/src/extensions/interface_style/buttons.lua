@@ -141,7 +141,7 @@ local function ApplyNormal(button, state)
 		if region and ((not black and namedRegion) or IsOriginal(region:GetTexture(), "normal")
 			or IsGloss(region:GetTexture())
 			or (not state.preserveColor and namedRegion and not region:GetTexture())) then
-			if not state.originalNormal and IsOriginal(region:GetTexture(), "normal") then
+			if (not state.originalNormal or (state.nativePet and region == normal)) and IsOriginal(region:GetTexture(), "normal") then
 				state.originalNormal = region:GetTexture()
 			end
 			SaveRegion(state, region)
@@ -256,7 +256,9 @@ end
 
 local StyleButton
 local function InstallSetters(button, state)
-	if state.setters or not button.SetNormalTexture then return end
+	-- PetActionBar_Update alternates protected Show/Hide with texture writes.
+	-- Leave the button methods native and style the slots in its secure post-hook.
+	if state.nativePet or state.setters or not button.SetNormalTexture then return end
 	state.setters = {}
 	local normalSetter = button.SetNormalTexture
 	state.setters.SetNormalTexture = normalSetter
@@ -317,6 +319,7 @@ StyleButton = function(button, isItem)
 			colorSetters = {}, lastNormalColors = {},
 			alphaSetters = {}, lastNormalAlphas = {}, preserveColor = isItem,
 			mode = Style:GetTextureMode(),
+			nativePet = name:match("^PetActionButton%d+$") ~= nil,
 			manageBorderAlpha = not isItem or name == "MainMenuBarBackpackButton"
 				or name:match("^CharacterBag%dSlot$") ~= nil,
 		}

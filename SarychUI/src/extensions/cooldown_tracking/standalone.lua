@@ -309,8 +309,12 @@ function V:Refresh(entries)
             host:SetSize(columns * (size + 45) + (columns - 1) * spacing,
                 rows * size + (rows - 1) * spacing)
         else
+            local rows = iconsView and math.ceil(count / cfg.perRow) or count
+            -- A one-row drag anchor keeps the first row fixed. Further rows
+            -- extend from it in the chosen direction without moving the host.
+            if style == "OmniBar" and cfg.centerRows == false then rows = 1 end
             host:SetSize(iconsView and math.max(80,math.min(count,cfg.perRow)*(size+spacing)) or cfg.width+size,
-                math.max(size, iconsView and math.ceil(count/cfg.perRow)*(size+spacing) or count*(size+spacing)))
+                math.max(size, rows * (size + spacing)))
         end
         Visible(host, count>0 or self.editing)
         for index=1,count do
@@ -564,6 +568,9 @@ function tracker:AddEnemyDisplayOptions(group)
             appearance.alpha=Slider("alpha","ui.transparency_94a43d8b",0.1,1,8);appearance.alpha.step=0.05
             appearance.growUp=Toggle("growUp","ui.cooldown_tracking.grow_up",current=="OmniBar",9)
             if current=="OmniBar" then
+                appearance.growUp.width, appearance.growUp.suiFullRow = "full", true
+                appearance.centerRows=Toggle("centerRows","ui.cooldown_tracking.center_rows",true,10)
+                appearance.centerRows.width, appearance.centerRows.suiFullRow = "full", true
                 appearance.names=Toggle("names","ui.cooldown_tracking.enemy_names",false,6)
                 appearance.align=Select("align","ui.cooldown_tracking.icon_growth",{left="ui.options_f80a0cc7d0",center="ui.cooldown_tracking.from_center",right="ui.options_79b471d2d2",__order={"left","center","right"}},"left",7)
             end

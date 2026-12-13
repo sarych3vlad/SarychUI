@@ -3,7 +3,7 @@
 -- hardware-click handlers may update secure FrameXML globals and bar state.
 local module = SarychUI.modules.mainmenubar
 local watcher
-local hooked = {}
+local hooked, clicked = {}, {}
 local bars = {"BottomLeft", "BottomRight", "Right", "RightTwo"}
 local cvars = {
     lockActionBars = {control="LockActionBars", event="LOCK_ACTIONBAR_TEXT"},
@@ -17,6 +17,12 @@ for name, data in pairs(cvars) do
 end
 
 local function BarEnabled(index)
+    local free, visibility = module.FreeStyle, SarychUI.NativeActionBarVisibility
+    -- A drag-editor save can precede the next native layout. Free holders
+    -- can apply the saved flags immediately without writing FrameXML globals.
+    if free and free.active and visibility and visibility:NeedsReload() then
+        return (select(index, visibility:Get()))
+    end
     local value = _G["SHOW_MULTI_ACTIONBAR_" .. index]
     return value == true or value == 1 or value == "1"
 end
@@ -33,6 +39,28 @@ local function QueueNotify()
     -- Finish the native click before rebuilding/releasing its borrowed control.
     watcher:SetScript("OnUpdate", function(self)
         self:SetScript("OnUpdate", nil)
+        -- SetCVar without its optional event also reaches this deferred observer.
+        local bars = SarychUI.ActionBars
+        if bars and bars.UpdateMainActionGrid then bars:UpdateMainActionGrid() end
+        local free = module.FreeStyle
+        if free and free.active and next(clicked) and not Locked() then
+            -- A physical click can restore a flag already live in FrameXML.
+            -- Only that flag supersedes a pending drag-editor save.
+            local visibility = SarychUI.NativeActionBarVisibility
+            local current, flags = {visibility:GetCurrent()}, {visibility:Get()}
+            local changed = false
+            for index in pairs(clicked) do
+                clicked[index] = nil
+                if current[index] ~= flags[index] then
+                    flags[index], changed = current[index], true
+                end
+            end
+            if changed then visibility:Save(unpack(flags, 1, 4)) end
+        end
+        if free and free.active and free:SyncNativePanels() then
+            free.runtime:RequestLayout()
+            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+        end
         Notify()
     end)
 end
@@ -59,6 +87,23 @@ local function EnsureWatcher()
     end
 end
 
+function module:WatchNativeActionBars()
+    EnsureWatcher()
+    for index, suffix in ipairs(bars) do
+        local button = _G["InterfaceOptionsActionBarsPanel" .. suffix]
+        if button and button.HookScript and not hooked[index] then
+            hooked[index] = true
+            button:HookScript("OnClick", function()
+                local free, visibility = module.FreeStyle, SarychUI.NativeActionBarVisibility
+                if free and free.active and visibility and visibility:NeedsReload() then
+                    clicked[index] = true
+                    QueueNotify()
+                end
+            end)
+        end
+    end
+end
+
 local function OfferReload()
     if SarychUI.ShowReloadPopup then SarychUI:ShowReloadPopup("ui.system.reload_note") end
     Notify()
@@ -77,7 +122,9 @@ function module:SetNativeActionBarEnabled(index, value)
     local flags = {visibility:Get()}
     flags[index] = value and true or false
     if not visibility:Save(unpack(flags, 1, 4)) then return false end
-    if visibility:NeedsReload() then OfferReload() end
+    if module.FreeStyle and module.FreeStyle.active then
+        QueueNotify()
+    elseif visibility:NeedsReload() then OfferReload() end
     return true
 end
 

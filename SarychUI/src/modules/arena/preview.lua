@@ -346,6 +346,11 @@ local function MakeRow(parent, sample)
 	trinket:SetPoint("LEFT", row, "RIGHT", 2, -2)
 	trinket._remain = 45
 	row.trinket = trinket
+	if ArenaDB().frameType == "gladius" then
+		trinket._suiReadyLayer = trinket:CreateTexture(nil, "OVERLAY")
+		trinket._suiReadyLayer:SetAllPoints(trinket)
+		trinket._suiReadyLayer:Hide()
+	end
 
 	local racial = MakeIcon(row, "Interface\\Icons\\racial_orc_berserkerstrength")
 	racial:SetPoint("LEFT", trinket, "RIGHT", 5, 0)
@@ -449,6 +454,9 @@ local function MakeRow(parent, sample)
 			specIcon:SetPoint("LEFT", mana, "LEFT", 4, 0)
 			specIcon:SetTexture(specIconPath)
 			row.specIcon = specIcon
+			row.hpSpec = health:CreateTexture(nil,"OVERLAY")
+			row.hpSpec:SetTexture(specIconPath)
+			row.hpSpec:SetPoint("LEFT",health,"LEFT",4,0)
 		end
 		name:ClearAllPoints()
 		name:SetPoint("LEFT", health, "LEFT", 5, 0)
@@ -607,7 +615,7 @@ function Preview:Create(parent)
 	title:SetPoint("TOPLEFT", host, "TOPLEFT", 10, -6)
 	title:SetJustifyH("LEFT")
 	title:SetText(SarychUI:T("ui.options_ffed32b809")
-		.. (ArenaDB().frameType == "gladius" and "Gladius" or SarychUI:T("ui.options_03ced8ccad")) .. "|r")
+		.. (ArenaDB().frameType == "gladius" and "Gladius" or SarychUI:T("ui.arena.bars.classic")) .. "|r")
 
 	local stage = CreateFrame("Frame", nil, host, nil, "arena.preview:17")
 	stage:SetPoint("TOPLEFT", 10, -24)
@@ -668,7 +676,7 @@ function Preview:Create(parent)
 	infoHeading:SetJustifyH("CENTER")
 	infoHeading:SetTextColor(0.7, 0.7, 0.72)
 	infoHeading:SetText(SarychUI:T("ui.text_b0df4811"))
-	local visibleCount = 3
+	local visibleCount = Preview._visibleCount or 3
 	if ArenaDB().frameType == "gladius" then
 		local background = CreateFrame("Frame", nil, stack, nil, "arena.preview:19")
 		background:SetPoint("TOPLEFT", rows[1], "TOPLEFT", -7.5, 6)
@@ -697,7 +705,7 @@ function Preview:Create(parent)
 	local function LayoutLive()
 		local db = ArenaDB()
 		title:SetText(SarychUI:T("ui.options_ffed32b809")
-			.. (db.frameType == "gladius" and "Gladius" or SarychUI:T("ui.options_03ced8ccad")) .. "|r")
+			.. (db.frameType == "gladius" and "Gladius" or SarychUI:T("ui.arena.bars.classic")) .. "|r")
 		local defaultGap = db.frameType == "gladius" and 4 or GAP
 		local gap = tonumber(Live("frameSpacing", defaultGap)) or defaultGap
 		if gap < 0 then gap = 0 elseif gap > 60 then gap = 60 end
@@ -716,12 +724,12 @@ function Preview:Create(parent)
 		local procsPrimary = primaryContent == "procTrinkets"
 		local iconCount = gladius and ((trinketsOn and 1 or 0) + (racialOn and 1 or 0)
 			+ (procsPrimary and 2 or 0)) or 0
-		local barWidth = gladius and math.max(80, math.min(300, tonumber(Live("barWidth", 165)) or 165)) or 0
-		local castLeft = gladius and Live("castBarPos", "CENTER") == "LEFT"
-		local castHeight = gladius and math.max(12, math.min(castLeft and 40 or 30,
-			tonumber(Live("castBarHeight", 18)) or 18)) or 0
-		local castTextSize = gladius and math.max(1, math.min(20, tonumber(Live("castTextSize", 10)) or 10)) or 9
-		local showSpecText = not gladius or LiveFlag("showSpecText", true)
+		local style = gladius and arenaModule:GetStyleSettings("gladius")
+		local layout = gladius and arenaModule:GladiusLayout(style)
+		local barWidth = gladius and layout.width-40 or 0
+		local castLeft = gladius and layout.left
+		local castHeight = gladius and layout.ch or 0
+		local showSpecText = gladius and style.hpName ~= "spec" and style.showSpecText ~= false
 		local showPets = gladius and LiveFlag("showPets", true)
 		host._fitTop = math.max(34, gladius and 7 or math.max(0, (ICON * iconScale - rowH) / 2))
 		host._fitBottom = gladius and (showPets and 24 or 6) or host._fitTop
@@ -739,9 +747,9 @@ function Preview:Create(parent)
 			gap = math.max(gap,
 				(2 * ICON + procGap) * iconScale / 2 - rowH / 2 + 4)
 		end
-		local castWidth = gladius and (barWidth + 41 - castHeight) or 0
-		local currentRowH = gladius and (castLeft and 43 or math.max(56, 43 + castHeight + 1)) or rowH
-		local currentRowW = gladius and (barWidth + 40) or rowW
+		local castWidth = gladius and layout.cw or 0
+		local currentRowH = gladius and layout.height or rowH
+		local currentRowW = gladius and layout.width or rowW
 		local classicIconWidth = (trinketsOn or racialOn) and (2 + ICON * iconScale) or 0
 		if trinketsOn and racialOn and not iconColumn then
 			classicIconWidth = classicIconWidth + (iconSpacing + ICON) * iconScale
@@ -789,11 +797,11 @@ function Preview:Create(parent)
 			end
 		end
 		local baseWidth = gladius and (currentRowW + iconCount * 41 + 15
-			+ (castLeft and (barWidth + 41) or 0)) or (rowW + classicIconWidth + 18)
+			+ (castLeft and (castWidth + castHeight + 11) or 0)) or (rowW + classicIconWidth + 18)
 		stack:SetWidth(baseWidth + leftExtra + rightExtra)
 		rows[1]:ClearAllPoints()
 		rows[1]:SetPoint("TOPLEFT", stack, "TOPLEFT",
-			leftExtra + (castLeft and (barWidth + 41) or 0), 0)
+			leftExtra + (castLeft and (castWidth + castHeight + 11) or 0), 0)
 		if host._gap ~= gap or host._rowH ~= currentRowH or host._visibleCount ~= visibleCount then
 			host._gap, host._rowH, host._visibleCount = gap, currentRowH, visibleCount
 			for i = 2, #rows do
@@ -825,24 +833,44 @@ function Preview:Create(parent)
 			end
 			if gladius then
 				row:SetSize(currentRowW, currentRowH)
-				row.health:SetWidth(barWidth)
-				row.mana:SetWidth(barWidth)
+				local sample = SAMPLES[i]
+				row.castTimeText:SetText(arenaModule:GladiusCastTime(style,1.5,1.5/0.35))
+				row.health:SetSize(layout.hw,layout.hh)
+				row.mana:SetSize(layout.mw,layout.mh)
+				row.mana:ClearAllPoints()
+				row.mana:SetPoint("TOPLEFT",row,"TOPLEFT",40,layout.my)
+				row.health:SetStatusBarTexture(arenaModule:GladiusTexture(style.barTexture))
+				row.mana:SetStatusBarTexture(arenaModule:GladiusTexture(style.barTexture))
+				row.cast:SetStatusBarTexture(arenaModule:GladiusTexture(style.barTexture))
+				row.mana:SetAlpha(layout.mp and 1 or 0)
+				row.name:SetText(arenaModule:GladiusName(style,i,Tr(sample.name),sample.spec))
+				row.healthText:SetText(sample.hp > 0 and arenaModule:GladiusValue(style.hpFormat, sample.hp*25000,25000,style.hpThousands) or "")
+				local manaMax = (sample.class == "WARRIOR" or sample.class == "ROGUE") and 100 or 18000
+				row.manaText:SetText(arenaModule:GladiusValue(style.mpFormat or "pair",
+					sample.mana*manaMax+0.5,manaMax,style.mpThousands))
+				arenaModule:GladiusLabels(style,layout,row.health,row.mana,row.name,row.healthText,row.specText,row.manaText,row.specIcon)
+				if not layout.hp then row.name:SetAlpha(0) end
+				if row.hpSpec then
+					local size = math.min(18,layout.hh-2)
+					row.hpSpec:SetSize(size,size)
+					row.hpSpec:SetAlpha(style.hpName == "spec" and 1 or 0)
+				end
 				row.cast:ClearAllPoints()
 				row.cast:SetPoint("TOPLEFT", row, "TOPLEFT",
-					castLeft and (-castWidth - 11) or (castHeight - 1), castLeft and 0 or -43)
+					castLeft and (-castWidth - 11) or (castHeight - 1), layout.cy)
 				row.cast:SetSize(castWidth, castHeight)
 				row.castBg:SetSize(castWidth + castHeight, castHeight)
 				row.castIcon:SetSize(castHeight, castHeight)
 				row.castSpark:SetSize(castHeight * 2, castHeight * 2)
+				row.castSpark:SetAlpha((style.barOpacity or 100)/100)
 				row.castSpark:ClearAllPoints()
 				row.castSpark:SetPoint("CENTER", row.cast, "LEFT", castWidth * 0.65, 0)
-				row.castSpellText:SetFont(STANDARD_TEXT_FONT, castTextSize)
-				row.castTimeText:SetFont(STANDARD_TEXT_FONT, castTextSize)
+				arenaModule:GladiusCastLabels(style,row.cast,row.castSpellText,row.castTimeText,castWidth,castHeight)
 				if row.pet then
 					row.pet:SetWidth(barWidth)
 					if showPets then row.pet:Show() else row.pet:Hide() end
 				end
-				if row.death then row.cast:Hide() end
+				if row.death or not layout.cast then row.cast:Hide() else row.cast:Show() end
 				if showSpecText then
 					row.specText:Show()
 					if row.specIcon then row.specIcon:Show() end
@@ -1073,8 +1101,10 @@ function Preview:Create(parent)
 			local outside = rangeCheck and (i == 2 or i == 4)
 			local range = SarychUI.UnitFrameRange
 			local factor = range and range:ColorFactorForOutside(outside) or 1
-			row.health:SetStatusBarColor(r * factor, g * factor, b * factor)
-			row.mana:SetStatusBarColor(pr * factor, pg * factor, pb * factor)
+			if gladius and style.barCustom and style.barColor then r,g,b = unpack(style.barColor) end
+			if gladius and style.barCustom and style.barColor then pr,pg,pb = unpack(style.barColor) end
+			row.health:SetStatusBarColor(r * factor, g * factor, b * factor, gladius and (style.barOpacity or 100)/100 or 1)
+			row.mana:SetStatusBarColor(pr * factor, pg * factor, pb * factor, gladius and (style.barOpacity or 100)/100 or 1)
 			row.name:SetTextColor(row.nameR * factor, row.nameG * factor,
 				row.nameB * factor, row.nameA)
 			if row.healthText then row.healthText:SetTextColor(factor, factor, factor) end
@@ -1083,7 +1113,7 @@ function Preview:Create(parent)
 			row.specPortrait:SetVertexColor(factor, factor, factor)
 			if row.specIcon then row.specIcon:SetVertexColor(factor, factor, factor) end
 			row:SetAlpha(i == 5 and 0.40 or 1)
-			row.health:SetAlpha(1)
+			row.health:SetAlpha(gladius and not layout.hp and 0 or 1)
 		end
 		if abilitySide ~= "none" then infoHeading:Show() else infoHeading:Hide() end
 		if stack.gladiusBackground then
@@ -1142,6 +1172,15 @@ function Preview:Create(parent)
 		end
 	end
 
+	local function PaintItem(row)
+		local arena = SarychUI.modules and SarychUI.modules.arena
+		if not arena or not row.trinket._suiReadyLayer then return end
+		local color = ArenaDB().frameType == "gladius" and arena:GetStyleSettings("gladius").colorTrinket
+		if arena.PaintGladiusTrinket then
+			arena:PaintGladiusTrinket(row.trinket, color, row.trinket._cdEnds, GetTime())
+		end
+	end
+
 	local function Layout()
 		LayoutLive()
 		local trinketsOn, racialOn = TrinketsDB()
@@ -1159,6 +1198,13 @@ function Preview:Create(parent)
 			row.racial._readyUntil = nil
 			if trinketsOn then
 				StartPreviewCooldown(row.trinket, true)
+				if rowIndex == 1 and ArenaDB().frameType == "gladius" and SarychUI.modules.arena:GetStyleSettings("gladius").colorTrinket then
+					row.trinket._cdEnds = nil
+					row.trinket._readyUntil = GetTime()+5
+					row.trinket._cooldown:Hide()
+					row.trinket._cdText:Hide()
+				end
+				PaintItem(row)
 			end
 			if racialOn then
 				StartPreviewCooldown(row.racial, true)
@@ -1204,6 +1250,7 @@ function Preview:Create(parent)
 		if count == visibleCount then mark:Show() else mark:Hide() end
 		check:SetScript("OnClick", function()
 			visibleCount = count
+			Preview._visibleCount = count
 			for option, button in pairs(countChecks) do
 				if option == visibleCount then button.mark:Show() else button.mark:Hide() end
 			end
@@ -1225,6 +1272,7 @@ function Preview:Create(parent)
 			self._t = 0
 			for _, row in ipairs(rows) do
 				TickPreviewCooldown(row.trinket)
+				PaintItem(row)
 				TickPreviewCooldown(row.racial)
 				for _, proc in ipairs(row.procIcons) do TickProcPreview(proc) end
 			end
@@ -1236,6 +1284,7 @@ function Preview:Create(parent)
 			self._t = 0
 			for _, row in ipairs(rows) do
 				TickPreviewCooldown(row.trinket)
+				PaintItem(row)
 				TickPreviewCooldown(row.racial)
 				for _, proc in ipairs(row.procIcons) do TickProcPreview(proc) end
 			end

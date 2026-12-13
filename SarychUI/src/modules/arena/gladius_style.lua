@@ -48,7 +48,14 @@ function module:UpdateGladiusCastShield(bar, icon, protected, kind)
 	local visible = enabled and (kind ~= "gladius" or style.showCastShieldIcon ~= false)
 	local silver = enabled and (kind ~= "gladius" or style.colorProtectedCast ~= false)
 	UpdateClassicProtectedIcon(bar, icon, kind == "classic" and visible)
-	if silver then
+	if kind == "gladius" then
+		local c = style.barCustom and style.barColor
+		local alpha = style.castEnabled == false and 0 or (style.barOpacity or 100)/100
+		if bar._suiGladiusSpark then bar._suiGladiusSpark:SetAlpha(alpha) end
+		if silver then bar:SetStatusBarColor(0.8, 0.8, 0.8, alpha)
+		elseif c then bar:SetStatusBarColor(c[1], c[2], c[3], alpha)
+		else bar:SetStatusBarColor(1, 1, 0, alpha) end
+	elseif silver then
 		bar:SetStatusBarColor(0.8, 0.8, 0.8, 1)
 	elseif bar._suiGladiusProtectedColor then
 		if kind == "classic" then
@@ -135,6 +142,110 @@ local function ShortValue(value)
 	return tostring(math.floor(value + 0.5))
 end
 
+-- Shared by the native arena frames and the options preview.
+local function bound(v, fallback, low, high)
+	return math.max(low, math.min(high, tonumber(v) or fallback))
+end
+
+function module:GladiusLayout(s)
+	local w = bound(s.barWidth, 165, 80, 300)
+	local hp, mp, cast = s.hpEnabled ~= false, s.mpEnabled ~= false, s.castEnabled ~= false
+	local hw, mw = bound(s.hpWidth, w, 80, 350), bound(s.mpWidth, w, 80, 350)
+	local hh, mh = bound(s.hpHeight, 25, 8, 60), bound(s.mpHeight, 15, 8, 50)
+	local left = cast and s.castBarPos == "LEFT"
+	local ch = bound(s.castBarHeight, 18, 12, left and 40 or 30)
+	local cw = bound(s.castWidth, w + 41 - ch, 60, 390)
+	-- Keep the stacked footprint without rewriting the saved split.
+	local top = (hp or mp) and math.max(41, hh + 1 + mh) or 41
+	if hp and not mp then hh = top end
+	if mp and not hp then mh = top end
+	local width = math.max(hp and hw or 0, mp and mw or 0,
+		cast and not left and cw + ch - 41 or 0, not hp and not mp and w or 0)
+	-- Hidden health remains the anchor for death and combat indicators.
+	if not hp then hw, hh = mp and mw or width, top end
+	return { hp=hp, mp=mp, cast=cast, hw=hw, mw=mw, hh=hh, mh=mh,
+		my=hp and -hh-1 or 0, left=left, ch=ch, cw=cw, cy=left and 0 or -top-2,
+		width=width+40, height=top+2+(cast and not left and ch+1 or 0) }
+end
+
+function module:GladiusTexture(key)
+	if not key or key == "DEFAULT" then return BAR end
+	if key == "FLAT" then return [[Interface\Buttons\WHITE8X8]] end
+	return SarychUI.Media and SarychUI.Media.GetTexture(key) or BAR
+end
+
+function module:GladiusCastTime(s, left, duration)
+	if not left or s.castTime == false then return "" end
+	if s.castPercent and duration and duration > 0 then
+		return string.format("%d%%", math.min(100,math.floor(left*100/duration+0.5)))
+	end
+	local short = SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(left)
+	return short or string.format("%.1f",left)
+end
+
+local function compact(n)
+	if n < 1000 then return tostring(n) end
+	return (string.format("%.1f", n / 1000):gsub("%.0$", "")) .. "k"
+end
+
+function module:GladiusValue(mode, n, maximum, thousands)
+	if mode == "none" or not maximum or maximum <= 0 then return "" end
+	n = math.floor(n or 0)
+	if mode == "full" then return thousands and SarychUI.Frameworks.FormatThousands(n) or tostring(n) end
+	if mode == "short" then return compact(n) end
+	if mode == "pair" then return ShortValue(n) .. "/" .. ShortValue(maximum) end
+	return string.format("%d%%", math.floor(n / maximum * 100 + 0.5))
+end
+
+-- Reserve independent text rectangles, including on narrow bars.
+local function fit(label, bar, side, inset, width, size)
+	if not label then return end
+	label:ClearAllPoints()
+	label:SetPoint(side, bar, side, side == "LEFT" and inset or -inset, 0)
+	label:SetJustifyH(side)
+	label:SetWordWrap(false)
+	label:SetWidth(math.max(1, width))
+	label:SetFont(STANDARD_TEXT_FONT, size)
+	label:SetAlpha(width >= size and 1 or 0)
+end
+
+function module:GladiusLabels(s, g, hp, mp, name, value, spec, resource, powerIcon)
+	local hs = bound(s.hpSize, 11, 6, math.min(24,g.hh-1))
+	local ms = bound(s.mpSize, 10, 6, math.min(24,g.mh-1))
+	local move = s.hpName == "spec"
+	local left = s.hpName ~= "none"
+	local right = s.hpFormat ~= "none"
+	local showSpec = not move and s.showSpecText ~= false
+	local size = math.min(16, g.mh-2)
+	local inset = move and math.min(18,g.hh-2)+7 or 5
+	local hw = right and (left and math.min(g.hw*0.49, hs*(s.hpFormat=="pair" and 7 or s.hpFormat=="full" and s.hpThousands and 5 or 4)) or g.hw-10) or 0
+	local mw = s.mpFormat ~= "none" and (showSpec and math.min(g.mw*0.50, ms*((s.mpFormat or "pair")=="pair" and 7 or s.mpFormat=="full" and s.mpThousands and 5 or 4)) or g.mw-10) or 0
+	fit(value, hp, "RIGHT", 5, hw, hs)
+	fit(name, hp, "LEFT", inset, left and g.hw-inset-hw-7 or 0, hs)
+	fit(resource, mp, "RIGHT", 5, mw, ms)
+	fit(spec, mp, "LEFT", size+7, showSpec and g.mw-size-mw-14 or 0, ms)
+	if powerIcon then powerIcon:SetSize(size,size) end
+end
+
+function module:GladiusCastLabels(s, bar, spell, timer, w, h)
+	local size = bound(s.castTextSize, 10, 1, math.min(20,h-1))
+	local tw = s.castTime == false and 0 or math.min(w*0.48, size*3.6)
+	fit(spell, bar, "LEFT", 5, s.castSpell ~= false and w-tw-12 or 0, size)
+	fit(timer, bar, "RIGHT", 5, tw, size)
+end
+
+function module:GladiusName(s, index, name, spec)
+	if s.hpName == "none" then return "" end
+	if s.hpName == "spec" then return spec or "" end
+	-- Old "inherit" and "number" profiles now follow the same arena-wide switch.
+	local db = SarychUI.db.profile.modules.arena
+	if (db.arenaNumbers == 1 or db.arenaNumbers == true)
+		and (db.arenaNumbersArenaFrames == nil or db.arenaNumbersArenaFrames == 1 or db.arenaNumbersArenaFrames == true) then
+		return tostring(index)
+	end
+	return name or ""
+end
+
 local function HideArtwork(region)
 	if region and region.SetAlpha then region:SetAlpha(0) end
 end
@@ -190,10 +301,9 @@ local function EnsureBarFill(bar, power)
 		fill:SetAllPoints(native)
 		bar[nativeKey] = native
 	end
-	-- Power updates may restore the native fill's opacity. Remove its artwork
-	-- as well; keep the texture object and its statusbar-driven geometry for
-	-- the Gladius fill to follow, even between visual ticker updates.
-	if power then native:SetTexture(nil) end
+	-- Native repaints can restore opacity between ticks. Keep the driven
+	-- geometry but only draw the separate, range-aware Gladius texture.
+	if not native.GetTexture or native:GetTexture() then native:SetTexture(nil) end
 	native:SetAlpha(0)
 	return fill
 end
@@ -460,7 +570,7 @@ function module:UpdateGladiusVisuals()
 				class = detectedClass
 			end
 			if power and power._suiGladiusSpecIcon then
-				local texture = style.showSpecText ~= false and spec
+				local texture = style.hpName ~= "spec" and style.showSpecText ~= false and spec
 					and self:GetArenaSpecIcon(class, spec)
 				if texture then
 					if power._suiGladiusSpecIcon._suiTexture ~= texture then
@@ -472,6 +582,21 @@ function module:UpdateGladiusVisuals()
 					power._suiGladiusSpecIcon:Hide()
 				end
 			end
+			if health and health._suiName then
+				local original = frame.name and frame.name:GetText()
+				if style.hpName ~= "spec" and style.hpName ~= "none" then
+					original = db.testMode and db.testMode > 0 and self:GetTestArenaName(i) or UnitName(unit) or original
+				end
+				health._suiName:SetText(self:GladiusName(style, i, original, spec))
+				local path = style.hpName == "spec" and spec and self:GetArenaSpecIcon(class, spec)
+				if path then
+					if health._suiSpec._path ~= path then
+						health._suiSpec:SetTexture(path)
+						health._suiSpec._path = path
+					end
+					health._suiSpec:Show()
+				else health._suiSpec:Hide() end
+			end
 			if unit == "player" and health then
 				local maximum = math.max(1, UnitHealthMax(unit) or 1)
 				health:SetMinMaxValues(0, maximum)
@@ -481,13 +606,19 @@ function module:UpdateGladiusVisuals()
 				local color = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
 				local r, g, b = 0, 1, 0
 				if color then r, g, b = color.r, color.g, color.b end
+				if style.barCustom and style.barColor then r,g,b = unpack(style.barColor) end
 				SarychUI.UnitFrameLayers:SetBarColor(frame, health, r, g, b)
 				local fill = EnsureBarFill(health)
 				if fill then
-					local factor = SarychUI.UnitFrameLayers:GetRangeColorFactor(frame)
-					fill:SetVertexColor(r * factor, g * factor, b * factor, 1)
-					-- Blizzard may refill the test status bar between ticks; hide its visible fill while dead.
-					if dead then fill:Hide() else fill:Show() end
+					local alpha = (style.barOpacity or 100)/100
+					SarychUI.UnitFrameLayers:SetRangeTextureColor(frame, fill, r, g, b, alpha)
+					if dead or alpha == 0 then fill:Hide() else fill:Show() end
+				end
+				-- The second test opponent also has an independently animated red bar.
+				local loss = frame.PlayerFrameHealthBarAnimatedLoss
+				if loss then
+					local alpha = style.hpEnabled == false and 0 or (style.barOpacity or 100)/100
+					if loss:GetAlpha() ~= alpha then loss:SetAlpha(alpha) end
 				end
 			end
 			if unit == "player" and power then
@@ -496,34 +627,37 @@ function module:UpdateGladiusVisuals()
 				power:SetValue(UnitMana(unit) or maximum)
 			end
 			if health and health._suiGladiusValueText then
-				local maximum = UnitHealthMax(unit)
-				if maximum and maximum > 0 then
-					health._suiGladiusValueText:SetText(string.format("%d%%", math.floor(UnitHealth(unit) / maximum * 100 + 0.5)))
-				elseif db.testMode and db.testMode > 0 then
-					health._suiGladiusValueText:SetText(({ "82%", "61%", "44%", "77%", "93%" })[i] or "100%")
-				else health._suiGladiusValueText:SetText("") end
+				local maximum, amount = UnitHealthMax(unit), UnitHealth(unit)
+				if (not maximum or maximum <= 0) and db.testMode and db.testMode > 0 then
+					maximum, amount = 25000, ({20500,15250,11000,19250,0})[i]
+				end
+				health._suiGladiusValueText:SetText(self:GladiusValue(style.hpFormat, amount, maximum, style.hpThousands))
 			end
 			if power and power._suiGladiusValueText then
 				local powerType = UnitExists(unit) and UnitPowerType(unit)
 				if not powerType and db.testMode and db.testMode > 0 then
 					powerType = ({ 1, 0, 0, 3, 0 })[i]
 				end
-				local color = POWER_COLORS[powerType or 0] or POWER_COLORS[0]
+				local color = power._suiColor or POWER_COLORS[powerType or 0] or POWER_COLORS[0]
 				SarychUI.UnitFrameLayers:SetBarColor(frame, power, color[1], color[2], color[3])
 				local fill = EnsureBarFill(power, true)
 				if fill then
-					SarychUI.UnitFrameLayers:SetRangeTextureColor(frame, fill, color[1], color[2], color[3], 1)
-					if dead then fill:Hide() else fill:Show() end
+					SarychUI.UnitFrameLayers:SetRangeTextureColor(frame, fill, color[1], color[2], color[3], power._suiOpacity or 1)
+					if dead or power._suiOpacity == 0 then fill:Hide() else fill:Show() end
 				end
 				local maximum = UnitManaMax(unit)
-				if maximum and maximum > 0 then
+				if power._suiFormat then
+					local n = UnitMana(unit)
+					if (not maximum or maximum <= 0) and db.testMode and db.testMode > 0 then n, maximum = 35, 100 end
+					power._suiGladiusValueText:SetText(self:GladiusValue(power._suiFormat, n, maximum, style.mpThousands))
+				elseif maximum and maximum > 0 then
 					power._suiGladiusValueText:SetText(ShortValue(UnitMana(unit)) .. "/" .. ShortValue(maximum))
 				elseif db.testMode and db.testMode > 0 then
 					power._suiGladiusValueText:SetText("35/100")
 				else power._suiGladiusValueText:SetText("") end
 			end
 			if power and power._suiGladiusSpecText then
-				if style.showSpecText == false then power._suiGladiusSpecText:Hide()
+				if style.hpName == "spec" or style.showSpecText == false then power._suiGladiusSpecText:Hide()
 				else power._suiGladiusSpecText:Show() end
 				power._suiGladiusSpecText:SetText(style.showSpecText ~= false and (spec or "") or "")
 			end
@@ -545,8 +679,8 @@ function module:UpdateGladiusVisuals()
 					icon:SetSize(height, height)
 				end
 				self:UpdateGladiusSpark(cast)
-				local spell, rank, _, texture, _, finish, _, _, protected = UnitCastingInfo(unit)
-				if not spell then spell, rank, _, texture, _, finish, _, protected = UnitChannelInfo(unit) end
+				local spell, rank, _, texture, started, finish, _, _, protected = UnitCastingInfo(unit)
+				if not spell then spell, rank, _, texture, started, finish, _, protected = UnitChannelInfo(unit) end
 				self:UpdateGladiusCastShield(cast, icon, spell and protected)
 				local sample = _G["SarychUIArenaTestCastingBar" .. i]
 				if sample then
@@ -556,8 +690,8 @@ function module:UpdateGladiusVisuals()
 					cast._suiGladiusSpellText:SetText(spell and rank and rank ~= ""
 						and (spell .. " (" .. rank .. ")") or (spell or ""))
 					local left = spell and finish and math.max(0, finish / 1000 - GetTime())
-					local compact = left and SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(left)
-					cast._suiGladiusTimeText:SetText(compact or (left and string.format("%.1f", left)) or "")
+					local duration = started and finish and (finish-started)/1000
+					cast._suiGladiusTimeText:SetText(self:GladiusCastTime(style,left,duration))
 					if spell and texture then icon:SetTexture(texture) end
 				end
 			end
@@ -616,19 +750,23 @@ function module:UpdateGladiusVisuals()
 	end
 end
 
+function module:StyleGladiusSample(bar, s, w, h)
+	bar:SetStatusBarTexture(self:GladiusTexture(s.barTexture))
+	bar:SetAlpha(s.castEnabled == false and 0 or 1)
+	bar._suiGladiusTimeText:SetText(self:GladiusCastTime(s,1.5,1.5/0.35))
+	self:GladiusCastLabels(s,bar,bar._suiGladiusSpellText,bar._suiGladiusTimeText,w,h)
+end
+
 function module:ApplyGladiusStyle()
 	local modules = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
 	local db = modules and modules.arena
 	if not db or not db.enabled or db.frameType ~= "gladius" then return end
 	if InCombatLockdown and InCombatLockdown() then return end
 	local style = self:GetStyleSettings("gladius") or {}
-	local barWidth = math.max(80, math.min(300, tonumber(style.barWidth) or 165))
-	local castLeft = style.castBarPos == "LEFT"
-	local castHeight = math.max(12, math.min(castLeft and 40 or 30, tonumber(style.castBarHeight) or 18))
-	local castTextSize = math.max(1, math.min(20, tonumber(style.castTextSize) or 10))
-	local castWidth = barWidth + 41 - castHeight
-	local frameWidth = barWidth + 40
-	local frameHeight = castLeft and 43 or math.max(56, 43 + castHeight + 1)
+	local g = self:GladiusLayout(style)
+	local frameWidth, frameHeight, barWidth = g.width, g.height, g.width-40
+	local castLeft, castHeight, castWidth = g.left, g.ch, g.cw
+	local castTextSize = style.castTextSize or 10
 	for i = 1, (MAX_ARENA_ENEMIES or 5) do
 		local frame = _G["ArenaEnemyFrame" .. i]
 		if frame then
@@ -638,10 +776,25 @@ function module:ApplyGladiusStyle()
 			HideArtwork(_G[name .. "Texture"])
 			HideArtwork(_G[name .. "SpecBorder"])
 			HideArtwork(frame.texture)
-			StyleBar(frame.healthbar, barWidth, 25, 40, 0, frame)
-			EnsureBarFill(frame.healthbar)
-			StyleBar(frame.manabar, barWidth, 15, 40, -26, frame)
-			EnsureBarFill(frame.manabar, true)
+			StyleBar(frame.healthbar, g.hw, g.hh, 40, 0, frame)
+			StyleBar(frame.manabar, g.mw, g.mh, 40, g.my, frame)
+			local hp, mp = frame.healthbar, frame.manabar
+			hp:SetAlpha(g.hp and 1 or 0)
+			hp._suiGladiusBackground:SetAlpha(g.hp and 0.4 or 0)
+			mp:SetAlpha(g.mp and 1 or 0)
+			mp._suiColor = style.barCustom and style.barColor or nil
+			mp._suiOpacity = (style.barOpacity or 100)/100
+			mp._suiFormat = style.mpFormat
+			local hf, mf = EnsureBarFill(hp), EnsureBarFill(mp, true)
+			if hf then hf:SetTexture(self:GladiusTexture(style.barTexture)) end
+			if mf then mf:SetTexture(self:GladiusTexture(style.barTexture)) end
+			if not hp._suiSpec then
+				hp._suiSpec = hp:CreateTexture(nil, "OVERLAY")
+				hp._suiSpec:SetPoint("LEFT", hp, "LEFT", 4, 0)
+			end
+			local size = math.min(18, g.hh-2)
+			hp._suiSpec:SetSize(size,size)
+			hp._suiSpec:Hide()
 			if frame.manabar and not frame.manabar._suiGladiusSpecIcon then
 				local icon = frame.manabar:CreateTexture(nil, "OVERLAY")
 				icon:SetSize(13, 13)
@@ -661,14 +814,10 @@ function module:ApplyGladiusStyle()
 			HideArtwork(_G[name .. "ManaBarText"])
 			SuppressTooltip(frame.healthbar)
 			SuppressTooltip(frame.manabar)
-			if frame.name and frame.healthbar then
-				frame.name:ClearAllPoints()
-				frame.name:SetPoint("LEFT", frame.healthbar, "LEFT", 5, 0)
-				frame.name:SetFont(STANDARD_TEXT_FONT, 11)
-				SarychUI.UnitFrameLayers:SetTextColor(frame, frame.name, 1, 1, 1, 1)
-				frame.name:SetShadowColor(0, 0, 0, 1)
-				frame.name:SetShadowOffset(1, -1)
-			end
+			if frame.name then frame.name:SetAlpha(0) end
+			local label = BarText(hp, "_suiName", 11, "LEFT", 5, 0)
+			SarychUI.UnitFrameLayers:SetTextColor(frame,label,1,1,1,1)
+			self:GladiusLabels(style,g,hp,mp,label,hp._suiGladiusValueText,specText,mp._suiGladiusValueText,mp._suiGladiusSpecIcon)
 			local portrait = frame.classPortrait or _G[name .. "ClassPortrait"]
 			if portrait then
 				portrait:ClearAllPoints()
@@ -702,7 +851,9 @@ function module:ApplyGladiusStyle()
 			local cast = _G[name .. "CastingBar"]
 			if cast then
 				StyleBar(cast, castWidth, castHeight,
-					castLeft and (-castWidth - 11) or (castHeight - 1), castLeft and 0 or -43, frame)
+					castLeft and (-castWidth - 11) or (castHeight - 1), g.cy, frame)
+				cast:SetStatusBarTexture(self:GladiusTexture(style.barTexture))
+				cast:SetAlpha(g.cast and 1 or 0)
 				cast:SetStatusBarColor(1, 1, 0)
 				local idleBg = frame._suiGladiusCastBackground
 				if not idleBg then
@@ -714,7 +865,7 @@ function module:ApplyGladiusStyle()
 				idleBg:ClearAllPoints()
 				idleBg:SetPoint("RIGHT", cast, "RIGHT", 0, 0)
 				idleBg:SetSize(castWidth + castHeight, castHeight)
-				idleBg:SetAlpha(castLeft and 0 or 0.3)
+				idleBg:SetAlpha((not g.cast or castLeft) and 0 or 0.3)
 				local bg = cast._suiGladiusBackground
 				bg:ClearAllPoints()
 				bg:SetPoint("RIGHT", cast, "RIGHT", 0, 0)
@@ -726,6 +877,7 @@ function module:ApplyGladiusStyle()
 				HideArtwork(_G[name .. "CastingBarText"])
 				BarText(cast, "_suiGladiusSpellText", castTextSize, "LEFT", 5, 1)
 				BarText(cast, "_suiGladiusTimeText", castTextSize, "RIGHT", -5, 1)
+				self:GladiusCastLabels(style,cast,cast._suiGladiusSpellText,cast._suiGladiusTimeText,castWidth,castHeight)
 				SuppressTooltip(cast)
 				local icon = _G[name .. "CastingBarIcon"]
 				if icon then
@@ -757,8 +909,7 @@ function module:ApplyGladiusStyle()
 					self:UpdateGladiusSpark(sample)
 				end
 				if sample and sample._suiGladiusSpellText then
-					sample._suiGladiusSpellText:SetFont(STANDARD_TEXT_FONT, castTextSize)
-					sample._suiGladiusTimeText:SetFont(STANDARD_TEXT_FONT, castTextSize)
+					self:StyleGladiusSample(sample, style, castWidth, castHeight)
 				end
 			end
 			SuppressTooltip(frame)

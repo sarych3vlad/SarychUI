@@ -901,7 +901,7 @@ local function RefreshSample(f)
     if not (UnitExists and UnitExists(modelUnit) and UnitIsVisible and UnitIsVisible(modelUnit)) then modelUnit = "player" end
     PaintModel(f, modelUnit, useModel)
     ApplyBorder(f.border, hideLevel, isPlayer)
-    if opts.elite then
+    if opts.elite and not LiveFlag("hideEliteBorder", false) then
         f.border:SetTexture((hideLevel and BORDER_NOLEVEL or BORDER_NORMAL) .. "-Elite")
     end
     if f.restState then

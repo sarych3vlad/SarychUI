@@ -2875,104 +2875,6 @@ function R:RenderSection(parent, sectionOpt, path)
 		parent:SetHeight(math.max(contentPad * 2, bottom + contentPad))
 		return
 	end
-	if sectionOpt.suiArenaSettingsSplit and sectionOpt.args then
-		local args = sectionOpt.args
-		local display = args.displayBox and args.displayBox.args or {}
-		local moved = { castBarPos = true, showSpecText = true, showPets = true,
-			diminishingDisplay = true, rightPrimary = true, additionalInfo = true }
-		local function ChildPath(...)
-			local result = {}
-			for i = 1, #(path or {}) do result[i] = path[i] end
-			for i = 1, select("#", ...) do tinsert(result, select(i, ...)) end
-			return result
-		end
-		local split = CreateFrame("Frame", nil, parent, nil, "renderer:13")
-		local parentW = parent:GetWidth()
-		local splitW = math.max(300, (parentW and parentW > 300 and parentW or ResolveContentWidth()) - contentPad * 2)
-		local columnGap = 10
-		local leftW = math.floor((splitW - columnGap) / 3)
-		local rightW = splitW - leftW - columnGap
-		split:SetWidth(splitW)
-		local left = CreateFrame("Frame", nil, split, nil, "renderer:14")
-		left:SetWidth(leftW)
-		local right = CreateFrame("Frame", nil, split, nil, "renderer:15")
-		right:SetWidth(rightW)
-		right:SetPoint("TOPLEFT", split, "TOPLEFT", 0, 0)
-		left:SetPoint("TOPLEFT", right, "TOPRIGHT", columnGap, 0)
-		local preview = SUI.ArenaPreview and SUI.ArenaPreview.Create and SUI.ArenaPreview:Create(right)
-		if preview then
-			preview:SetWidth(rightW)
-			preview:SetPoint("TOPLEFT", right, "TOPLEFT", 0, 0)
-		end
-		right:SetHeight(preview and preview:GetHeight() or 0)
-
-		local leftDisplay = {}
-		for key, value in pairs(args.trinketsBox or {}) do leftDisplay[key] = value end
-		leftDisplay.suiMinHeight = math.max(0, (right:GetHeight() or 0) - 22
-			- ((T and T.sizes and T.sizes.rowGap) or 4))
-		leftDisplay.args = {}
-		for key, value in pairs(args.trinketsBox and args.trinketsBox.args or {}) do
-			leftDisplay.args[key] = value
-		end
-		for key, order in pairs({ showPets = 2.5, showSpecText = 4, castBarPos = 6,
-			diminishingDisplay = 7, rightPrimary = 8, additionalInfo = 9 }) do
-			if display[key] then
-				local option = {}
-				for optionKey, optionValue in pairs(display[key]) do option[optionKey] = optionValue end
-				option.order = order
-				leftDisplay.args[key] = option
-			end
-		end
-		local leftY = self:RenderControl(left, "trinketsBox", leftDisplay,
-			ChildPath("trinketsBox"), 0, 0, sectionHandler)
-		local rowGap = (T and T.sizes and T.sizes.rowGap) or 4
-		local alignedHeight = math.max(preview and preview:GetHeight() or 0, -leftY - rowGap)
-		left:SetHeight(alignedHeight)
-		if preview then preview:SetHeight(alignedHeight) end
-		right:SetHeight(alignedHeight)
-		split:SetHeight(math.max(left:GetHeight() or 0, right:GetHeight() or 0))
-		y = self:LayoutChild(parent, split, y, contentPad)
-
-		if args.procTrinketsBlock then
-			y = self:RenderControl(parent, "procTrinketsBlock", args.procTrinketsBlock,
-				ChildPath("procTrinketsBlock"), y, contentPad, sectionHandler)
-		end
-		if args.appearanceToggles then
-			y = self:RenderControl(parent, "appearanceToggles", args.appearanceToggles,
-				ChildPath("appearanceToggles"), y, contentPad, sectionHandler)
-		end
-
-		local remainingDisplay = {}
-		for key, value in pairs(args.displayBox or {}) do remainingDisplay[key] = value end
-		remainingDisplay.name = SarychUI:T("ui.appearance_c407960b")
-		remainingDisplay.suiTwoCol = true
-		remainingDisplay.args = {}
-		for key, value in pairs(display) do
-			if not moved[key] then
-				if key == "castBarHeight" or key == "castBarHeightLeft" or key == "castTextSize" then
-					remainingDisplay.args[key] = value
-				else
-					local fullRow = {}
-					for optionKey, optionValue in pairs(value) do fullRow[optionKey] = optionValue end
-					fullRow.suiFullRow = true
-					remainingDisplay.args[key] = fullRow
-				end
-			end
-		end
-		y = self:RenderControl(parent, "displayBox", remainingDisplay,
-			ChildPath("displayBox"), y, contentPad, sectionHandler)
-		for _, entry in ipairs(SortedKeys(args)) do
-			if entry.key ~= "arenaPreview" and entry.key ~= "displayBox"
-				and entry.key ~= "trinketsBox" and entry.key ~= "appearanceToggles"
-				and entry.key ~= "procTrinketsBlock" then
-				y = self:RenderControl(parent, entry.key, entry.opt,
-					ChildPath(entry.key), y, contentPad, sectionHandler)
-			end
-		end
-		local bottom = RemeasureWrappedChildren(parent, contentPad)
-		parent:SetHeight(math.max(contentPad * 2, bottom + contentPad))
-		return
-	end
 	-- When rendering a tabbed section's body, skip nested non-inline groups
 	-- (they are shown as tabs). Render only leaf controls + inline groups.
 	local sorted = SortedKeys(sectionOpt.args)
@@ -3990,6 +3892,41 @@ function R:_RenderAddonDetail(detailHost, addonOpt, addonPath, addonKey)
 	FinishDisabledBody()
 end
 
+-- Only opted-in two-pane pages expose their inline panels as a tree.
+-- Rows are built once. Switching branches reflows the list and replaces only the detail.
+local function PanelTreeRows(entries, branches)
+	local rows = {}
+	for _, entry in ipairs(entries) do
+		tinsert(rows, entry)
+		if branches[entry.key] then
+			for _, panel in ipairs(SortedKeys(entry.opt.args)) do
+				local opt = panel.opt
+				if opt.type == "group" and opt.inline then
+					local info = MakeInfo({entry.key, panel.key}, opt, entry.opt.handler)
+					if not IsHidden(opt, info) then
+						local child = {key=entry.key.."/"..panel.key, label=ResolveName(opt, info),
+							opt=entry.opt, branch=entry, panelKey=panel.key}
+						entry.panels = entry.panels or {}
+						tinsert(entry.panels, child)
+						tinsert(rows, child)
+					end
+				end
+			end
+		end
+	end
+	return rows
+end
+
+local function PanelDetail(entry, panel)
+	if not panel then return entry.opt end
+	-- Keep the parent's actions, disabled state and search paths.
+	local detail = {}
+	for key, value in pairs(entry.opt) do detail[key] = value end
+	local args = entry.opt.args
+	detail.args = {enabled=args.enabled, [panel.panelKey]=args[panel.panelKey]}
+	return detail
+end
+
 function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport, nestedInset)
 	if not parent then return end
 	local OC = SUI.OptionsCore
@@ -4011,7 +3948,29 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport, nested
 
 	-- Shared controls (refresh, toggles...) above the two-pane split.
 	local yTop = -contentPad - ShowPageIllustration(groupOpt)
-	if #shared > 0 then
+	local splitWidth = groupOpt.suiArenaSettingsSplit and (parent:GetWidth() or 0) or 0
+	if groupOpt.suiArenaSettingsSplit and splitWidth < 80 then splitWidth = ResolveContentWidth() end
+	splitWidth = splitWidth - 2 * contentPad
+	if splitWidth >= 500 and #shared == 2 and groupOpt.args.arenaPreview and groupOpt.args.sides then
+		local split = CreateFrame("Frame", nil, parent, nil, "renderer:arenaSplit")
+		split:SetWidth(splitWidth)
+		local rightWidth = math.max(216, math.floor((splitWidth - 10) / 3))
+		local right = CreateFrame("Frame", nil, split, nil, "renderer:arenaSides")
+		right:SetPoint("TOPRIGHT", split, "TOPRIGHT", 0, 0)
+		right:SetWidth(rightWidth)
+		local sidePath = {}
+		for i = 1, #(path or {}) do sidePath[i] = path[i] end
+		tinsert(sidePath, "sides")
+		local edge = self:RenderControl(right, "sides", groupOpt.args.sides, sidePath, 0, 0, groupOpt.handler)
+		local preview = SUI.OptionsPreviews:Create(split, groupOpt.args.arenaPreview)
+		preview:SetPoint("TOPLEFT", split, "TOPLEFT", 0, 0)
+		preview:SetWidth(splitWidth - rightWidth - 10)
+		local height = math.max(preview:GetHeight(), -edge)
+		preview:SetHeight(height)
+		right:SetHeight(height)
+		split:SetHeight(height)
+		yTop = self:LayoutChild(parent, split, yTop, contentPad) - 6
+	elseif #shared > 0 then
 		for _, entry in ipairs(shared) do
 			local childPath = {}
 			for i = 1, #(path or {}) do childPath[i] = path[i] end
@@ -4164,7 +4123,7 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport, nested
 		for _, button in ipairs(buttons) do
 			local top = button._listRowTop - offset
 			local bottom = top + itemH
-			local visible = bottom > 0 and top < viewH
+			local visible = bottom > 0 and top < viewH and (not groupOpt._panelTree or button:IsShown())
 			button._listRowVisible = visible
 			button:EnableMouse(visible and not navigationDisabled)
 			button:EnableMouseWheel(visible)
@@ -4607,10 +4566,73 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport, nested
 		UpdateRightScrollbarThumb()
 	end)
 
+	local rows = entries
+	local expanded, selectedPanel
+	if groupOpt._panelTree then
+		rows = PanelTreeRows(entries, groupOpt._panelTree)
+		OC._twoPaneCollapsed = OC._twoPaneCollapsed or {}
+	end
+
+	local function LayoutTree(entry, panel)
+		local y, activeTop, branchTop = 0, 0, 0
+		for _, btn in ipairs(buttons) do
+			local row = btn.entry
+			if row.branch and row.branch ~= expanded then
+				btn:Hide()
+			else
+				btn:Show()
+				btn:ClearAllPoints()
+				btn:SetPoint("TOPLEFT", listChild, "TOPLEFT", 0, -y)
+				btn:SetPoint("TOPRIGHT", listChild, "TOPRIGHT", 0, -y)
+				btn._listRowTop = y
+				if row == entry then branchTop, activeTop = y, y end
+				if row == panel then activeTop = y end
+				StyleAddonListButton(btn, row == (expanded and panel or entry))
+				y = y + itemH
+			end
+		end
+		listContentH = y + 4
+		listChild:SetHeight(listContentH)
+		local view = ListMetrics()
+		local offset = listScroll:GetVerticalScroll() or 0
+		local bottom = activeTop + itemH
+		if expanded and #expanded.panels * itemH + itemH <= view then
+			bottom = branchTop + (#expanded.panels + 1) * itemH
+		end
+		if branchTop < offset then offset = branchTop end
+		SetAddonListScroll(math.max(offset, bottom - view), true)
+	end
+
 	local function SelectAddon(entry, force)
 		if not force and SUI.OptionsSearch then SUI.OptionsSearch:Dismiss() end
 		if not entry then return end
-		if not force and selected == entry.key and detailHost._body then
+		local panel
+		if groupOpt._panelTree then
+			local previous = expanded
+			local clicked = entry
+			entry = clicked.branch or clicked
+			local branchKey = pathKey .. "/" .. entry.key
+			local collapsed = false
+			if entry.panels then
+				panel = entry.panels[1]
+				if clicked.branch then
+					panel = clicked
+				elseif force then
+					for _, child in ipairs(entry.panels) do
+						if child.panelKey == OC._twoPaneSelected[branchKey] then panel = child end
+					end
+					collapsed = OC._twoPaneCollapsed[pathKey] == entry.key
+				elseif previous == entry then
+					collapsed, panel = true, selectedPanel
+				end
+				OC._twoPaneSelected[branchKey] = panel.panelKey
+			end
+			expanded = entry.panels and not collapsed and entry or nil
+			OC._twoPaneCollapsed[pathKey] = collapsed and entry.key or nil
+			LayoutTree(entry, panel)
+			if force then initialListScroll = OC._twoPaneScroll[pathKey] end
+		end
+		if not force and selected == entry.key and selectedPanel == panel and detailHost._body then
 			return
 		end
 		if entry.opt and type(entry.opt.suiOnSelect) == "function" then
@@ -4621,6 +4643,7 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport, nested
 			OC._addonListSelected = entry.key
 		end
 		selected = entry.key
+		selectedPanel = panel
 		found = entry
 		title:SetText(DetailTitle(entry))
 		UpdateTitleDecoration(entry)
@@ -4629,8 +4652,10 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport, nested
 			if entry.opt and entry.opt.suiListIconOnly then titleIcon = nil end
 			right._setTitleIcon(titleIcon)
 		end
-		for _, btn in ipairs(buttons) do
-			StyleAddonListButton(btn, btn.addonKey == entry.key)
+		if not groupOpt._panelTree then
+			for _, btn in ipairs(buttons) do
+				StyleAddonListButton(btn, btn.addonKey == entry.key)
+			end
 		end
 		local addonPath = {}
 		for i = 1, #(path or {}) do
@@ -4648,7 +4673,7 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport, nested
 		-- selecting another entry starts that entry at the top.
 		OC._twoPaneDetailScroll[pathKey] = force and initialDetailScroll or 0
 		if force then OC._twoPaneScroll[pathKey] = initialListScroll end
-		self:RenderAddonDetail(detailHost, entry.opt, addonPath, entry.key)
+		self:RenderAddonDetail(detailHost, PanelDetail(entry, panel), addonPath, entry.key)
 		-- Height callbacks during construction can temporarily report an empty body.
 		OC._twoPaneDetailScroll[pathKey] = force and initialDetailScroll or 0
 		if force then OC._twoPaneScroll[pathKey] = initialListScroll end
@@ -4661,116 +4686,150 @@ function R:RenderTwoPaneAddonList(parent, groupOpt, path, nestedViewport, nested
 		SyncHeights()
 	end
 
-	local y = 0
-	local lastGroup
-	if #entries == 0 then
-		local empty = listChild:CreateFontString(nil, "OVERLAY", T.fonts.small)
-		empty:SetPoint("TOPLEFT", listChild, "TOPLEFT", 8, -8)
-		empty:SetPoint("TOPRIGHT", listChild, "TOPRIGHT", -8, -8)
-		empty:SetJustifyH("LEFT")
-		empty:SetText(TUI("ui.options_e4e2658c7c"))
-	end
-	for _, entry in ipairs(entries) do
-		if entry.listGroup and entry.listGroup ~= lastGroup then
-			lastGroup = entry.listGroup
-			if y > 0 then
-				y = y + 6
-			end
-			if not entry.opt.suiHideListGroupHeader then
-				local hdr = listChild:CreateFontString(nil, "OVERLAY", T.fonts.small)
-				hdr:SetHeight(math.max(16, itemH - 4))
-				hdr:SetPoint("TOPLEFT", listChild, "TOPLEFT", 6, -y)
-				hdr:SetPoint("TOPRIGHT", listChild, "TOPRIGHT", -4, -y)
-				hdr:SetJustifyH("LEFT")
-				hdr:SetText(TUI(entry.listGroup))
-				T:SetTextColor(hdr, "title")
-				y = y + (itemH - 2)
-			end
+	local empty
+	local function BuildRows()
+		if empty then empty:Hide() end
+		local y = 0
+		local lastGroup
+		if #entries == 0 then
+			empty = empty or listChild:CreateFontString(nil, "OVERLAY", T.fonts.small)
+			empty:Show()
+			empty:ClearAllPoints()
+			empty:SetPoint("TOPLEFT", listChild, "TOPLEFT", 8, -8)
+			empty:SetPoint("TOPRIGHT", listChild, "TOPRIGHT", -8, -8)
+			empty:SetJustifyH("LEFT")
+			empty:SetText(TUI("ui.options_e4e2658c7c"))
 		end
-		local btn = CreateFrame("Button", nil, listChild, nil, "renderer:36")
-		btn._listRowTop = y
-		btn:SetHeight(itemH)
-		btn:SetPoint("TOPLEFT", listChild, "TOPLEFT", 0, -y)
-		btn:SetPoint("TOPRIGHT", listChild, "TOPRIGHT", 0, -y)
+		for _, entry in ipairs(rows) do
+			if entry.listGroup and entry.listGroup ~= lastGroup then
+				lastGroup = entry.listGroup
+				if y > 0 then
+					y = y + 6
+				end
+				if not entry.opt.suiHideListGroupHeader then
+					local hdr = listChild:CreateFontString(nil, "OVERLAY", T.fonts.small)
+					hdr:SetHeight(math.max(16, itemH - 4))
+					hdr:SetPoint("TOPLEFT", listChild, "TOPLEFT", 6, -y)
+					hdr:SetPoint("TOPRIGHT", listChild, "TOPRIGHT", -4, -y)
+					hdr:SetJustifyH("LEFT")
+					hdr:SetText(TUI(entry.listGroup))
+					T:SetTextColor(hdr, "title")
+					y = y + (itemH - 2)
+				end
+			end
+			local btn = CreateFrame("Button", nil, listChild, nil, "renderer:36")
+			btn._listRowTop = y
+			btn:SetHeight(itemH)
+			btn:SetPoint("TOPLEFT", listChild, "TOPLEFT", 0, -y)
+			btn:SetPoint("TOPRIGHT", listChild, "TOPRIGHT", 0, -y)
 
-		local iconPad = 6
-		if entry.icon then
-			local icon = btn:CreateTexture(nil, "ARTWORK")
-			local iconSize = math.max(12, itemH - 6)
-			icon:SetSize(iconSize, iconSize)
-			icon:SetPoint("LEFT", 4, 0)
-			local tex = entry.icon
-			if type(tex) == "number" then
-				icon:SetTexture(tex)
-			else
-				icon:SetTexture(tostring(tex))
+			local iconPad = entry.branch and 20 or 6
+			if entry.icon then
+				local icon = btn:CreateTexture(nil, "ARTWORK")
+				local iconSize = math.max(12, itemH - 6)
+				icon:SetSize(iconSize, iconSize)
+				icon:SetPoint("LEFT", 4, 0)
+				local tex = entry.icon
+				if type(tex) == "number" then
+					icon:SetTexture(tex)
+				else
+					icon:SetTexture(tostring(tex))
+				end
+				if type(entry.iconTexCoord) == "table" then
+					icon:SetTexCoord(unpack(entry.iconTexCoord))
+				end
+				btn.icon = icon
+				iconPad = 4 + iconSize + 4
 			end
-			if type(entry.iconTexCoord) == "table" then
-				icon:SetTexCoord(unpack(entry.iconTexCoord))
-			end
-			btn.icon = icon
-			iconPad = 4 + iconSize + 4
+
+			local fs = btn:CreateFontString(nil, "OVERLAY", entry.branch and T.fonts.small or T.fonts.nav)
+			fs:SetPoint("LEFT", iconPad, 0)
+			fs:SetPoint("RIGHT", -4, 0)
+			fs:SetJustifyH("LEFT")
+			fs:SetText(entry.label or entry.key)
+			btn.label = fs
+			btn.addonKey = entry.key
+			btn.entry = entry
+	        if groupOpt.suiShowEnabledState or (path and (path[1] == "extensions" or path[1] == "addons")) then
+	            local enabled = entry.opt.args and entry.opt.args.enabled
+	            if enabled and enabled.type == "toggle" then
+	                local enablePath = {}
+	                for i = 1, #(path or {}) do enablePath[i] = path[i] end
+	                tinsert(enablePath, entry.branch and entry.branch.key or entry.key)
+	                tinsert(enablePath, "enabled")
+	                local info = MakeInfo(enablePath, enabled, entry.opt.handler)
+	                btn.RefreshComponentState = function(self)
+	                    local value = CallGet(enabled, info)
+	                    local disabled = value == false or value == 0
+	                    local muted = self.entry.opt.suiMuted
+	                    if type(muted) == "function" then muted = Safe(muted, info) end
+	                    muted = muted and true or false
+	                    if self._componentDisabled ~= disabled or self._muted ~= muted then
+	                        self._muted = muted
+	                        self._componentDisabled = disabled
+	                        StyleAddonListButton(self, self._active)
+	                    end
+	                end
+	                btn.Refresh = btn.RefreshComponentState
+	                btn:RefreshComponentState()
+	            end
+	        end
+			btn:RegisterForClicks("LeftButtonDown")
+			if navigationDisabled then btn:Disable(); btn:SetAlpha(0.45) end
+			StyleAddonListButton(btn, entry.key == selected)
+			btn:SetScript("OnEnter", function(self)
+				if navigationDisabled then return end
+				if self._active and not self._componentDisabled then return end
+				T:SetTextColor(self.label, self._componentDisabled and "textDim" or "accentTitle")
+			end)
+			btn:SetScript("OnLeave", function(self)
+				StyleAddonListButton(self, self._active)
+			end)
+			btn:SetScript("OnClick", function(self)
+				if navigationDisabled then return end
+				if not self._listRowVisible then return end
+				SelectAddon(self.entry, false)
+			end)
+			btn:EnableMouseWheel(true)
+			btn:SetScript("OnMouseWheel", function(_, delta)
+				ScrollAddonList(delta)
+			end)
+			tinsert(buttons, btn)
+			y = y + itemH
 		end
-
-		local fs = btn:CreateFontString(nil, "OVERLAY", T.fonts.nav)
-		fs:SetPoint("LEFT", iconPad, 0)
-		fs:SetPoint("RIGHT", -4, 0)
-		fs:SetJustifyH("LEFT")
-		fs:SetText(entry.label or entry.key)
-		btn.label = fs
-		btn.addonKey = entry.key
-		btn.entry = entry
-        if groupOpt.suiShowEnabledState or (path and (path[1] == "extensions" or path[1] == "addons")) then
-            local enabled = entry.opt.args and entry.opt.args.enabled
-            if enabled and enabled.type == "toggle" then
-                local enablePath = {}
-                for i = 1, #(path or {}) do enablePath[i] = path[i] end
-                tinsert(enablePath, entry.key)
-                tinsert(enablePath, "enabled")
-                local info = MakeInfo(enablePath, enabled, entry.opt.handler)
-                btn.RefreshComponentState = function(self)
-                    local value = CallGet(enabled, info)
-                    local disabled = value == false or value == 0
-                    local muted = self.entry.opt.suiMuted
-                    if type(muted) == "function" then muted = Safe(muted, info) end
-                    muted = muted and true or false
-                    if self._componentDisabled ~= disabled or self._muted ~= muted then
-                        self._muted = muted
-                        self._componentDisabled = disabled
-                        StyleAddonListButton(self, self._active)
-                    end
-                end
-                btn.Refresh = btn.RefreshComponentState
-                btn:RefreshComponentState()
-            end
-        end
-		btn:RegisterForClicks("LeftButtonDown")
-		if navigationDisabled then btn:Disable(); btn:SetAlpha(0.45) end
-		StyleAddonListButton(btn, entry.key == selected)
-		btn:SetScript("OnEnter", function(self)
-			if navigationDisabled then return end
-			if self._active and not self._componentDisabled then return end
-			T:SetTextColor(self.label, self._componentDisabled and "textDim" or "accentTitle")
-		end)
-		btn:SetScript("OnLeave", function(self)
-			StyleAddonListButton(self, self._active)
-		end)
-		btn:SetScript("OnClick", function(self)
-			if navigationDisabled then return end
-			if not self._listRowVisible then return end
-			SelectAddon(self.entry, false)
-		end)
-		btn:EnableMouseWheel(true)
-		btn:SetScript("OnMouseWheel", function(_, delta)
-			ScrollAddonList(delta)
-		end)
-		tinsert(buttons, btn)
-		y = y + itemH
+		listChild:SetHeight(math.max(1, y + 4))
+		listContentH = y + 4
 	end
-	listChild:SetHeight(math.max(1, y + 4))
-	listContentH = y + 4
 
+	BuildRows()
 	SelectAddon(found, true)
+
+	-- Flat dynamic lists keep both viewports and the shared input controls mounted.
+	if groupOpt.suiBindListRefresh and SUI.OptionsPool then
+		local function RefreshList(preferred)
+			OC:RenderInlineBranch(path, function()
+				local index = 1
+				for i, entry in ipairs(entries) do
+					if entry.key == selected then index = i; break end
+				end
+				initialListScroll = listScroll:GetVerticalScroll() or 0
+				entries = CollectTwoPaneEntries(groupOpt)
+				rows = entries
+				local target = entries[math.min(index, #entries)]
+				for _, entry in ipairs(entries) do
+					if entry.key == (preferred or selected) then target = entry; break end
+				end
+				target = target or { key = "__empty", label = TUI("ui.options_e4e2658c7c"),
+					opt = { type = "group", args = {} } }
+				initialDetailScroll = target.key == selected and OC._twoPaneDetailScroll[pathKey] or 0
+				SUI.OptionsPool:ReleaseChildren(listChild)
+				buttons = {}
+				BuildRows()
+				SelectAddon(target, true)
+			end)
+		end
+		SUI.OptionsPool:OnRelease(shell, groupOpt.suiBindListRefresh(RefreshList))
+	end
 end
 
 function R:GetUnsupportedReport()

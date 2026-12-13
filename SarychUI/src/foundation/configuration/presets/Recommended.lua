@@ -1967,6 +1967,7 @@ SarychUI.ProfileBaseline = {
 			},
 			["hideFocusPVP"] = 1,
 			["hideFrameLevel"] = 0,
+			["hideEliteBorder"] = 0,
 			["hideLeaderIcon"] = 0,
 			["hidePVPIcons"] = 1,
 			["hidePVPTimer"] = 1,

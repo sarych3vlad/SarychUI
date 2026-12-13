@@ -324,6 +324,7 @@ SarychUI.defaults = {
                 -- TAB targets enemy players in arena/BG (RougeUI retab)
                 retab = 0,
                 hideArenaTeamCountText = false,
+                arenaStartEnabled = true,
                 -- Trinkets and Racial abilities
                 Trinkets = {
                     enabled = true,
@@ -399,6 +400,8 @@ SarychUI.defaults = {
 				-- BlizzMove
 				enableBlizzMove = 1,
                 enableCameraDistance = 0,
+                enableEasyDisenchant = 0,
+                disenchantModifier = "ALT",
                 cameraDistanceLimit = 50,
 				blizzMoveMouseButton = "RightButton",
                 blizzMoveFrames = {
@@ -456,6 +459,8 @@ SarychUI.defaults = {
                 scale = 0.85,
                 classicScaleEnabled = true,
                 classicLevelBackground = "show",
+                classicHideElite = false,
+                classicHideLevel = false,
                 friendlyClassNames = false,
             },
 
@@ -1087,6 +1092,7 @@ SarychUI.defaults = {
 				hidePVPTimer = 1,
 				pvpTimerOnAlt = 1,
 				hideFrameLevel = 0,
+				hideEliteBorder = 0,
 				hidePlayerRestState = 0,
 				hideLeaderIcon = 0,
 				classColoredNames = 0,
@@ -2136,6 +2142,9 @@ local function MigrateProfileDefaults(profile)
 				frameDb.classIconEnabled = 0
 				frameDb.classIconStyle = style
 			end
+		end
+		if frameDb.hideEliteBorder == nil then
+			frameDb.hideEliteBorder = frameDef.hideEliteBorder
 		end
 		if frameDb.hideFrameLevel == nil then
 			frameDb.hideFrameLevel = frameDef.hideFrameLevel

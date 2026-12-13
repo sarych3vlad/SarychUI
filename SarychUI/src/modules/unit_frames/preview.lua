@@ -257,7 +257,7 @@ function Preview:Create(parent, selection)
             local x = Num(LiveOr("combatIndicator" .. prefix .. "X", slot == "player" and 33 or 57), 0)
             local y = Num(LiveOr("combatIndicator" .. prefix .. "Y", slot == "player" and 38 or 0), 0)
             if slot == "player" then x = x - 24 end
-            if slot == "elite" and SectionEnabled("elite") then x = x + Num(LiveOr("combatIndicatorEliteOffset", 30), 30) end
+            if slot == "elite" and not LiveFlag("hideEliteBorder", false) and SectionEnabled("elite") then x = x + Num(LiveOr("combatIndicatorEliteOffset", 30), 30) end
             if slot == "combo" and SectionEnabled("rogue") then x = x + Num(LiveOr("combatIndicatorRogueOffset", 10), 10) end
             local icon = host._icons[slot]
             if icon then

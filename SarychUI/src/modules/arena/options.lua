@@ -40,8 +40,18 @@ local function GetDB()
 end
 
 local function DRExtensionEnabled()
-	local extension = SarychUI.extensions and SarychUI.extensions.diminishings
-	return extension and extension:IsArenaEnabled() or false
+	return module:ArenaFeatureEnabled("diminishings")
+end
+
+local function PrimaryContentValues()
+	local db = GetDB()
+	local values = { none=SarychUI:T("ui.options_ad938f88fe"), procTrinkets=SarychUI:T("ui.options_8811f150aa"),
+		__order={"none","procTrinkets"} }
+	if db and db.Trinkets and db.Trinkets.enabled then
+		values.racial = SarychUI:T("ui.text_c08220b0")
+		values.__order = {"none","racial","procTrinkets"}
+	end
+	return values
 end
 
 local function LeftContentValues()
@@ -62,13 +72,10 @@ local function RightContentValues()
 		values.diminishings = SarychUI:T("ui.text_8cb12044")
 		values.__order = { "none", "enemyAbilities", "procTrinkets", "diminishings" }
 	end
-    local tracker = SarychUI.extensions and SarychUI.extensions.party_abilities
-    if tracker and tracker.IsArenaDisplayEnabled and not tracker:IsArenaDisplayEnabled() then
-        values.enemyAbilities = nil
-        for index = #values.__order, 1, -1 do
-            if values.__order[index] == "enemyAbilities" then table.remove(values.__order, index) end
-        end
-    end
+	if not module:ArenaFeatureEnabled("enemyAbilities") then
+		values.enemyAbilities = nil
+		table.remove(values.__order, 2)
+	end
 	return values
 end
 
@@ -83,15 +90,6 @@ local function ProcTrinketsSelected()
 	return module:GetClassicPrimaryContent() == "procTrinkets"
 		or module:GetClassicLeftContent() == "procTrinkets"
 		or module:GetClassicRightContent() == "procTrinkets"
-end
-
-local function EnemyAbilitiesSelected()
-	local db = GetDB()
-	if not db then return false end
-	if db.frameType == "gladius" then
-		return module:GetGladiusRightContent() == "enemyAbilities"
-	end
-	return module:GetClassicRightContent() == "enemyAbilities"
 end
 
 local function GetToolsDB()
@@ -233,6 +231,531 @@ local function EnemyRange(key, label, minimum, maximum, order)
 end
 
 -- Options table
+local function GladiusOnly()
+	local db = GetDB()
+	return not db or db.frameType ~= "gladius"
+end
+
+-- Use the same full-width titled panels as the player position page.
+local function Panel(title, order, args)
+	for _, control in pairs(args) do
+		control.suiFullRow = true
+		if control.type ~= "group" then control.width = "full" end
+	end
+	return {type="group", inline=true, name=title, order=order, args=args}
+end
+
+local function AddBarSections(sections, display)
+	local function tr(id) return SarychUI:T("ui.arena.bars." .. id) end
+	local function choices(ids)
+		local result = { __order = ids }
+		for _, id in ipairs(ids) do result[id] = tr(id) end
+		return result
+	end
+	local function style() return module:GetStyleSettings("gladius") end
+	local function commit(key, value, rebuild)
+		local s = style()
+		s[key] = value
+		if not (InCombatLockdown and InCombatLockdown()) then
+			if key == "castEnabled" and module.ApplySettings then module:ApplySettings()
+			else module:ApplyGladiusStyle() end
+			module:UpdateArenaAppearance()
+			module:UpdateTrinketCooldownColors()
+			if module.ClampArenaToScreen then module:ClampArenaToScreen() end
+		end
+		-- Reflow the existing sample without restarting its cooldowns.
+		if SarychUI.ApplyOptionsPreviewLive then
+			SarychUI.ApplyOptionsPreviewLive(SarychUI.ArenaPreview)
+		else
+			NotifyArenaPreview()
+		end
+		if rebuild then
+			RefreshArenaOptions()
+			if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+		end
+	end
+	local function textures()
+		local values = { DEFAULT="Gladius", FLAT=tr("flat") }
+		local order = {"DEFAULT","FLAT"}
+		for _, name in ipairs(SarychUI.Media and SarychUI.Media.GetTextures() or {}) do
+			if not values[name] then values[name]=name order[#order+1]=name end
+		end
+		values.__order=order
+		return values
+	end
+	local formats = choices({"full","short","percent","pair","none"})
+	local function build(id, order, height, size)
+		local cast = id=="cast"
+		local geometry, text = {}, {}
+		local function option(key, kind, title, order, default, refresh)
+			local field = id..key
+			local o = {type=kind, name="ui.arena.bars."..title, order=order, width="full",
+				get=function()
+					local v=style()[field]
+					if v~=nil then return v end
+					if type(default)=="function" then return default() end
+					return default
+				end,
+				set=function(_,v) commit(field,v,refresh) end,
+			}
+			if key~="Enabled" then o.disabled=function() return style()[id.."Enabled"]==false end end
+			if key=="Width" or key=="Height" or key=="Auto" then geometry[field]=o
+			elseif key~="Enabled" then text[field]=o end
+			return o
+		end
+		local function slider(key,title,order,default,lo,hi)
+			local o=option(key,"range",title,order,default)
+			o.min,o.max,o.step=lo,hi,1
+			return o
+		end
+		local enabled=option("Enabled","toggle","enabled",0,true,true)
+		enabled.name="ui.enable_a54eaf37"
+		enabled.disabled=function() return InCombatLockdown and InCombatLockdown() end
+		local width=slider("Width","width",3,function()
+			local s=style()
+			return cast and (s.barWidth+41-s.castBarHeight) or s.barWidth
+		end,cast and 60 or 80,cast and 390 or 350)
+		width.desc="ui.arena.bars.widthHint"
+		if cast then
+			for _,key in ipairs({"castBarHeight","castBarHeightLeft","castTextSize","castBarPos"}) do
+				local o=display[key]
+				o.order=key=="castBarPos" and 7 or key=="castTextSize" and 6 or 4
+				o.disabled=width.disabled
+				local destination = key=="castTextSize" and text or geometry
+				destination[key],display[key]=o,nil
+			end
+			option("Spell","toggle","spell",5,true)
+			option("Time","toggle","time",8,true,true)
+			local percent=option("Percent","toggle","remaining",8.5,false)
+			percent.disabled=function() return width.disabled() or style().castTime==false end
+		else
+			slider("Height","height",4,height,8,id=="hp" and 60 or 50).desc="ui.arena.bars.heightHint"
+			local format = option("Format","select","format",5,id=="hp" and "percent" or "pair",true)
+			format.values = formats
+			local thousands = option("Thousands","toggle","format",5.5,false)
+			thousands.name = "ui.unit_frames.thousands_separator"
+			thousands.hidden = function() return format.get() ~= "full" end
+			slider("Size","size",6,size,6,24)
+			if id=="hp" then
+				local name = option("Name","select","name",7,"fullName",true)
+				name.values = choices({"fullName","none","spec"})
+				name.get = function()
+					local mode = style().hpName
+					return (mode == "none" or mode == "spec") and mode or "fullName"
+				end
+			else
+				local o=display.showSpecText
+				o.disabled=function() return width.disabled() or style().hpName=="spec" end
+				o.order=7
+				o.desc="ui.arena.bars.specHint"
+				text.showSpecText,display.showSpecText=o,nil
+			end
+		end
+		local reset=option("Auto","execute","auto",cast and 9 or 8,nil)
+		reset.get,reset.set=nil,nil
+		reset.func=function() commit(id.."Width",nil,true) end
+		reset.desc="ui.arena.bars.widthHint"
+		sections[id] = {
+			type="group", name="ui.arena.bars."..id, order=order, hidden=GladiusOnly,
+			suiBorderless=true,
+			suiBodyDisabled=function() return not enabled.get() or enabled.disabled() end,
+			args={
+				enabled=enabled,
+				geometry=Panel("ui.size_and_position_890068de",1,geometry),
+				text=Panel("ui.indicator_text_771c2829",2,text),
+			},
+		}
+	end
+	build("hp",2,25,11)
+	build("mp",3,15,10)
+	build("cast",4,18,10)
+
+	local sampleColor = {0.24, 0.68, 0.98}
+	local texture = Panel("",1,{
+		barTexture={
+			type="select", name="ui.arena.bars.texture", order=1, values=textures,
+			suiFlagPathFn=function(key)
+				local s = style()
+				return module:GladiusTexture(key), s.barCustom and s.barColor or sampleColor
+			end,
+			get=function() return style().barTexture or "DEFAULT" end,
+			set=function(_,v) commit("barTexture",v) end,
+		},
+	})
+	local settings = Panel("ui.arena.fill_settings",2,{
+		barOpacity={
+			type="range", name="ui.arena.bars.opacity", order=2, min=0, max=100, step=1,
+			get=function() return style().barOpacity or 100 end,
+			set=function(_,v) commit("barOpacity",v) end,
+		},
+		barCustom={
+			type="toggle", name="ui.arena.bars.custom", order=3,
+			get=function() return style().barCustom == true end,
+			set=function(_,v)
+				if v and not style().barColor then style().barColor={0.18,0.78,0.32} end
+				commit("barCustom",v,true)
+			end,
+		},
+		barColor={
+			type="color", name="ui.arena.bars.color", order=4,
+			hidden=function() return not style().barCustom end,
+			get=function() return unpack(style().barColor or {0.18,0.78,0.32}) end,
+			set=function(_,r,g,b) commit("barColor",{r,g,b}) end,
+		},
+	})
+	local fill = Panel("ui.arena.bars.fill",4,{
+		showDarkBackground=display.showDarkBackground, texture=texture, settings=settings,
+	})
+	fill.suiBorderless = true
+	fill.hidden = GladiusOnly
+	return fill
+end
+
+local function ResetSection(key, db, kind)
+	local defaults = SarychUI.defaults.profile.modules.arena
+	local style = StyleSettings()
+	local classic = kind == "classic"
+	local rebuildIcons = false
+	local function restore(target, source, fields)
+		for _, field in ipairs(fields) do target[field] = source[field] end
+	end
+	local function resetStyle(fields) restore(style, defaults.styles[kind], fields) end
+	if key == "displayBox" then
+		restore(db, defaults, {"showCombatIndicator","rangeCheckEnabled"})
+		resetStyle({"scale","frameSpacing","showCastShield"})
+		if classic then
+			resetStyle({"fontSize","showSpecText"})
+		else
+			resetStyle({"showDarkBackground","showPets","showCastShieldIcon","colorProtectedCast",
+				"barWidth","barTexture","barCustom","barColor"})
+			style.barOpacity = 100 -- do not import legacy fills again
+		end
+	elseif key == "hp" then
+		resetStyle({"hpEnabled","hpWidth","hpHeight","hpSize","hpFormat","hpThousands","hpName"})
+	elseif key == "mp" then
+		resetStyle({"mpEnabled","mpWidth","mpHeight","mpSize","mpFormat","mpThousands","showSpecText"})
+	elseif key == "cast" then
+		resetStyle({"castEnabled","castWidth","castBarHeight","castBarPos","castTextSize","castSpell","castTime","castPercent"})
+	elseif key == "enemyAbilities" then
+		local current = EnemySettings()
+		local base = defaults.enemyAbilities.byStyle[kind]
+		current.enabled, current.displayMode = true, base.displayMode
+		restore(current.layout, base.layout, {"autoX","autoY","size","spacing","perRow",
+			"cooldownEdge","largeSingleRow","desaturateOnCooldown"})
+		if classic then DRSettings().size = current.layout.size end
+		RefreshEnemyAbilities()
+	elseif key == "diminishings" then
+		local cfg = DRSettings()
+		local base = defaults.diminishings.byStyle[kind]
+		cfg.enabled, cfg.spacing = true, base.spacing
+		cfg.x, cfg.y = base.x, base.y
+		if cfg.side == "RIGHT" then
+			cfg.x, cfg.y = classic and 2 or math.abs(base.x), 0
+		end
+		if classic then
+			cfg.size = defaults.enemyAbilities.byStyle.classic.layout.size
+			EnemySettings().layout.size = cfg.size
+		end
+		RefreshEnemyAbilities()
+	elseif key == "sides" then
+		rebuildIcons = not module:IsArenaRacialEnabled()
+		SetDRDisplay("show")
+		SetDRSide("LEFT")
+		SetEnemySide("RIGHT")
+		style.leftContent, style.rightPrimary, style.rightContent = nil, "racial", "enemyAbilities"
+		RefreshEnemyAbilities()
+		RefreshDR()
+	elseif key == "trinketsBox" then
+		db.Trinkets = db.Trinkets or {}
+		rebuildIcons = db.Trinkets.enabled ~= defaults.Trinkets.enabled
+		restore(db.Trinkets, defaults.Trinkets, {"enabled","desaturateOnCooldown"})
+		if classic then restore(db.Trinkets, defaults.Trinkets, {"layout","spacing","scale"})
+		else style.colorTrinket = nil end
+	elseif key == "procTrinketsBlock" then
+		db.procTrinkets = db.procTrinkets or {}
+		restore(db.procTrinkets, defaults.procTrinkets, {"procIconMode","desaturateOnCooldown"})
+		if classic then db.procTrinkets.layout = defaults.procTrinkets.layout end
+	end
+	if rebuildIcons and module.Trinkets then module.Trinkets:RefreshIcons() end
+	module:ApplySettings()
+	if key == "trinketsBox" and classic then module:UpdateTrinketArrangement() end
+	module:UpdateTrinketCooldownColors()
+	if SarychUI.ArenaPreview then SarychUI.ArenaPreview:ClearLiveValue() end
+	NotifyArenaPreview()
+	RefreshArenaOptions()
+	if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+end
+
+local function ResetAction(key, title)
+	local function locked() return InCombatLockdown and InCombatLockdown() end
+	return {
+		type="execute", name="ui.common.reset", disabled=locked,
+		suiButtonStyle={fitTextWidth=true, paddingX=8, compact=true},
+		func=function()
+			local db = GetDB()
+			if not db or locked() then return end
+			local kind = db.frameType
+			local question = string.format(SarychUI:T("ui.nameplates.flexible.reset_confirm"), SarychUI:T(title))
+			SarychUI:ShowReloadPopup(question, nil, function()
+				if GetDB() == db and db.frameType == kind and not locked() then ResetSection(key, db, kind) end
+			end)
+		end,
+	}
+end
+
+local function FeatureSwitch(key, settings)
+	return {
+		type="toggle", name="ui.enable_a54eaf37", order=0,
+		get=function() return module:ArenaFeatureEnabled(key) end,
+		disabled=function() return not module:ArenaFeatureAvailable(key) end,
+		set=function(_, value)
+			local cfg = settings()
+			if not cfg or not module:ArenaFeatureAvailable(key) then return end
+			cfg.enabled = value and true or false
+			RefreshEnemyAbilities()
+			RefreshDR()
+			module:ApplyFrameSpacing()
+			NotifyArenaPreview()
+			if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+		end,
+	}
+end
+
+local function ArrangeAppearance(page)
+	local sections = page.args
+	local display = sections.displayBox.args
+	local toggles = sections.appearanceToggles.args
+	local trinkets = sections.trinketsBox.args
+	local procs = sections.procTrinketsBlock
+	local fill = AddBarSections(sections, display)
+	page.suiArenaSettingsSplit = true
+	page._panelTree = {displayBox=true, hp=true, mp=true, cast=true, enemyAbilities=true}
+	sections.arenaPreview = {
+		type="description", order=0, width="full", name="", suiPreview="ArenaPreview",
+	}
+	local function section(title, order, groups)
+		return {type="group", name=title, order=order, args=groups}
+	end
+
+	sections.appearanceToggles = nil
+	display.protectedCastEffects.suiBorderless = true
+	sections.displayBox = section("ui.appearance_c407960b", 1, {
+		visibility=Panel("ui.arena.general",1,{
+			showPets=display.showPets,
+			classicSpec=toggles.classicSpec,
+			combatIndicator=toggles.combatIndicator,
+			rangeCheckEnabled=toggles.rangeCheckEnabled,
+		}),
+		protection=Panel("ui.arena.bars.protected",2,{
+			showCastShield=display.showCastShield,
+			protectedCastEffects=display.protectedCastEffects,
+		}),
+		geometry=Panel("ui.arena.bars.spacing",3,{
+			scale=display.scale, classicFontSize=display.classicFontSize,
+			frameSpacing=display.frameSpacing, barWidth=display.barWidth,
+		}),
+		fill=fill,
+	})
+	sections.sides = Panel("ui.arena.bars.sides",0.1,{
+		diminishingDisplay=display.diminishingDisplay,
+		rightPrimary=display.rightPrimary, additionalInfo=display.additionalInfo,
+	})
+	sections.sides.suiHeaderAction = ResetAction("sides", sections.sides.name)
+	local enabled = trinkets.trinketEnabled
+	enabled.name, enabled.order = "ui.enable_a54eaf37", 0
+	local placement = Panel("ui.position_a70a9ff4",2,{
+		trinketLayout=trinkets.trinketLayout, trinketSpacing=trinkets.trinketSpacing,
+		trinketsScale=trinkets.trinketsScale,
+	})
+	placement.hidden = function() return not GladiusOnly() end
+	sections.trinketsBox = section("ui.arena.bars.trinkets",6,{
+		enabled=enabled,
+		display=Panel("",1,{
+			colorTrinket=trinkets.colorTrinket, trinketDesaturate=trinkets.trinketDesaturate,
+		}),
+		placement=placement,
+	})
+	sections.procTrinketsBlock = section("ui.options_8811f150aa",7,{
+		display=Panel("ui.display_205c4b9e",1,procs.args),
+	})
+	sections.procTrinketsBlock.hidden = procs.hidden
+	for key, item in pairs(sections) do
+		if item.type == "group" and not item.inline then
+			item.suiTabBarExtra = ResetAction(key, item.name)
+			local toggle = item.args.enabled
+			if toggle and not item.suiBodyDisabled then
+				item.suiBodyDisabled = function() return not toggle.get() end
+			end
+		end
+	end
+end
+
+local function HeaderLocked()
+	local db = GetDB()
+	return not db or not db.enabled or (InCombatLockdown and InCombatLockdown()) or false
+end
+
+local function TestAction(count)
+	return {
+		type="execute", name=tostring(count), suiFitText=true, disabled=HeaderLocked,
+		suiTestActive=function() local db=GetDB(); return db and db.testMode==count end,
+		func=function()
+			if HeaderLocked() then return end
+			local db = GetDB()
+			if db.testMode == count then
+				module:StopTestMode()
+			else
+				local previous = db.testMode or 0
+				db.testMode = count
+				if not module:Test(count) then db.testMode = previous end
+			end
+			RefreshArenaOptions()
+		end,
+	}
+end
+
+local function ToggleMove()
+	if HeaderLocked() then return end
+	local db = GetDB()
+	local moving = db.showDragFrame ~= 1
+	db.showDragFrame = moving and 1 or 0
+	module:ApplySettings()
+	local panel = SarychUI.PositionDragPanel
+	if panel then panel:Toggle("arenaContainer", moving) end
+	RefreshArenaOptions()
+end
+
+-- Keep references held by the position editor and active trackers, but
+-- never attach live settings to a mutable table in the defaults profile.
+local function RestoreTable(target, defaults)
+	for key in pairs(target) do
+		if defaults[key] == nil then target[key] = nil end
+	end
+	for key, value in pairs(defaults) do
+		if type(value) == "table" then
+			if type(target[key]) ~= "table" then target[key] = {} end
+			RestoreTable(target[key], value)
+		else
+			target[key] = value
+		end
+	end
+end
+
+local function ResetArena(db, kind)
+	local modules = SarychUI.db.profile.modules
+	local defaults = SarychUI.defaults.profile.modules
+	local base = defaults.arena
+	module:StopTestMode()
+	if db.showDragFrame == 1 and SarychUI.PositionDragPanel then
+		SarychUI.PositionDragPanel:Toggle("arenaContainer", false)
+	end
+	-- Resolve legacy slot choices before changing shared fallback values.
+	local other = module:GetStyleSettings(kind == "classic" and "gladius" or "classic")
+	if other.diminishingDisplay == nil then other.diminishingDisplay = db.diminishingDisplay end
+	if not other.rightPrimary then
+		other.rightPrimary = db.Trinkets and db.Trinkets.racialEnabled and "racial" or "none"
+	end
+	if not other.rightContent then
+		other.rightContent = db.additionalInfo == "enemyAbilities" and "enemyAbilities"
+			or (db.procTrinkets and db.procTrinkets.enabled and "procTrinkets" or "none")
+	end
+	RestoreTable(module:GetStyleSettings(kind), base.styles[kind])
+	RestoreTable(module:GetEnemyAbilitySettings(kind), base.enemyAbilities.byStyle[kind])
+	RestoreTable(module:GetDRSettings(kind), base.diminishings.byStyle[kind])
+	for _, key in ipairs({"Trinkets","procTrinkets","timers"}) do
+		db[key] = db[key] or {}
+		RestoreTable(db[key], base[key])
+	end
+	for _, key in ipairs({"showCombatIndicator","rangeCheckEnabled","diminishingDisplay","additionalInfo",
+		"showDragFrame","showGrid","testMode","arenaNumbers","arenaNumbersNameplates","arenaNumbersArenaFrames",
+		"hideGroupRaidText","retab","hideArenaTeamCountText","arenaStartEnabled"}) do
+		db[key] = base[key]
+	end
+	-- Only these shared controls belong to the arena page.
+	if modules.tools then
+		modules.tools.enableArenaPointer = defaults.tools.enableArenaPointer
+		modules.tools.enablePvpScoreboardClassNames = defaults.tools.enablePvpScoreboardClassNames
+		module:ApplyArenaPointer()
+		module:ApplyPvpScoreboardClassNames()
+	end
+	local floating = SarychUI.modules.floating_text
+	if modules.floating_text and floating and floating.ApplyArenaAnnouncementFilter then
+		modules.floating_text.hideArenaStartAnnouncement = defaults.floating_text.hideArenaStartAnnouncement
+		floating:ApplyArenaAnnouncementFilter()
+	end
+	local cc = SarychUI.modules.cc
+	if modules.cc and cc and cc.ApplyArenaCountdown then
+		modules.cc.enableArenaCountdown = defaults.cc.enableArenaCountdown
+		modules.cc.arenaCountdownOffset = defaults.cc.arenaCountdownOffset
+		cc:ApplyArenaCountdown()
+	end
+	module:ApplyTeamCountFilter()
+	if module.Trinkets then module.Trinkets:RefreshIcons() end
+	module:ApplySettings()
+	module:UpdateTrinketCooldownColors()
+	RefreshEnemyAbilities()
+	for _, name in ipairs({"ArenaPreview","ArenaNumbersPreview"}) do
+		local preview = SarychUI[name]
+		if preview then preview:ClearLiveValue(); preview:RefreshAll() end
+	end
+	RefreshArenaOptions()
+	if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+end
+
+local function ConfirmArenaReset()
+	if HeaderLocked() then return end
+	local db = GetDB()
+	local kind = db.frameType or "classic"
+	local label = kind == "gladius" and "Gladius" or SarychUI:T("ui.action_bars.blizzard_interface")
+	local question = string.format(SarychUI:T("ui.arena.reset_all_confirm"), label)
+	SarychUI:ShowReloadPopup(question, nil, function()
+		if GetDB() == db and (db.frameType or "classic") == kind and not HeaderLocked() then
+			ResetArena(db, kind)
+		end
+	end)
+end
+
+local function ArenaStartOptions()
+	local floating, cc = SarychUI.modules.floating_text, SarychUI.modules.cc
+	local function enabled()
+		local db = GetDB()
+		return db and db.arenaStartEnabled ~= false
+	end
+	local args = {
+		enabled = {
+			type = "toggle", name = "ui.enable_a54eaf37", order = 0, get = enabled,
+			set = function(_, value)
+				local db = GetDB()
+				if not db then return end
+				db.arenaStartEnabled = value and true or false
+				if floating and floating.ApplyArenaAnnouncementFilter then floating:ApplyArenaAnnouncementFilter() end
+				if cc and cc.ApplyArenaCountdown then cc:ApplyArenaCountdown() end
+				RefreshArenaOptions()
+			end,
+		},
+	}
+	if floating and floating.GetArenaAnnouncementOptions then
+		local spam = floating:GetArenaAnnouncementOptions(1)
+		local toggle = spam.args.hideArenaStartAnnouncement
+		spam.name, spam.suiHeaderToggleKey = "ui.arena.reduce_spam", "hideArenaStartAnnouncement"
+		spam.suiBorderless = true
+		spam.suiBodyDisabled = function() return not toggle.get() end
+		toggle.name = "ui.enable_a54eaf37"
+		spam.args.description = {
+			type = "description", name = toggle.desc, order = 2, width = "full",
+			suiInformationNote = true, suiNoteColor = "textDim",
+		}
+		args.spam = spam
+	end
+	if cc and cc.GetArenaCountdownOptions then
+		args.doors = cc:GetArenaCountdownOptions()
+	end
+	return {
+		type = "group", name = "ui.floating_text.arena_start", order = 8, suiBorderless = true,
+		suiBodyDisabled = function() return not enabled() end, args = args,
+	}
+end
+
 function module:GetOptions()
     local options = {
 		type = "group",
@@ -240,10 +763,9 @@ function module:GetOptions()
 		desc = "ui.arena_frame_settings_aca20932",
 		childGroups = "tab",
 		args = {
-			-- General tab - same layout pattern as Bags -> Общее
 			general = {
 				type = "group",
-				name = L and (L["General"] or SarychUI:T("ui.general_b250a3d6")) or SarychUI:T("ui.general_b250a3d6"),
+				name = L and L["General"] or "ui.general_b250a3d6",
 				order = 1,
 				args = {
 					enabled = {
@@ -260,194 +782,263 @@ function module:GetOptions()
 						set = function(_, value)
 							local db = GetDB()
 							if db then
+								if not value and db.showDragFrame == 1 then ToggleMove() end
 								module:SetEnabled(value)
 							end
 						end,
 					},
-					frameAppearance = {
+					arenaExtraTitle = {
+						type = "header", name = "ui.arena.extra_title", order = -0.5, suiTitleAccent = true,
+					},
+					arenaExtraPreview = {
+						type = "description",
+						name = "",
+						order = 0,
+						width = "full",
+						suiPreview = "ArenaNumbersPreview",
+					},
+					arenaNumbers = {
+						type = "toggle",
+						name = "ui.text_2d6755b7",
+						desc = "ui.arena1_5_7d808d75",
+						order = 1,
+						width = "full",
+						suiPreviewKey = "arenaNumbers",
+						get = function()
+							local db = GetDB()
+							return db and (db.arenaNumbers == 1 or db.arenaNumbers == true)
+						end,
+						set = function(_, value)
+							local db = GetDB(); if not db then return end
+							db.arenaNumbers = value and 1 or 0
+							local m = SarychUI.modules[moduleName]
+							if m and m.UpdateArenaNameplates then m:UpdateArenaNameplates() end
+							NotifyArenaPreview("arenaNumbers", value and 1 or 0)
+							RefreshArenaOptions()
+						end,
+					},
+					arenaNumbersNameplates = {
+						type = "toggle",
+						name = "ui.text_64c22039",
+						desc = "ui.arena1_5_090f985d",
+						order = 2,
+						width = "full",
+						suiPreviewKey = "arenaNumbersNameplates",
+						disabled = function()
+							local db = GetDB()
+							return not (db and (db.arenaNumbers == 1 or db.arenaNumbers == true))
+						end,
+						get = function()
+							local db = GetDB()
+							return db and (db.arenaNumbersNameplates == nil
+								or db.arenaNumbersNameplates == 1 or db.arenaNumbersNameplates == true)
+						end,
+						set = function(_, value)
+							local db = GetDB(); if not db then return end
+							db.arenaNumbersNameplates = value and 1 or 0
+							local m = SarychUI.modules[moduleName]
+							if m and m.UpdateArenaNameplates then m:UpdateArenaNameplates() end
+							NotifyArenaPreview("arenaNumbersNameplates", value and 1 or 0)
+						end,
+					},
+					arenaNumbersArenaFrames = {
+						type = "toggle",
+						name = "ui.text_339d1836",
+						desc = "ui.text_fc7f8c42",
+						order = 3,
+						width = "full",
+						suiPreviewKey = "arenaNumbersArenaFrames",
+						disabled = function()
+							local db = GetDB()
+							return not (db and (db.arenaNumbers == 1 or db.arenaNumbers == true))
+						end,
+						get = function()
+							local db = GetDB()
+							return db and (db.arenaNumbersArenaFrames == nil
+								or db.arenaNumbersArenaFrames == 1 or db.arenaNumbersArenaFrames == true)
+						end,
+						set = function(_, value)
+							local db = GetDB(); if not db then return end
+							db.arenaNumbersArenaFrames = value and 1 or 0
+							local m = SarychUI.modules[moduleName]
+							if m and m.UpdateArenaNameplates then m:UpdateArenaNameplates() end
+							NotifyArenaPreview("arenaNumbersArenaFrames", value and 1 or 0)
+						end,
+					},
+					retabBox = {
 						type = "group",
-						name = "ui.text_72c0780f",
+						name = "ui.tab_retargeting_0985137c",
+						desc = "ui.added_by_request_hannahmckay_c26de524",
 						order = 3,
 						inline = true,
-						hidden = function()
-							local db = GetDB()
-							return not (db and db.enabled)
-						end,
 						args = {
-							frameType = {
-								type = "select",
-								name = "",
+							retab = {
+								type = "toggle",
+								name = "ui.enable_a54eaf37",
+								desc = "ui.arena.tab_binding_description",
 								order = 1,
-								values = {
-									classic = "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. "|r",
-									gladius = "Gladius",
-								},
+								width = "full",
 								get = function()
 									local db = GetDB()
-									return db and db.frameType or "classic"
+									return db and (db.retab == 1 or db.retab == true)
 								end,
 								set = function(_, value)
-									local db = GetDB()
-									if not db or (value ~= "classic" and value ~= "gladius") then return end
-									if db.frameType == value then return end
-									module:GetStyleSettings(value)
-									module:GetEnemyAbilitySettings(value)
-									module:GetDRSettings(value)
-									local previous = db.frameType or "classic"
-									db.frameType = value
-									RefreshArenaOptions()
-									SarychUI:ShowReloadPopup(SarychUI:T("ui.options_486b12a88c"), function()
-										db.frameType = previous
-										RefreshArenaOptions()
-									end)
+									local db = GetDB(); if not db then return end
+									db.retab = value and 1 or 0
+									local m = SarychUI.modules[moduleName]
+									if m and m.UpdateRetab then
+										m:UpdateRetab()
+									end
 								end,
 							},
 						},
 					},
-					positionTestBox = {
+					hideGroupRaidBox = {
 						type = "group",
-						name = "ui.layout_and_testing_f141a003",
-						order = 3.5,
+						name = "ui.hide_party_raid_text_cfcf6ed3",
+						order = 2,
 						inline = true,
-						suiFitButtonRow = 5,
-						hidden = function()
-							local db = GetDB()
-							return not (db and db.enabled)
+						args = {
+							groupTitlesPreview = {
+								type = "description",
+								name = "",
+								order = 0,
+								width = "full",
+								suiPreview = "ArenaGroupTitlesPreview",
+							},
+							hideGroupRaidText = {
+								type = "toggle",
+								name = "ui.enable_a54eaf37",
+								desc = "ui.on_arena_hides_the_party_and_raid_labels_above_u_c1060b99",
+								order = 1,
+								width = "full",
+								suiPreviewKey = "hideGroupRaidText",
+								get = function()
+									local db = GetDB()
+									return db and (db.hideGroupRaidText == 1 or db.hideGroupRaidText == true)
+								end,
+								set = function(_, value)
+									local db = GetDB(); if not db then return end
+									db.hideGroupRaidText = value and 1 or 0
+									local arenaModule = SarychUI.modules and SarychUI.modules.arena
+									if arenaModule and arenaModule.UpdateGroupTitles then
+										arenaModule:UpdateGroupTitles()
+									end
+									NotifyArenaPreview("hideGroupRaidText", value and 1 or 0)
+								end,
+							},
+						},
+					},
+					pvpScoreboardBox = {
+						type = "group",
+						name = "ui.class_colored_names_in_the_pvp_scoreboard_a8d2a85c",
+						order = 5,
+						inline = true,
+						disabled = function()
+							local db = GetToolsDB()
+							return not (db and db.enabled == true)
 						end,
 						args = {
-							test2 = {
-								type = "execute",
+							enablePvpScoreboardClassNames = {
+								type = "toggle",
+								name = "ui.enable_a54eaf37",
+								desc = "ui.colors_player_names_by_class_on_the_battleground_7bf9a828",
 								order = 1,
-								suiFitText = true,
-							name = "2",
-							suiTestActive = function() local db = GetDB(); return db and db.testMode == 2 end,
-								func = function()
-									local db = GetDB()
-									local m = SarychUI.modules[moduleName]
-									if not db or not m then return end
-									if db.testMode == 2 then
-										m:StopTestMode()
-									else
-										local oldMode = db.testMode or 0
-										db.testMode = 2
-										if not (m.Test and m:Test(2)) then db.testMode = oldMode end
+								width = "full",
+								get = function()
+									local db = GetToolsDB()
+									return db and (db.enablePvpScoreboardClassNames == 1 or db.enablePvpScoreboardClassNames == true)
+								end,
+								set = function(_, value)
+									local db = GetToolsDB(); if not db then return end
+									db.enablePvpScoreboardClassNames = value and 1 or 0
+									local toolsModule = SarychUI.modules and SarychUI.modules
+									if toolsModule and SarychUI.modules.arena.ApplyPvpScoreboardClassNames then
+										SarychUI.modules.arena:ApplyPvpScoreboardClassNames()
 									end
-									RefreshArenaOptions()
 								end,
 							},
-							test3 = {
-								type = "execute",
-								order = 2,
-								suiFitText = true,
-							name = "3",
-							suiTestActive = function() local db = GetDB(); return db and db.testMode == 3 end,
-								func = function()
-									local db = GetDB()
-									local m = SarychUI.modules[moduleName]
-									if not db or not m then return end
-									if db.testMode == 3 then
-										m:StopTestMode()
-									else
-										local oldMode = db.testMode or 0
-										db.testMode = 3
-										if not (m.Test and m:Test(3)) then db.testMode = oldMode end
-									end
-									RefreshArenaOptions()
+						},
+					},
+					arenaPointsBox = {
+						type = "group",
+						name = "ui.tinterface_pvpframe_pvp_arenapoints_icon_15_4_15_0a51d461",
+						order = 6,
+						inline = true,
+						disabled = function()
+							local db = GetToolsDB()
+							return not (db and db.enabled == true)
+						end,
+						args = {
+							enableArenaPointer = {
+								type = "toggle",
+								name = "ui.enable_a54eaf37",
+								desc = "ui.next_to_your_team_rating_on_the_pvp_tab_shows_ho_5a06b2d9",
+								order = 1,
+								width = "full",
+								suiHelpIcon = true,
+								get = function()
+									local db = GetToolsDB()
+									return db and (db.enableArenaPointer == 1 or db.enableArenaPointer == true)
 								end,
-							},
-							test5 = {
-								type = "execute",
-								order = 3,
-								suiFitText = true,
-							name = "5",
-							suiTestActive = function() local db = GetDB(); return db and db.testMode == 5 end,
-								func = function()
-									local db = GetDB()
-									local m = SarychUI.modules[moduleName]
-									if not db or not m then return end
-									if db.testMode == 5 then
-										m:StopTestMode()
-									else
-										local oldMode = db.testMode or 0
-										db.testMode = 5
-										if not (m.Test and m:Test(5)) then db.testMode = oldMode end
-									end
-									RefreshArenaOptions()
-								end,
-							},
-							freeMove = {
-								type = "execute",
-								name = function()
-									local db = GetDB() or {}
-									if db.showDragFrame == 1 then
-										return SarychUI:T("ui.options_76e4992833")
-									end
-									return SarychUI:T("ui.options_0510004a87")
-								end,
-								desc = "ui.show_a_green_frame_to_drag_the_arena_container_340acd5f",
-								order = 4,
-								suiFitText = true,
-								func = function()
-									local db = GetDB()
-									if not db then return end
-									local val = not (db.showDragFrame == 1)
-									db.showDragFrame = val and 1 or 0
-									local m = SarychUI.modules[moduleName]
-									if m and m.ApplySettings then
-										m:ApplySettings()
-									end
-									local panel = SarychUI.PositionDragPanel
-									if panel and panel.Toggle then panel:Toggle("arenaContainer", val) end
-									RefreshArenaOptions()
-								end,
-							},
-							resetDefaults = {
-								type = "execute",
-								name = "ui.options_469631cb16",
-								order = 5,
-								suiFitText = true,
-								func = function()
-									local db = GetDB(); if not db then return end
-									local style = StyleSettings(); if not style then return end
-									local def = SarychUI.defaults and SarychUI.defaults.profile.modules.arena
-									style.arenaX = (def and def.arenaX) or -311
-									style.arenaY = (def and def.arenaY) or 131
-									style.arenaA = (def and def.arenaA) or "RIGHT"
-									style.arenaR = (def and def.arenaR) or "RIGHT"
-									local m = SarychUI.modules[moduleName]
-									if m and m.ApplySettings then
-										m:ApplySettings()
-									end
-									local panel = SarychUI.PositionDragPanel
-									if panel and panel.SyncDraftIfOpen then
-										panel:SyncDraftIfOpen("arenaContainer", style.arenaX, style.arenaY, style.arenaA, style.arenaR)
+								set = function(_, value)
+									local db = GetToolsDB(); if not db then return end
+									db.enableArenaPointer = value and 1 or 0
+									local toolsModule = SarychUI.modules and SarychUI.modules
+									if toolsModule and SarychUI.modules.arena.ApplyArenaPointer then
+										SarychUI.modules.arena:ApplyArenaPointer()
 									end
 									RefreshArenaOptions()
 								end,
 							},
 						},
 					},
+					frameAppearance = Panel("ui.text_72c0780f", -1, {
+						frameType = {
+							type = "select", name = "ui.arena.choose_style", order = 1, width = "full",
+							values = {
+								classic = "|cffffd700" .. SarychUI:T("ui.action_bars.blizzard_interface") .. "|r",
+								gladius = "Gladius",
+							},
+							get = function()
+								local db = GetDB()
+								return db and db.frameType or "classic"
+							end,
+							set = function(_, value)
+								local db = GetDB()
+								if not db or (value ~= "classic" and value ~= "gladius") then return end
+								if db.frameType == value then return end
+								if db.showDragFrame == 1 then
+									if HeaderLocked() then return end
+									ToggleMove()
+								end
+								module:GetStyleSettings(value)
+								module:GetEnemyAbilitySettings(value)
+								module:GetDRSettings(value)
+								local previous = db.frameType or "classic"
+								db.frameType = value
+								RefreshArenaOptions()
+								SarychUI:ShowReloadPopup(SarychUI:T("ui.options_486b12a88c"), function()
+									db.frameType = previous
+									RefreshArenaOptions()
+								end)
+							end,
+						},
+					}),
 				},
 			},
-			
-			-- Arena settings
 			appearance = {
 				type = "group",
 				name = "ui.settings_985b5e0f",
 				order = 2,
-				suiArenaSettingsSplit = true,
+				childGroups = "tree",
+				suiTwoPane = true, suiTitleAccent = true, suiShowEnabledState = true,
+				suiListSort = "order",
 				disabled = function()
 					local db = GetDB()
 					return not (db and db.enabled)
 				end,
 				args = {
-					arenaPreview = {
-						type = "description",
-						name = "",
-						order = 0,
-						width = "full",
-						suiPreview = "ArenaPreview",
-					},
 					procTrinketsBlock = {
 						type = "group",
 						name = "",
@@ -773,7 +1364,7 @@ function module:GetOptions()
 								disabled = function()
 									local db = GetDB()
 									local style = db and StyleSettings()
-									return style and style.castBarPos == "LEFT"
+									return style and style.castEnabled ~= false and style.castBarPos == "LEFT"
 								end,
 								values = LeftContentValues,
 								get = function()
@@ -785,7 +1376,8 @@ function module:GetOptions()
 								end,
 								set = function(_, value)
 									local db = GetDB(); if not db then return end
-									local wasLeftDR = module:IsDRShown() and DRSide() == "LEFT"
+									if value == "diminishings" and not DRExtensionEnabled() then return end
+									local wasLeftDR = module:DRSlotSelected() and DRSide() == "LEFT"
 									local style = StyleSettings()
 									local wasRightProc = db.frameType == "gladius"
 										and module:GetGladiusRightContent() == "procTrinkets"
@@ -796,7 +1388,7 @@ function module:GetOptions()
 										if wasRightProc then style.rightContent = "none" end
 									end
 									if value == "diminishings" and DRExtensionEnabled() then
-										local wasRight = module:IsDRShown() and DRSide() == "RIGHT"
+										local wasRight = module:DRSlotSelected() and DRSide() == "RIGHT"
 										SetDRDisplay("show")
 										SetDRSide("LEFT")
 										if wasRight then StyleSettings().rightContent = "none" end
@@ -814,9 +1406,7 @@ function module:GetOptions()
 							rightPrimary = {
 								type = "select", name = "ui.1_fa8032e1",
 								order = 1.765, width = "full",
-								values = { none = SarychUI:T("ui.options_ad938f88fe"), racial = SarychUI:T("ui.text_c08220b0"),
-									procTrinkets = SarychUI:T("ui.options_8811f150aa"),
-									__order = { "none", "racial", "procTrinkets" } },
+								values = PrimaryContentValues,
 								get = function()
 									local db = GetDB()
 									return db and db.frameType == "gladius"
@@ -828,6 +1418,7 @@ function module:GetOptions()
 									local wasRightProc = db.frameType == "gladius"
 										and module:GetGladiusRightContent() == "procTrinkets"
 										or db.frameType == "classic" and module:GetClassicRightContent() == "procTrinkets"
+									if not PrimaryContentValues()[value] then return end
 									style.rightPrimary = (value == "racial" or value == "procTrinkets") and value or "none"
 									if style.rightPrimary == "procTrinkets" then
 										db.procTrinkets = db.procTrinkets or {}
@@ -861,7 +1452,8 @@ function module:GetOptions()
 								set = function(_, value)
 									local db = GetDB(); if not db then return end
 									local style = StyleSettings()
-									local wasRightDR = module:IsDRShown() and DRSide() == "RIGHT"
+									if not RightContentValues()[value] then return end
+									local wasRightDR = module:DRSlotSelected() and DRSide() == "RIGHT"
 									style.rightContent = (value == "enemyAbilities" or value == "procTrinkets") and value or "none"
 									if value == "diminishings" and DRExtensionEnabled() then
 										SetDRDisplay("show")
@@ -929,6 +1521,23 @@ function module:GetOptions()
 						order = 3,
 						inline = true,
 						args = {
+							colorTrinket = {
+								type="toggle", name="ui.arena.bars.trinket", desc="ui.arena.bars.trinketHint",
+								order=1.1, width="full",
+								hidden=function() local db=GetDB() return not db or db.frameType~="gladius" end,
+								disabled=function() local db=GetDB() return not (db and db.Trinkets and db.Trinkets.enabled) end,
+								get=function() return StyleSettings().colorTrinket==true end,
+								set=function(_,v)
+									local db = GetDB()
+									if not db or GladiusOnly() then return end
+									db.Trinkets = db.Trinkets or {}
+									if v or StyleSettings().colorTrinket then db.Trinkets.desaturateOnCooldown=false end
+									StyleSettings().colorTrinket=v
+									RefreshArenaOptions()
+									module:UpdateTrinketCooldownColors()
+									NotifyArenaPreview()
+								end,
+							},
 							trinketEnabled = {
 								type = "toggle",
 								name = "ui.text_4a86d52f",
@@ -951,34 +1560,7 @@ function module:GetOptions()
 									if m and m.Trinkets then m.Trinkets:RefreshIcons() end
 									NotifyArenaPreview("trinketEnabled", value and true or false)
 									RefreshArenaOptions()
-								end,
-							},
-							racialEnabled = {
-								type = "toggle",
-								name = "ui.text_c08220b0",
-								desc = "ui.text_46295980",
-								order = 2,
-								width = "full",
-								hidden = function()
-									local db = GetDB()
-									return true
-								end,
-								get = function()
-									local db = GetDB()
-									return db and db.Trinkets and db.Trinkets.racialEnabled or false
-								end,
-								set = function(_, value)
-									local db = GetDB()
-									if not db then return end
-									db.Trinkets = db.Trinkets or {}
-									db.Trinkets.racialEnabled = value and true or false
-									local m = SarychUI.modules[moduleName]
-									if m and m.ApplySettings then
-										m:ApplySettings()
-									end
-									if m and m.Trinkets then m.Trinkets:RefreshIcons() end
-									NotifyArenaPreview("racialEnabled", value and true or false)
-									RefreshArenaOptions()
+									if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
 								end,
 							},
 							trinketLayout = {
@@ -1058,12 +1640,15 @@ function module:GetOptions()
 								order = 4, width = "full",
 								get = function()
 									local db = GetDB()
+									if not GladiusOnly() and StyleSettings().colorTrinket then return false end
 									return db and db.Trinkets and db.Trinkets.desaturateOnCooldown == true
 								end,
 								set = function(_, value)
 									local db = GetDB(); if not db then return end
 									db.Trinkets = db.Trinkets or {}
 									db.Trinkets.desaturateOnCooldown = value and true or false
+									if value and not GladiusOnly() then StyleSettings().colorTrinket=false end
+									RefreshArenaOptions()
 									if module.UpdateTrinketCooldownColors then module:UpdateTrinketCooldownColors() end
 									NotifyArenaPreview()
 									local preview = SarychUI.PartyAbilitiesPreview
@@ -1075,223 +1660,23 @@ function module:GetOptions()
 				},
 			},
 
-			extra = {
-				type = "group",
-				name = L and (L["Extra"] or SarychUI:T("ui.extra_d51dd676")) or SarychUI:T("ui.extra_d51dd676"),
-				order = 99,
-				disabled = function()
-					local db = GetDB()
-					return not (db and db.enabled)
-				end,
-				args = {
-					arenaExtraPreview = {
-						type = "description",
-						name = "",
-						order = 0,
-						width = "full",
-						suiPreview = "ArenaNumbersPreview",
-					},
-					arenaNumbers = {
-						type = "toggle",
-						name = "ui.text_2d6755b7",
-						desc = "ui.arena1_5_7d808d75",
-						order = 1,
-						width = "full",
-						suiPreviewKey = "arenaNumbers",
-						get = function()
-							local db = GetDB()
-							return db and (db.arenaNumbers == 1 or db.arenaNumbers == true)
-						end,
-						set = function(_, value)
-							local db = GetDB(); if not db then return end
-							db.arenaNumbers = value and 1 or 0
-							local m = SarychUI.modules[moduleName]
-							if m and m.UpdateArenaNameplates then m:UpdateArenaNameplates() end
-							NotifyArenaPreview("arenaNumbers", value and 1 or 0)
-							RefreshArenaOptions()
-						end,
-					},
-					arenaNumbersNameplates = {
-						type = "toggle",
-						name = "ui.text_64c22039",
-						desc = "ui.arena1_5_090f985d",
-						order = 2,
-						width = "full",
-						suiPreviewKey = "arenaNumbersNameplates",
-						disabled = function()
-							local db = GetDB()
-							return not (db and (db.arenaNumbers == 1 or db.arenaNumbers == true))
-						end,
-						get = function()
-							local db = GetDB()
-							return db and (db.arenaNumbersNameplates == nil
-								or db.arenaNumbersNameplates == 1 or db.arenaNumbersNameplates == true)
-						end,
-						set = function(_, value)
-							local db = GetDB(); if not db then return end
-							db.arenaNumbersNameplates = value and 1 or 0
-							local m = SarychUI.modules[moduleName]
-							if m and m.UpdateArenaNameplates then m:UpdateArenaNameplates() end
-							NotifyArenaPreview("arenaNumbersNameplates", value and 1 or 0)
-						end,
-					},
-					arenaNumbersArenaFrames = {
-						type = "toggle",
-						name = "ui.text_339d1836",
-						desc = "ui.text_fc7f8c42",
-						order = 3,
-						width = "full",
-						suiPreviewKey = "arenaNumbersArenaFrames",
-						disabled = function()
-							local db = GetDB()
-							return not (db and (db.arenaNumbers == 1 or db.arenaNumbers == true))
-						end,
-						get = function()
-							local db = GetDB()
-							return db and (db.arenaNumbersArenaFrames == nil
-								or db.arenaNumbersArenaFrames == 1 or db.arenaNumbersArenaFrames == true)
-						end,
-						set = function(_, value)
-							local db = GetDB(); if not db then return end
-							db.arenaNumbersArenaFrames = value and 1 or 0
-							local m = SarychUI.modules[moduleName]
-							if m and m.UpdateArenaNameplates then m:UpdateArenaNameplates() end
-							NotifyArenaPreview("arenaNumbersArenaFrames", value and 1 or 0)
-						end,
-					},
-					retabBox = {
-						type = "group",
-						name = "ui.tab_retargeting_0985137c",
-						desc = "ui.added_by_request_hannahmckay_c26de524",
-						order = 3,
-						inline = true,
-						args = {
-							retab = {
-								type = "toggle",
-								name = "ui.enable_a54eaf37",
-								desc = "ui.arena.tab_binding_description",
-								order = 1,
-								width = "full",
-								get = function()
-									local db = GetDB()
-									return db and (db.retab == 1 or db.retab == true)
-								end,
-								set = function(_, value)
-									local db = GetDB(); if not db then return end
-									db.retab = value and 1 or 0
-									local m = SarychUI.modules[moduleName]
-									if m and m.UpdateRetab then
-										m:UpdateRetab()
-									end
-								end,
-							},
-						},
-					},
-					hideGroupRaidBox = {
-						type = "group",
-						name = "ui.hide_party_raid_text_cfcf6ed3",
-						order = 2,
-						inline = true,
-						args = {
-							groupTitlesPreview = {
-								type = "description",
-								name = "",
-								order = 0,
-								width = "full",
-								suiPreview = "ArenaGroupTitlesPreview",
-							},
-							hideGroupRaidText = {
-								type = "toggle",
-								name = "ui.enable_a54eaf37",
-								desc = "ui.on_arena_hides_the_party_and_raid_labels_above_u_c1060b99",
-								order = 1,
-								width = "full",
-								suiPreviewKey = "hideGroupRaidText",
-								get = function()
-									local db = GetDB()
-									return db and (db.hideGroupRaidText == 1 or db.hideGroupRaidText == true)
-								end,
-								set = function(_, value)
-									local db = GetDB(); if not db then return end
-									db.hideGroupRaidText = value and 1 or 0
-									local arenaModule = SarychUI.modules and SarychUI.modules.arena
-									if arenaModule and arenaModule.UpdateGroupTitles then
-										arenaModule:UpdateGroupTitles()
-									end
-									NotifyArenaPreview("hideGroupRaidText", value and 1 or 0)
-								end,
-							},
-						},
-					},
-					pvpScoreboardBox = {
-						type = "group",
-						name = "ui.class_colored_names_in_the_pvp_scoreboard_a8d2a85c",
-						order = 5,
-						inline = true,
-						disabled = function()
-							local db = GetToolsDB()
-							return not (db and db.enabled == true)
-						end,
-						args = {
-							enablePvpScoreboardClassNames = {
-								type = "toggle",
-								name = "ui.enable_a54eaf37",
-								desc = "ui.colors_player_names_by_class_on_the_battleground_7bf9a828",
-								order = 1,
-								width = "full",
-								get = function()
-									local db = GetToolsDB()
-									return db and (db.enablePvpScoreboardClassNames == 1 or db.enablePvpScoreboardClassNames == true)
-								end,
-								set = function(_, value)
-									local db = GetToolsDB(); if not db then return end
-									db.enablePvpScoreboardClassNames = value and 1 or 0
-									local toolsModule = SarychUI.modules and SarychUI.modules
-									if toolsModule and SarychUI.modules.arena.ApplyPvpScoreboardClassNames then
-										SarychUI.modules.arena:ApplyPvpScoreboardClassNames()
-									end
-								end,
-							},
-						},
-					},
-					arenaPointsBox = {
-						type = "group",
-						name = "ui.tinterface_pvpframe_pvp_arenapoints_icon_15_4_15_0a51d461",
-						order = 6,
-						inline = true,
-						disabled = function()
-							local db = GetToolsDB()
-							return not (db and db.enabled == true)
-						end,
-						args = {
-							enableArenaPointer = {
-								type = "toggle",
-								name = "ui.enable_a54eaf37",
-								desc = "ui.next_to_your_team_rating_on_the_pvp_tab_shows_ho_5a06b2d9",
-								order = 1,
-								width = "full",
-								suiHelpIcon = true,
-								get = function()
-									local db = GetToolsDB()
-									return db and (db.enableArenaPointer == 1 or db.enableArenaPointer == true)
-								end,
-								set = function(_, value)
-									local db = GetToolsDB(); if not db then return end
-									db.enableArenaPointer = value and 1 or 0
-									local toolsModule = SarychUI.modules and SarychUI.modules
-									if toolsModule and SarychUI.modules.arena.ApplyArenaPointer then
-										SarychUI.modules.arena:ApplyArenaPointer()
-									end
-									RefreshArenaOptions()
-								end,
-							},
-						},
-					},
-				},
-			},
 		},
 	}
-	local extraArgs = options.args.extra.args
+	-- The module adapter adds its switch at the far right. Extras run right to left.
+	options.suiTabBarExtras = {
+		{
+			type="execute", name="ui.plates_auras.reset_all", disabled=HeaderLocked, func=ConfirmArenaReset,
+			suiButtonStyle={fitTextWidth=true, paddingX=8, compact=true},
+		},
+		{
+			type="execute", name="ui.arena.move", disabled=HeaderLocked, func=ToggleMove,
+			desc="ui.show_a_green_frame_to_drag_the_arena_container_340acd5f",
+			suiButtonStyle={fitTextWidth=true, paddingX=10, compact=true, borderGlow=true,
+				borderGlowColor={0.2,1,0.35,0.4}, leadingPlus={color={0.2,1,0.35,0.95}}},
+		},
+		TestAction(5), TestAction(3), TestAction(2),
+	}
+	local extraArgs = options.args.general.args
 	extraArgs.arenaNumbers.name = SarychUI:T("ui.enable_a54eaf37")
 	extraArgs.arenaNumbersNameplates.name = SarychUI:T("ui.options_f0b3349772")
 	extraArgs.arenaNumbersArenaFrames.name = SarychUI:T("ui.options_3bcbea5a03")
@@ -1333,18 +1718,11 @@ function module:GetOptions()
 		option.desc = SarychUI:T("ui.enable_a54eaf37")
 		option.suiHelpIcon = nil
 	end
-	options.args.enemyAbilities = {
-		type = "group", name = "ui.text_b0df4811", order = 4,
-		hidden = function()
-			return not EnemyAbilitiesSelected()
-		end,
+	local appearance = options.args.appearance.args
+	appearance.enemyAbilities = {
+		type = "group", name = "ui.text_b0df4811", order = 8,
 		args = {
-			activeStyle = { type = "description", order = 0, width = "full",
-				name = function()
-					local db = GetDB()
-					return SarychUI:T("ui.options_c5768690ce")
-						.. ((db and db.frameType == "gladius") and "Gladius" or SarychUI:T("ui.options_03ced8ccad")) .. "|r"
-				end },
+			enabled = FeatureSwitch("enemyAbilities", EnemySettings),
 			display = {
 				type = "select", name = function() return L["PA_Content"] end, order = 2,
 				values = { all = SarychUI:T("ui.options_deb9e5d902"), cooldown = L["PA_CooldownAbilities"],
@@ -1361,7 +1739,6 @@ function module:GetOptions()
 					RefreshArenaOptions()
 				end,
 			},
-			anchorMode = { type = "description", name = "ui.text_626eb562", order = 2.5 },
 			controls = { type = "group", inline = true, name = "", order = 3, suiTwoCol = true,
 				args = {
 					x = EnemyRange("x", "PA_OffsetX", -150, 150, 3),
@@ -1430,45 +1807,32 @@ function module:GetOptions()
 				end },
 		},
 	}
-	options.args.diminishings = {
-		type = "group", name = "ui.text_8cb12044", order = 4.5,
-		hidden = function()
-			local db = GetDB()
-			return not db or not module:IsDRShown()
-		end,
+	local enemy = appearance.enemyAbilities.args
+	appearance.enemyAbilities.args = {
+		enabled=enemy.enabled,
+		display=Panel("ui.display_205c4b9e",1,{
+			display=enemy.display, cooldownEdge=enemy.cooldownEdge,
+			desaturateOnCooldown=enemy.desaturateOnCooldown, spells=enemy.spells,
+		}),
+		controls=Panel("ui.text_626eb562",2,enemy.controls.args),
+	}
+	appearance.diminishings = {
+		type = "group", name = "ui.text_8cb12044", order = 9,
 		args = {
-			activeStyle = { type = "description", order = 0, width = "full",
-				name = function()
-					local db = GetDB()
-					return SarychUI:T("ui.options_0caf7d4078")
-						.. ((db and db.frameType == "gladius") and "Gladius" or SarychUI:T("ui.options_03ced8ccad")) .. "|r"
-				end },
-			layout = { type = "group", name = "ui.position_a70a9ff4", order = 1, inline = true,
-				suiTwoCol = true, args = {
+			enabled = FeatureSwitch("diminishings", DRSettings),
+			layout = Panel("ui.position_a70a9ff4", 1, {
 				x = DRRange("x", SarychUI:T("ui.options_a3d6a6c502"), -200, 200, 1, 3, -2),
 				y = DRRange("y", SarychUI:T("ui.options_322c955d5f"), -100, 100, 1, 4, 0),
 				size = DRRange("size", SarychUI:T("ui.icon_size_040a2fda"), 12, 128, 1, 5, 24),
 				spacing = DRRange("spacing", SarychUI:T("ui.spacing_between_icons_a9f8eb20"), 0, 20, 1, 6, 3),
-			} },
+			}),
 		},
 	}
-	options.args.diminishings.args.layout.args.size.hidden = function()
+	appearance.diminishings.args.layout.args.size.hidden = function()
 		local db = GetDB(); return db and db.frameType == "gladius"
 	end
-    options.args.general.args.outlandArt = {
-        type = "description", name = "", order = 999, width = "full",
-        image = "Interface\\LFGFrame\\UI-LFG-BACKGROUND-Outland.blp",
-        imageWidth = 256, imageHeight = 128, imageAlign = "RIGHT",
-        suiFadedImage = true,
-        suiImageCorner = "BOTTOMRIGHT",
-    }
-    -- Reload must remain reachable after the master switch hides the body.
-	local floating = SarychUI.modules.floating_text
-	if floating and floating.GetArenaAnnouncementOptions then
-		options.args.extra.args.arenaStartBox = floating:GetArenaAnnouncementOptions(999)
-	end
 	-- The shared preview stays above the navigation, as on the frame-aura page.
-	local extra = options.args.extra
+	local extra = options.args.general
 	extra.childGroups = "tree"
 	extra.suiTwoPane, extra.suiTitleAccent, extra.suiShowEnabledState = true, true, true
 	extra.suiListSort = "order"
@@ -1542,7 +1906,7 @@ function module:GetOptions()
 	}
 	ExtraSection("pvpScoreboardBox", "enablePvpScoreboardClassNames", 6)
 	ExtraSection("arenaPointsBox", "enableArenaPointer", 7)
-	ExtraSection("arenaStartBox", "hideArenaStartAnnouncement", 8)
+	extra.args.arenaStartBox = ArenaStartOptions()
     extra.args.arenaTeamCountText = {
         type = "group", name = "ui.arena.hide_team_counts", order = 7.5,
         suiBorderless = true,
@@ -1566,5 +1930,6 @@ function module:GetOptions()
         },
     }
 
+	ArrangeAppearance(options.args.appearance)
 	return options
 end

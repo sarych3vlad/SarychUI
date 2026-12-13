@@ -8,7 +8,7 @@ function SUI:IsBlizzardImprovementsEnabled()
 end
 
 local features = {
-    "BlizzMove", "EasyItemDestroy", "BadgeStackBuyer", "EscToOk",
+    "BlizzMove", "EasyDisenchant", "EasyItemDestroy", "BadgeStackBuyer", "EscToOk",
     "ShowFlightTimes", "TranslitAliases", "ClearChatSlash",
 }
 
@@ -30,7 +30,7 @@ end
 function extension:GetOptions()
     local args = SarychUI.modules.blizzard_improvements:GetBlizzardImprovementOptions()
     args.glyphIconsBox = nil
-    for order, key in ipairs({ "blizzMoveBox", "cameraDistanceBox", "quickActionsBox", "interfaceBox",
+    for order, key in ipairs({ "blizzMoveBox", "cameraDistanceBox", "disenchantBox", "quickActionsBox", "interfaceBox",
         "travelBox", "chatExtraBox" }) do
         args[key].order = order
         args[key].suiTwoCol = true

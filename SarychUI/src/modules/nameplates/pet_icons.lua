@@ -119,6 +119,8 @@ local function RestoreCastMask(root, state)
         module:LayoutLegionPetCast(legion.cast,legion.health,legion.visual)
     end
     SarychUI.ClassicNameplateArt:RestoreMask(state)
+    -- The level/elite options may have changed while the cast mask owned the art.
+    if module.ApplyClassicDetails then module:ApplyClassicDetails(root) end
 end
 
 local function ApplyCastMask(root, state)
