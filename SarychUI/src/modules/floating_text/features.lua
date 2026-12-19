@@ -164,12 +164,67 @@ S.errorFilterFrames = {
     sys = nil, -- SysMsgInfoFrame
 }
 
+-- FrameXML sets scrollTime to zero, writes the native height, anchors the
+-- line, then shows it. Resolve the size once at that first anchor. Only
+-- Blizzard's own critical pulse writes further heights during the animation.
+local function ScaleCriticalHeight(line, height)
+    local scale = line._suiCritScale
+    if not scale or line.scrollTime == 0 or not line.isCrit then return end
+    line._suiCritScale = nil
+    line:SetTextHeight(height * scale)
+    line._suiCritScale = scale
+end
+
+-- Only pass the signed amount here. Healer names and mitigation details
+-- can contain punctuation of their own.
+function module:FormatIncomingAmount(amount, separator)
+    if #amount < 5 then return amount end
+    local grouped = SarychUI.Frameworks.FormatThousands(amount)
+    if separator == 1 then grouped = grouped:gsub(",", ".") end
+    return grouped
+end
+
+local function PrepareIncomingLine(line, db, text, first)
+    line._suiCritScale = nil
+    local key
+    if first == "<" then
+        if not db.healLessScaleEnabled or (db.healShiftLess ~= 1 and db.healShiftLess ~= true)
+            or db.healHideLess == 1 or db.healHideLess == true then return end
+        key = "healLessScale"
+    elseif first == "+" or first == "-" then
+        key = first == "+" and "healPlusScale" or "healMinusScale"
+        local grouping = db.incomingGrouping == true
+        if not db[key .. "Enabled"] and not grouping then return end
+        -- Exclude resource gains such as "+50 Mana" and already grouped lines.
+        local amount, suffix = text:match("^([+-]%d+)(.*)$")
+        if not amount or (suffix ~= "" and not suffix:match("^ [%[(]")) then return end
+        if grouping and #amount >= 5 then
+            line:SetText(module:FormatIncomingAmount(amount, db.incomingSeparator) .. suffix)
+        end
+        if not db[key .. "Enabled"] then return end
+    else
+        return
+    end
+    local scale = SarychUI.FloatingText:Scale(db, key)
+    if scale == 1 then return end
+    if line.isCrit then
+        line:SetTextHeight(COMBAT_TEXT_CRIT_MINHEIGHT * scale)
+        if not line._suiCritHooked then
+            hooksecurefunc(line, "SetTextHeight", ScaleCriticalHeight)
+            line._suiCritHooked = true
+        end
+        line._suiCritScale = scale
+    else
+        line:SetTextHeight(COMBAT_TEXT_HEIGHT * scale)
+    end
+end
+
 function SarychUI.modules.floating_text:ApplyCombatTextAdjust()
     if self.RefreshCombatEventPositions then self:RefreshCombatEventPositions() end
     local db = FloatingTextDB()
     if not db or not db.enabled then
         -- Disable if module is disabled
-        if S.combatTextHooked then
+        if S.combatTextFrame then
             SarychUI.modules.floating_text:DisableCombatTextAdjust()
         end
         return
@@ -182,7 +237,7 @@ function SarychUI.modules.floating_text:ApplyCombatTextAdjust()
         end
     else
         -- Disable if enabled
-        if S.combatTextHooked then
+        if S.combatTextFrame then
             SarychUI.modules.floating_text:DisableCombatTextAdjust()
         end
     end
@@ -192,7 +247,7 @@ function SarychUI.modules.floating_text:EnableCombatTextAdjust()
     local db = FloatingTextDB()
     if not db or not db.enabled then return end
 
-    if S.combatTextHooked then return end -- Already enabled
+    if S.combatTextHooked or S.combatTextFrame then return end -- Active or awaiting Blizzard_CombatText
 
     -- Ensure Blizzard floating combat text CVars are enabled so text cannot disappear due to client settings
     pcall(function()
@@ -220,58 +275,33 @@ function SarychUI.modules.floating_text:EnableCombatTextAdjust()
                 region._SarychUICombatTextHooked = true
                 hooksecurefunc(region, "SetPoint", function(s, a, b, c, d, e)
 
-                    -- ПРОВЕРЯЕМ, ВКЛЮЧЕН ЛИ МОДУЛЬ
+                    if S.combatTextFlag then return end
                     local hookDb = FloatingTextDB()
-                    if not hookDb or not hookDb.enabled then return end
-                    if hookDb.enableHealCombatTextAdjust ~= 1 then return end
-
-                    -- Prevent infinite loop
-                    if S.combatTextFlag then
-                        S.combatTextFlag = false
+                    if not hookDb or not hookDb.enabled or hookDb.enableHealCombatTextAdjust ~= 1 then
+                        s._suiCritScale = nil
                         return
                     end
-
-                    local text = s.GetText and s:GetText()
-                    if text then
-
-                        S.combatTextFlag = true
-                        local first = text:sub(1, 1)
-
-                        if first == '+' then
-                            -- Shift "+" lines (incoming heal)
-                            if hookDb.healShiftPlus == 1 then
-                                local plusX, plusY = SarychUI.FloatingText:Position(hookDb, "plus")
-                                s:SetPoint(a, b, c, d + plusX, e + plusY)
-                            else
-                                S.combatTextFlag = false
-                            end
-                        elseif first == '-' then
-                            -- Shift "-" lines (incoming damage)
-                            if hookDb.healShiftMinus == 1 then
-                                local minusX, minusY = SarychUI.FloatingText:Position(hookDb, "minus")
-                                s:SetPoint(a, b, c, d + minusX, e + minusY)
-                            else
-                                S.combatTextFlag = false
-                            end
-                        elseif first == '<' then
-                            -- Handle "<" lines (procs / reactive text)
-                            if hookDb.healHideLess == 1 then
-                                -- Hide lines starting with "<"
-                                s:SetText("")
-                                S.combatTextFlag = false
-                            elseif hookDb.healShiftLess == 1 then
-                                -- Shift "<" lines
-                                local lessX = hookDb.healLessX or -250
-                                local lessY = hookDb.healLessY or -30
-                                s:SetPoint(a, b, c, d + lessX, e + lessY)
-                            else
-                                S.combatTextFlag = false
-                            end
-                        else
-                            S.combatTextFlag = false
+                    local text = s:GetText()
+                    if not text then return end
+                    local first = text:sub(1, 1)
+                    if s.scrollTime == 0 then PrepareIncomingLine(s, hookDb, text, first) end
+                    local x, y
+                    if first == '+' and hookDb.healShiftPlus == 1 then
+                        x, y = SarychUI.FloatingText:Position(hookDb, "plus")
+                    elseif first == '-' and hookDb.healShiftMinus == 1 then
+                        x, y = SarychUI.FloatingText:Position(hookDb, "minus")
+                    elseif first == '<' then
+                        if hookDb.healHideLess == 1 or hookDb.healHideLess == true then
+                            s:SetText("")
+                        elseif hookDb.healShiftLess == 1 or hookDb.healShiftLess == true then
+                            x, y = hookDb.healLessX or -250, hookDb.healLessY or -30
                         end
                     end
-
+                    if x then
+                        S.combatTextFlag = true
+                        s:SetPoint(a, b, c, d + x, e + y)
+                        S.combatTextFlag = false
+                    end
                 end)
             end
         end
@@ -287,8 +317,6 @@ function SarychUI.modules.floating_text:EnableCombatTextAdjust()
 end
 
 function SarychUI.modules.floating_text:DisableCombatTextAdjust()
-    if not S.combatTextHooked then return end
-
     -- Unregister events
     if S.combatTextFrame then
         S.combatTextFrame:UnregisterAllEvents()

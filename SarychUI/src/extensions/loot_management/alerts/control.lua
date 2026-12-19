@@ -24,12 +24,14 @@ function owner:Applypretty_lootalert(forceOff)
     pretty_lootalertEnabled = enable and true or false
     local running = false
     if LootAlertFrame then
-        local events = {"CHAT_MSG_LOOT", "CHAT_MSG_SYSTEM", "CHAT_MSG_MONEY", "UPDATE_BATTLEFIELD_STATUS", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED"}
+        local events = {"CHAT_MSG_LOOT", "UI_INFO_MESSAGE", "CHAT_MSG_SYSTEM", "CHAT_MSG_MONEY", "UPDATE_BATTLEFIELD_STATUS", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED"}
         for _, event in ipairs(events) do
             if enable then LootAlertFrame:RegisterEvent(event) else LootAlertFrame:UnregisterEvent(event) end
         end
         if not enable then
+            if LootAlertFrame.SetPreview then LootAlertFrame:SetPreview(false) end
             if LootAlertFrame.alertQueue then wipe(LootAlertFrame.alertQueue) end
+            if LootAlertFrame.ClearReceipts then LootAlertFrame:ClearReceipts() end
             for _, button in pairs(LootAlertFrame.alertButton or {}) do button:Hide() end
         end
         running = enable
@@ -43,6 +45,18 @@ function owner:Getpretty_lootalertOptions()
 		type = "group",
 		name = "pretty_lootalert",
 		order = 6,
+		suiHeaderAction = {
+			type = "execute", name = "",
+			disabled = function() return not owner:Ispretty_lootalertRunning() end,
+			suiTestActive = function()
+				return LootAlertFrame and LootAlertFrame:IsPreviewActive() or false
+			end,
+			func = function()
+				if owner:Ispretty_lootalertRunning() then
+					LootAlertFrame:SetPreview(not LootAlertFrame:IsPreviewActive())
+				end
+			end,
+		},
 		args = {
 			enabled = {
 				type = "toggle",
@@ -84,8 +98,8 @@ function owner:Getpretty_lootalertOptions()
 				name = "Смещение Y при касте",
 				desc = "Дополнительный отступ по вертикали (пиксели), пока открыта полоса каста. Положительные значения сдвигают тосты выше, отрицательные - ниже.",
 				order = 3,
-				min = -300,
-				max = 300,
+				min = -2000,
+				max = 2000,
 				step = 1,
 				width = "full",
 				disabled = function()
@@ -112,8 +126,8 @@ function owner:Getpretty_lootalertOptions()
 				name = "ui.loot.castbar_offset_x",
 				desc = "ui.loot.castbar_offset_x_desc",
 				order = 4,
-				min = -300,
-				max = 300,
+				min = -2000,
+				max = 2000,
 				step = 1,
 				width = "full",
 				disabled = function()

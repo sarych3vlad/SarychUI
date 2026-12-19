@@ -69,6 +69,19 @@ local function SanitizePattern(pattern)
 	return sanitize_cache[pattern];
 end
 
+-- Personal receipt formats have one item and optionally one quantity.
+-- Match the whole line and honor the physical order of localized %2$s / %1$d.
+function private.ItemMessagePattern(template)
+	if not template or template == "" then return end
+	local pattern = "^" .. SanitizePattern((template:gsub("%.", "%%."))) .. "$"
+	local countFirst = template:match("%%[%d%$]*([sd])") == "d"
+	return function(message)
+		local first, second = message:match(pattern)
+		if countFirst then return second, first end
+		return first, second
+	end
+end
+
 local capture_cache = {};
 local function GetCaptures(pat)
 	-- returns the indexes of a given regex pattern

@@ -48,12 +48,15 @@ local function CreateVisual(parent,create,withGCD)
     f.iconHost:SetFrameLevel(f:GetFrameLevel()+4);f.iconHost:EnableMouse(false)
     f.icon=Texture(f.iconHost,"ARTWORK");f.icon:SetAllPoints(f.iconHost)
     f.icon:SetTexture(ICON);f.icon:SetTexCoord(.07,.93,.07,.93)
+    f.iconTimer=f.iconHost:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+    f.iconTimer:SetPoint("CENTER",f.iconHost,"CENTER",0,1)
     f.iconBorder=Texture(f.iconHost,"OVERLAY")
     f.iconBorder:SetTexture("Interface\\Buttons\\UI-Quickslot2")
     Rect(f.iconBorder,f.iconHost,"CENTER","CENTER",0,-27/36,27*66/36,27*66/36)
     f.withGCD=withGCD;f.create=create
     return f
 end
+local iconTimerOptions={context="castbar"}
 local function Paint(f,progress,remaining,duration)
     progress=math.max(.001,math.min(1,progress))
     local width=f:GetWidth()
@@ -63,6 +66,9 @@ local function Paint(f,progress,remaining,duration)
     local tenths=math.floor(remaining*10+.5)
     if tenths~=f.tenths then
         f.tenths=tenths;f.timer:SetFormattedText(" %.1f / %.1f ",tenths/10,duration)
+        if f.showIconTimer then
+            SUI.modules.cc:UpdateTimerText(f.iconTimer,remaining,duration,f.iconHost,false,iconTimerOptions)
+        end
     end
     if f.iconProgress then SUI.TextureCooldown.SetProgress(f.iconHost,f.icon,1-progress) end
 end
@@ -130,6 +136,9 @@ local function Configure(f,cfg,dragonflight)
     if not f.iconProgress then SUI.TextureCooldown.Clear(f.iconHost) end
     local gcd=cfg.gcd or {}
     local cc=SUI.modules.cc
+    f.showIconTimer=f.iconProgress and On(cfg,"showPlayerIconTimer") and cc and cc.UpdateTimerText ~= nil
+    if not f.showIconTimer then f.iconTimer:Hide() end
+    f.tenths=nil
     local gcdEnabled=gcd.enabled
     if cc and cc.IsGCDBarEnabled then gcdEnabled=cc:IsGCDBarEnabled() end
     local showGCD=f.withGCD and gcdEnabled

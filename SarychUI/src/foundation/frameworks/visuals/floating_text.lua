@@ -12,6 +12,11 @@ function Text:Position(db, lane)
     return 0, 0
 end
 
+function Text:Scale(db, key)
+    if db[key .. "Enabled"] ~= true then return 1 end
+    return math.max(0.5, math.min(1.5, tonumber(db[key]) or 1))
+end
+
 function Text:Font()
     if CombatTextFont and CombatTextFont.GetFont then
         local path, size, flags = CombatTextFont:GetFont()
@@ -49,19 +54,28 @@ local function LayoutRow(row, size)
     row.text:SetPoint("LEFT", row, "LEFT", prefixWidth + size + 4, 0)
 end
 
-function Text:Configure(lane, x, y)
+local function SetRowFont(row, lane, alternate)
+    local size = alternate and lane.alternateSize or lane.fontSize
+    row.alternate, row.fontSize = alternate, size
+    row.text:SetFont(lane.fontPath, size, lane.fontFlags)
+    row.prefix:SetFont(lane.fontPath, size, lane.fontFlags)
+end
+
+function Text:Configure(lane, x, y, scale, alternateScale)
     if lane.x ~= x or lane.y ~= y then
         lane:ClearAllPoints()
         lane:SetPoint("CENTER", UIParent, "CENTER", x, y)
         lane.x, lane.y = x, y
     end
     local path, size, flags = self:Font()
-    if lane.fontPath ~= path or lane.fontSize ~= size or lane.fontFlags ~= flags then
+    local alternateSize = alternateScale and size * alternateScale
+    size = size * (scale or 1)
+    if lane.fontPath ~= path or lane.fontSize ~= size or lane.fontFlags ~= flags or lane.alternateSize ~= alternateSize then
         lane.fontPath, lane.fontSize, lane.fontFlags = path, size, flags
+        lane.alternateSize = alternateSize
         for _, row in ipairs(lane.rows) do
-            row.text:SetFont(path, size, flags)
-            row.prefix:SetFont(path, size, flags)
-            LayoutRow(row, size)
+            SetRowFont(row, lane, row.alternate)
+            LayoutRow(row, row.fontSize)
         end
     end
 end
@@ -75,7 +89,6 @@ local function CreateRow(lane)
     for _, label in ipairs({ row.text, row.prefix }) do
         label:SetWordWrap(false)
         label:SetJustifyH("LEFT")
-        label:SetFont(Text:Font())
         label:SetShadowColor(0, 0, 0, 1)
         label:SetShadowOffset(1, -1)
     end
@@ -94,7 +107,7 @@ local function CreateRow(lane)
     return row
 end
 
-function Text:Add(lane, message, icon, prefix, r, g, b)
+function Text:Add(lane, message, icon, prefix, r, g, b, alternate)
     lane.nextRow = lane.nextRow % MAX_ROWS + 1
     local row = lane.rows[lane.nextRow]
     if not row then
@@ -103,11 +116,14 @@ function Text:Add(lane, message, icon, prefix, r, g, b)
     end
     row.animation:Stop()
     row:Hide()
+    if not lane.fontPath then lane.fontPath, lane.fontSize, lane.fontFlags = self:Font() end
+    if not row.fontSize or row.alternate ~= alternate then SetRowFont(row, lane, alternate) end
     local now, y, top = GetTime(), 0, nil
-    local spacing = (lane.fontSize or FONT_SIZE) + 3
+    local spacing = row.fontSize + 3
     for _, other in ipairs(lane.rows) do
         if other ~= row and other:IsShown() and now - other.started < DURATION then
             local currentY = other.startY + TRAVEL * math.max(0, now - other.started) / DURATION
+            spacing = math.max(spacing, other.fontSize + 3)
             y = math.min(y, currentY - spacing)
             top = math.max(top or currentY, currentY)
         end
@@ -125,7 +141,7 @@ function Text:Add(lane, message, icon, prefix, r, g, b)
     row.prefix:SetTextColor(r, g, b)
     if prefix and prefix ~= "" then row.prefix:Show() else row.prefix:Hide() end
     row.icon:SetTexture(icon)
-    LayoutRow(row, lane.fontSize or FONT_SIZE)
+    LayoutRow(row, row.fontSize)
     row:SetAlpha(1)
     lane:Show()
     row:Show()

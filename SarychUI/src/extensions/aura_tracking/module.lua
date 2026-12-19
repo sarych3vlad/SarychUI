@@ -4,19 +4,6 @@ local extension = SUI:RegisterExtension("aura_tracking", {})
 local TITLE = "ui.cc.location.auraTracking"
 local CONTROL_ICON = "Interface\\Icons\\Ability_Rogue_KidneyShot"
 local TAB_ICON = "|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates:20:20:0:0:256:128:0:38:45:81|t "
-local TIMER_COLOR = {1, 1, 1, 1}
-
--- Aura timers retain their own font/format and share the cooldown warning color.
-function extension:GetTimerColor(remaining, baseColor)
-    local color = baseColor or TIMER_COLOR
-    local cc = SUI.modules and SUI.modules.cc
-    local settings = SUI.db and SUI.db.profile and SUI.db.profile.modules and SUI.db.profile.modules.cc
-    if cc and cc.GetTimerColor and (not settings or settings.enabled ~= false) then
-        return cc:GetTimerColor(remaining, color)
-    end
-    return color
-end
-
 local function IconLabel(name, spellID, fallback)
     local texture = GetSpellInfo and select(3, GetSpellInfo(spellID)) or nil
     return "|T" .. (texture or fallback) .. ":24:24:0:0|t " .. name
@@ -61,8 +48,7 @@ local function LossOfControlOptions(source)
     Add("positionY", args.position.args.positionY, 5, args.position.disabled)
     Add("scale", args.position.args.scale, 6, args.position.disabled)
     Add("nameFontSize", args.textSizes.args.nameFontSize, 7, args.textSizes.disabled)
-    Add("timerFontSize", args.textSizes.args.timerFontSize, 8, args.textSizes.disabled)
-    controls.timerFontSize.suiRowBreakAfter = true
+    controls.nameFontSize.suiRowBreakAfter = true
     Add("unlock", args.position.args.unlock, 9, args.position.disabled)
     Add("reset", args.position.args.reset, 10, args.position.disabled)
     controls.unlock.suiWidthRatio = 2

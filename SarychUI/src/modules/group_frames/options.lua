@@ -109,6 +109,15 @@ local function AutoFlagOption(key, name, order)
     }
 end
 
+local function HideBuffScale()
+    return not DB() or not DB().onlyMyTimedBuffs
+end
+
+local function SetBuffScale(_, value)
+    DB().myTimedBuffScale = value
+    module:RefreshBuffSizes()
+end
+
 function module:GetOptions()
     local root = {
         type = "group", name = "ui.text_a45747bf", childGroups = "tab",
@@ -166,7 +175,15 @@ function module:GetOptions()
                             type = "select", name = "ui.text_3c93accc", order = 7,
                             values = { NONE = SarychUI:T("ui.options_8d81f9a069"), DESC = SarychUI:T("ui.options_aa6b22c2d4"), ASC = SarychUI:T("ui.options_fa1881309a"), HIDE = SarychUI:T("ui.common.hide"), MINIMAL_TOP = SarychUI:T("ui.group_frames.minimal_player_top") },
                             get = function() return DB() and DB().sortOrder or "NONE" end,
-                            set = function(_, value) local db = DB(); if db then db.sortOrder = value; module:ApplySort() end end,
+                            set = function(_, value)
+                                local db = DB()
+                                if not db then return end
+                                db.sortOrder = value
+                                module:ApplySort()
+                                local tracker = SarychUI.extensions and SarychUI.extensions.party_abilities
+                                if tracker and tracker.RequestRender then tracker:RequestRender() end
+                                SarychUI:NotifySarychUIOptionsChange()
+                            end,
                         },
                     } },
                     presets = { type = "group", name = "ui.text_d9c756b1", order = 5, args = PresetControls() },
@@ -333,6 +350,28 @@ function module:GetOptions()
                         end,
                         func = function() SarychUI.modules.auras:OpenConsolidationExceptions("groupDispelExceptions") end,
                     },
+                    onlyMyTimedBuffs = {
+                        type = "toggle", name = "ui.group_frames.only_my_timed_buffs", order = 17.2, suiFullRow = true,
+                        get = function() return DB() and DB().onlyMyTimedBuffs == true end,
+                        set = function(_, value)
+                            DB().onlyMyTimedBuffs = value == true
+                            module:RefreshCompactAuras()
+                        end,
+                    },
+                    myTimedBuffScale = {
+                        type = "range", name = SarychUI:T("ui.icon_scale_f9e60300") .. " (%)", order = 17.3,
+                        min = 50, max = 200, step = 5, hidden = HideBuffScale,
+                        get = function() return DB().myTimedBuffScale or 100 end,
+                        set = SetBuffScale,
+                    },
+                    resetMyTimedBuffScale = {
+                        type = "execute", name = "ui.options_469631cb16", order = 17.4,
+                        suiTrailingFit = true, hidden = HideBuffScale,
+                        func = function()
+                            SetBuffScale(nil, 100)
+                            SarychUI:NotifySarychUIOptionsChange()
+                        end,
+                    },
                     healthText = Place(frameOpts.healthText, 18, true),
                     frameHeight = Place(frameOpts.frameHeight, 19),
                     frameWidth = Place(frameOpts.frameWidth, 20),
@@ -453,6 +492,8 @@ function module:GetOptions()
                 core._twoPaneDetailScroll = core._twoPaneDetailScroll or {}
                 core._twoPaneDetailScroll[pathKey] = 0
                 core._addonListTabState = core._addonListTabState or {}
+                local abilities = SarychUI.extensions and SarychUI.extensions.party_abilities
+                if abilities then abilities.spellAudience = "allies" end
                 core._addonListTabState.party_abilities = "spells"
                 core:SelectSection("sui:extensions")
                 core:Refresh()
@@ -481,8 +522,20 @@ function module:GetOptions()
         return CUF_CVar and not CUF_CVar:GetCVarBool("useCompactPartyFrames")
     end
     local main = root.args.settings.args.mainBlock.args
+    main.showPartyTargets = {
+        type = "toggle", name = "ui.group_frames.show_targets", order = 1.1, width = "full",
+        hidden = ClassicParty, disabled = function() return InCombatLockdown() end,
+        get = function() return DB().showPartyTargets == true end,
+        set = function(_, value)
+            DB().showPartyTargets = value == true
+            module:RefreshPartyTargets()
+            local tracker = SarychUI.extensions and SarychUI.extensions.party_abilities
+            if tracker and tracker.RefreshGroupFrames then tracker:RefreshGroupFrames() end
+        end,
+    }
     for _, key in ipairs({"displayPowerBar", "displayAggroHighlight", "displayMainTankAndAssist",
-        "displayBorder", "displayNonBossDebuffs", "displayOnlyDispellableDebuffs", "dispelExceptions",
+        "displayBorder", "displayNonBossDebuffs", "displayOnlyDispellableDebuffs", "dispelExceptions", "onlyMyTimedBuffs",
+        "myTimedBuffScale", "resetMyTimedBuffScale",
         "healthText", "frameHeight", "frameWidth", "nameFontSizeEnabled", "nameFontSize", "resetSizes",
         "horizontalGroups", "customSort", "keepGroupsTogether"}) do
         local option = main[key]
@@ -493,8 +546,8 @@ function module:GetOptions()
     main.sortBy.hidden = function()
         return not ClassicParty() and GetRaidProfileOption(ActiveProfile(), "keepGroupsTogether")
     end
-    for _, option in pairs(main) do
-        if option.set then
+    for key, option in pairs(main) do
+        if option.set and key ~= "myTimedBuffScale" then
             local set = option.set
             option.set = function(...)
                 set(...)

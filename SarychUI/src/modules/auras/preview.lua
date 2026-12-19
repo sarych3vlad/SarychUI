@@ -149,51 +149,40 @@ local function MakeAuraIcon(parent, size, iconPath, opts)
 	f._selfAura = opts.selfAura and true or false
 
 	local dark = UseStyleTextures()
-	local crop = dark and SarychUI_InterfaceStyle:GetCropIcons()
 	local icon = f:CreateTexture(nil, "BACKGROUND")
-	if crop then
-		SarychUI.Frameworks.ApplyButtonIconCrop(icon, f, 1)
+	if dark then
+		SarychUI.Frameworks.ApplyButtonIconCrop(icon, f, SarychUI_InterfaceStyle:ButtonCrop(f))
 	else
 		icon:SetAllPoints()
 		icon:SetTexCoord(0, 1, 0, 1)
 	end
 	icon:SetTexture(iconPath)
 
-	if opts.debuffColor then
+	if dark or opts.debuffColor then
 		local border = f:CreateTexture(nil, "OVERLAY")
 		local c = opts.debuffColor
 		if dark then
 			local style = SarychUI_InterfaceStyle
-			border:SetTexture(style:GetDebuffOriginalColor()
-				and style.textures.debuffOriginal or style.textures.normal)
+			style:FitMatte(f, icon)
+			border:SetTexture(style.normalTexture)
 			border:SetTexCoord(0, 1, 0, 1)
 			border:SetAllPoints(f)
+			if c and style:GetDebuffOriginalColor() then
+				local _, _, _, a = style.GetColor()
+				border:SetVertexColor(c[1], c[2], c[3], a)
+			else
+				border:SetVertexColor(style:GetButtonBorderColor())
+			end
 		else
 			border:SetTexture("Interface\\Buttons\\UI-Debuff-Overlays")
 			border:SetTexCoord(0.296875, 0.5703125, 0, 0.515625)
 			border:SetPoint("TOPLEFT", -1, 1)
 			border:SetPoint("BOTTOMRIGHT", 1, -1)
-		end
-		local style = SarychUI_InterfaceStyle
-		if style and style.enabled then
-			if style:GetDebuffOriginalColor() then
-				local _, _, _, a = style.GetColor()
-				border:SetVertexColor(c[1], c[2], c[3], a)
-			else
-				border:SetVertexColor(style:GetBorderColor())
-			end
-		else
 			border:SetVertexColor(c[1], c[2], c[3])
 		end
 		f.border = border
-	elseif dark then
-		local border = f:CreateTexture(nil, "OVERLAY")
-		border:SetTexture(SarychUI_InterfaceStyle.textures.normal)
-		border:SetTexCoord(0, 1, 0, 1)
-		border:SetAllPoints(f)
-		local style = SarychUI_InterfaceStyle
-		border:SetVertexColor(style:GetBorderColor())
-		f.border = border
+	else
+		f.border = nil
 	end
 
 	if opts.stealable then
@@ -207,6 +196,10 @@ local function MakeAuraIcon(parent, size, iconPath, opts)
 
 	function f:ApplySize(newSize)
 		self:SetSize(newSize, newSize)
+		if dark then
+			SarychUI.Frameworks.ApplyButtonIconCrop(icon, self, SarychUI_InterfaceStyle:ButtonCrop(self))
+			SarychUI_InterfaceStyle:FitMatte(self, icon)
+		end
 		if self.stealable then
 			self.stealable:SetSize(newSize + 3, newSize + 3)
 		end
@@ -441,30 +434,21 @@ function Preview:Create(parent)
 	wrap:SetScale(FRAME_SCALE)
 	wrap:SetPoint("TOP", stage, "TOP", 0, -2)
 
-	local target = SarychUI.UnitFramePreview:Create(wrap, "target", { label = "ui.target_1d6ae787" })
-	target:SetPoint("TOPLEFT", wrap, "TOPLEFT", 0, 0)
-	AttachAuras(target, false)
-
-	local tot = SarychUI.UnitFramePreview:Create(wrap, "targettarget", { label = "ui.options_aceb0a24a3" })
-	tot:SetPoint("BOTTOMRIGHT", target, "BOTTOMRIGHT", -35, -10)
-	tot:SetFrameLevel((target:GetFrameLevel() or 1) + 6)
-
-	local totAuras = MakeToTDebuffs(tot)
-	totAuras:SetPoint("TOPLEFT", tot, "TOPRIGHT", 4, -10)
-
-	local focus = SarychUI.UnitFramePreview:Create(wrap, "focus", { label = "ui.focus_1913a1d2" })
-	focus:SetPoint("TOPRIGHT", wrap, "TOPRIGHT", 0, 0)
-	AttachAuras(focus, false)
-
-	host._target = target
-	host._focus = focus
-	host._totAuras = totAuras
-	host._tot = tot
+	local function Pair(unit, label, childUnit, childLabel)
+		local main = SarychUI.UnitFramePreview:Create(wrap, unit, { label = label })
+		AttachAuras(main, false)
+		local child = SarychUI.UnitFramePreview:Create(wrap, childUnit, { label = childLabel })
+		child:SetFrameLevel((main:GetFrameLevel() or 1) + 6)
+		local icons = MakeToTDebuffs(child)
+		icons:SetPoint("TOPLEFT", child, "TOPRIGHT", 4, -10)
+		return main, child, icons
+	end
+	local target, tot, totAuras = Pair("target", "ui.target_1d6ae787", "targettarget", "ui.unit_frames.target_target")
+	local focus, fot, fotAuras = Pair("focus", "ui.focus_1913a1d2", "focustarget", "ui.unit_frames.focus_target")
+	host._target, host._tot, host._totAuras = target, tot, totAuras
+	host._focus, host._fot, host._fotAuras = focus, fot, fotAuras
 
 	local function Layout()
-		SarychUI.UnitFramePreview:Refresh(target)
-		SarychUI.UnitFramePreview:Refresh(focus)
-		SarychUI.UnitFramePreview:Refresh(tot)
 		local hideFocus = LiveFlag("hideFocusAuras", true)
 		local hideTarget = LiveFlag("hideTargetAuras", false)
 		local hideToT = LiveFlag("hideTargetOfTargetAuras", true)
@@ -472,41 +456,53 @@ function Preview:Create(parent)
 		local growUp = LiveFlag("frameAurasGrowUp", false)
 		local startY = tonumber(Live("frameAurasGrowUpY", -17)) or -17
 
-		if hideToT then
-			totAuras:Hide()
-		else
-			totAuras:Show()
-		end
-
-		-- ToT frame stays shown; Blizzard uses that for TOT_AURA_ROW_WIDTH on the first rows.
-		LayoutUnitAuras(target, tot:IsShown() and not growUp)
-		if hideTarget then
-			SetUnitAurasShown(target, false)
-		else
-			SetUnitAurasShown(target, true)
-			SetStealableVisible(target, showDispel)
-		end
-
-		LayoutUnitAuras(focus, false)
-		if hideFocus then
-			SetUnitAurasShown(focus, false)
-		else
-			SetUnitAurasShown(focus, true)
-			SetStealableVisible(focus, showDispel)
-		end
-
-		-- Fit the whole sample, including the ToT frame, inside the fixed preview.
-		-- Use a conservative row envelope: a row cannot exceed the largest icon
-		-- plus the doubled spacing used for the player's own auras.
 		local small, large = AuraPreviewSizes()
-		local rows = math.max(hideTarget and 0 or target.auraRows or 0,
-			hideFocus and 0 or focus.auraRows or 0)
-		local auraHeight = rows * (math.max(small, large) + 2 * AURA_OFFSET_Y)
-		local topPad = growUp and rows > 0 and math.max(0, startY + auraHeight) or 0
-		local bottom = FRAME_H + 10 -- ToT extends below its parent by ten units.
-		if not growUp and rows > 0 then bottom = math.max(bottom, FRAME_H - AURA_START_Y + auraHeight) end
+		local topPad, bottom = 0, 0
+		local function Measure(main, child, icons, live, secondary, hidden)
+			SarychUI.UnitFramePreview:Refresh(main)
+			SarychUI.UnitFramePreview:Refresh(child)
+			if hideToT then icons:Hide() else icons:Show() end
+			LayoutUnitAuras(main, child:IsShown() and not growUp)
+			SetUnitAurasShown(main, not hidden)
+			if not hidden then SetStealableVisible(main, showDispel) end
+
+			-- Read the applied anchor even when the unit is absent. Its offsets
+			-- already include the native base and are expressed in child units.
+			local x, y = -35, -10
+			local parentScale, childScale = 1, 1
+			if live and secondary then
+				local point, relative, other, dx, dy = secondary:GetPoint(1)
+				if point == "BOTTOMRIGHT" and relative == live and other == "BOTTOMRIGHT" then
+					x, y = dx or 0, dy or 0
+				end
+				local uiScale = UIParent:GetEffectiveScale()
+				parentScale = live:GetEffectiveScale() / uiScale
+				childScale = secondary:GetEffectiveScale() / uiScale
+			end
+			main:SetScale(parentScale)
+			child:SetScale(childScale)
+			child:ClearAllPoints()
+			child:SetPoint("BOTTOMRIGHT", main, "BOTTOMRIGHT", x, y)
+
+			-- Measure both frames in wrap coordinates before fitting the row.
+			local w, h = main:GetWidth() * parentScale, main:GetHeight() * parentScale
+			local right, base = w + x * childScale, h - y * childScale
+			local left = math.min(0, right - child:GetWidth() * childScale)
+			local extra = hideToT and 0 or (4 + icons:GetWidth()) * childScale
+			topPad = math.max(topPad, child:GetHeight() * childScale - base)
+			bottom = math.max(bottom, h, base)
+			local rows = not hidden and main.auraRows or 0
+			if rows > 0 then
+				local auraHeight = rows * (math.max(small, large) + 2 * AURA_OFFSET_Y)
+				if growUp then topPad = math.max(topPad, (startY + auraHeight) * parentScale)
+				else bottom = math.max(bottom, h + (auraHeight - AURA_START_Y) * parentScale) end
+			end
+			return math.max(w, right + extra) - left, -left, parentScale
+		end
+		local tw, tx, ts = Measure(target, tot, totAuras, TargetFrame, TargetFrameToT, hideTarget)
+		local fw, fx, fs = Measure(focus, fot, fotAuras, FocusFrame, FocusFrameToT, hideFocus)
 		local height = topPad + bottom
-		wrap:SetHeight(height)
+		wrap:SetSize(tw + FRAME_GAP + fw, height)
 		local width = host:GetWidth()
 		if not width or width <= 0 then width = parent:GetWidth() end
 		if not width or width <= 0 then width = wrap:GetWidth() * FRAME_SCALE + 12 end
@@ -514,8 +510,8 @@ function Preview:Create(parent)
 			math.max(1, host:GetHeight() - 16) / height))
 		target:ClearAllPoints()
 		focus:ClearAllPoints()
-		target:SetPoint("TOPLEFT", wrap, "TOPLEFT", 0, -topPad)
-		focus:SetPoint("TOPRIGHT", wrap, "TOPRIGHT", 0, -topPad)
+		target:SetPoint("TOPLEFT", wrap, "TOPLEFT", tx / ts, -topPad / ts)
+		focus:SetPoint("TOPLEFT", wrap, "TOPLEFT", (tw + FRAME_GAP + fx) / fs, -topPad / fs)
 	end
 
 	host.Refresh = Layout

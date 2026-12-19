@@ -47,7 +47,7 @@ local function Paint(point,now)
     Rest(point)
     local cc = SarychUI.modules.cc
     if cc and cc.UpdateTimerText and not point.ready and point.finish then
-        cc:UpdateTimerText(point.timer,point.finish-now,point.duration,point,false)
+        cc:UpdateTimerText(point.timer,point.finish-now,point.duration,point.cooldown,false)
     else point.timer:Hide() end
     local running = false
     if not point.ready and point.finish and now < point.finish then

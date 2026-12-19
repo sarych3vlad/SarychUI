@@ -18,6 +18,49 @@ SarychUI.MinimapButtonDefaultAngles = {
 	LibDBIcon10_WeakAuras = 60,
 }
 
+-- Only adjust new copies, never the wire baseline or existing personal settings.
+-- Check the incoming opt-in, not ClientMode (which describes the outgoing profile).
+function SarychUI:FilterProfileCapabilities(profile)
+    local modules, addons = profile.modules, profile.addons
+    local provider, api = self.NameplateProvider, self.NativeAPI
+    local plates = modules.plates_auras
+    local extended = plates and plates.useAwesomeWotlk == true and provider
+        and provider.IsAvailable and provider:IsAvailable()
+    local root = type(_G.Sarych) == "table" and _G.Sarych or {}
+    local function bundled(path)
+        if not (api and api.GetFunction) then return false end
+        local fn, source = api:GetFunction(path)
+        return source == "Sarych API" and type(fn) == "function"
+    end
+    if not extended then
+        if plates then plates.useAwesomeWotlk = false end
+        if addons.autolos then addons.autolos.enabled = false end
+    end
+    local outlines = api and api.UnitOutlines
+    if modules.unit_outlines and not (extended and outlines and outlines.HasExtensions and outlines:HasExtensions()) then
+        modules.unit_outlines.enabled = false
+    end
+    local anchor = root.EditMode and root.EditMode.PlayerFrame
+    if modules.auras and not (extended and anchor and anchor.available and bundled("Auras.SetConsolidationRules")) then
+        modules.auras.consolidateForeignBuffs = false
+    end
+    local plate = modules.player_resources and modules.player_resources.plate
+    local resources = root.PersonalResource
+    if plate and plate.nativeAnchor ~= nil and not (extended and resources and resources.IsReady
+        and resources.IsReady() and resources.SetEnabled and resources.GetPosition) then
+        plate.nativeAnchor = 0
+    end
+    local media = _G.SarychNativeStyle
+    if modules.interface_style and not (extended and media and media.apiVersion == 1 and media.ready) then
+        modules.interface_style.barTexturesEnabled = false
+        modules.interface_style.systemFontEnabled = false
+    end
+    local flash = api and api.IsAvailable and api:IsAvailable("FlashWindow")
+    if addons.FlashWindow and not flash then addons.FlashWindow.enabled = false end
+    if modules.cc and not (extended and flash and bundled("FlashWindowCS2")) then modules.cc.inviteSoundCS2 = 0 end
+    return profile
+end
+
 function SarychUI:SeedStandardProfile(profile)
 	for k in pairs(profile) do profile[k] = nil end
 	-- Startup/reset policy is independent of the immutable export baseline.
@@ -30,59 +73,25 @@ function SarychUI:InstallStandardDefaults()
 	SarychUIDB = SarychUIDB or {}
 	SarychUIDB.profiles = SarychUIDB.profiles or {}
 	local function preserve(profile)
-		if type(profile) == "table" and not profile._suiBaselineVersion then
-			Data.Fill(profile, old)
-			profile._suiBaselineVersion = self.ProfileBaselineVersion
-		end
-	end
+        if type(profile) ~= "table" then return end
+        if not profile._suiBaselineVersion then
+            Data.Fill(profile, old)
+        elseif profile._suiBaselineVersion == 1 then
+            -- Restore previously inherited values before registering new AceDB defaults.
+            Data.Fill(profile, self.ProfileV1Inherited)
+        else
+            return
+        end
+        profile._suiBaselineVersion = self.ProfileBaselineVersion
+    end
 	preserve(SarychUIDB.profile)
 	for _, profile in pairs(SarychUIDB.profiles) do preserve(profile) end
 	self.defaults.profile = Data.Project(old, self.ProfileBaseline)
-	-- Current distance policy is separate from baseline 1 used by old exports.
-	self.defaults.profile.addons.autolos.profiles.classic.anchorToName = old.addons.autolos.profiles.classic.anchorToName
 
-
-	local recommended = Data.Copy(self.ProfileBaseline)
-	-- Seed settings added after the immutable export baseline was recorded.
-	Data.Fill(recommended, self.defaults.profile)
-	recommended.addons.autolos.profiles.classic.anchorToName = self.defaults.profile.addons.autolos.profiles.classic.anchorToName
-	-- Update preset policy without changing baseline 1 used by saved exports.
-	local icons = recommended.modules.minimap.addonButtons.icons
-	for buttonID, angle in pairs(self.MinimapButtonDefaultAngles) do
-		local settings = icons[buttonID] or { managed = true, shown = true, radius = 82, scale = 1 }
-		settings.angle = angle
-		icons[buttonID] = settings
-	end
-	local plateUnits = recommended._linkedAddonProfiles.ElvUI_NamePlates.nameplates.units
-	plateUnits.FRIENDLY_PLAYER.castbar.iconPosition = "LEFT"
-	plateUnits.FRIENDLY_NPC.castbar.iconPosition = "LEFT"
-    for key, value in pairs(self.NameplateComboArtDefaults) do
-        plateUnits.TARGET.comboPoints[key] = value
-    end
-	-- Current policy for both plate styles; baseline 1 remains immutable for exports.
-	for _, profile in ipairs({ self.defaults.profile, recommended }) do
-        -- Current Classic policy must override the immutable export baseline,
-        -- and is inherited by CleanSlate / first-run seeding below.
-        local indicators = profile.modules.health_indicators
-        local current = old.modules.health_indicators
-        indicators.scale = current.scale
-        indicators.classicScaleEnabled = current.classicScaleEnabled
-        indicators.comboPoints = Data.Copy(current.comboPoints)
-
-		-- PRD geometry is current product policy, not the historical export
-		-- baseline. Otherwise module resets read the old 180 / 7 / 6 / 2 values.
-		profile.modules.player_resources.totems = nil -- Retired standalone panel.
-		local resourcePlate = profile.modules.player_resources.plate
-		for _, key in ipairs({ "width", "healthHeight", "powerHeight", "gap",
-			"nativeX", "nativeY", "nativeTopInset", "nativeBottomInset",
-			"nativeRuneAnchor", "nativeRuneY", "nativeRuneSpacing", "nativeRuneScale",
-			"comboAnchor", "comboY", "comboSpacing", "comboScale" }) do
-			resourcePlate[key] = old.modules.player_resources.plate[key]
-		end
-		for _, style in ipairs({ "classic", "elvui" }) do
-			profile.modules.plates_auras.profiles[style].display.cooldownEnabled = true
-		end
-	end
+    local recommended = Data.Copy(self.ProfileBaseline)
+    Data.Fill(recommended, self.defaults.profile)
+    recommended.modules.chat.spamCustomList = Data.Copy(self.RecommendedChatFilters)
+    recommended.modules.chat.spamEnabledList = Data.Copy(self.RecommendedChatFilters)
 	local blank = Data.Copy(recommended)
 	for _, module in pairs(blank.modules) do module.enabled = false end
 	blank.modules.party_abilities.masterEnabled = false
@@ -93,18 +102,20 @@ function SarychUI:InstallStandardDefaults()
 	if blank.frameworks and blank.frameworks.unitframelayers then
 		blank.frameworks.unitframelayers.enabled = false
 	end
-	-- Preset content can evolve without altering the versioned wire baseline or
-	-- injecting server-specific phrases into every character's chat settings.
-	recommended.modules.chat.spamCustomList = Data.Copy(self.RecommendedChatFilters)
-	recommended.modules.chat.spamEnabledList = Data.Copy(self.RecommendedChatFilters)
-	recommended.modules.chat.spamFilterEnabled = 1
+    -- A blank UI must not change camera, bar visibility or chat filtering.
+    blank._clientSettings = nil
+    blank.modules.chat.spamCustomList = {}
+    blank.modules.chat.spamEnabledList = {}
+    blank.modules.chat.spamFilterEnabled = 0
+    blank.modules.plates_auras.useAwesomeWotlk = false
+    self:FilterProfileCapabilities(blank)
 	for _, profile in pairs({ recommended, blank }) do
 		profile._suiBaselineVersion = self.ProfileBaselineVersion
 	end
 	self.BuiltinProfiles = { Recommended = recommended, CleanSlate = blank }
 	self.BuiltinProfileMeta = {
-		Recommended = { revision = 9, displayName = "ui.profiles.recommended", golden = true },
-		CleanSlate = { revision = 8, displayName = "ui.profiles.clean_slate", golden = true },
+		Recommended = { revision = 10, displayName = "ui.profiles.recommended", golden = true },
+		CleanSlate = { revision = 9, displayName = "ui.profiles.clean_slate", golden = true },
 	}
 	local key = SarychUI_ResolveSavedProfileKey()
 	if type(SarychUIDB.profiles[key]) ~= "table" then

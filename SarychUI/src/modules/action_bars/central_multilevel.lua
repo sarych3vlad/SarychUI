@@ -13,7 +13,7 @@ local Framework = SarychUI.ActionBars
 function Framework:CreateCentralStyle(key, prefix)
 prefix = prefix or "SarychUI_Dragon"
 local STOCK_ART = { "MainMenuBarTexture0", "MainMenuBarTexture1", "MainMenuBarTexture2",
-    "MainMenuBarTexture3", "MainMenuBarLeftEndCap", "MainMenuBarRightEndCap",
+    "MainMenuBarTexture3",
     "MainMenuBarArtFrameTexture0", "MainMenuBarArtFrameTexture1",
     "MainMenuBarArtFrameTexture2", "MainMenuBarArtFrameTexture3",
     "MainMenuBarMaxLevelBar",
@@ -442,7 +442,6 @@ function style:Layout()
             Save(button)
             button:SetParent(self.petHolder)
             Place(button, "BOTTOMLEFT", self.petHolder, "BOTTOMLEFT", (i-1)*(30 + spacing), 0)
-            button:Show()
             self.petHolder:SetAttribute("addchild", button)
         end
     end
@@ -494,6 +493,14 @@ function style:PositionPlayerMicroMenu()
     return Framework:PositionAuxiliaryMicroMenu(module, self.auxiliaryLayout)
 end
 
+-- Free panels position the original end caps independently. Cosmetic refreshes
+-- (including Alt and experience updates) must leave their visibility intact.
+local function HideFixedGryphons()
+    if key == "free" then return end
+    if MainMenuBarLeftEndCap then MainMenuBarLeftEndCap:SetAlpha(0) end
+    if MainMenuBarRightEndCap then MainMenuBarRightEndCap:SetAlpha(0) end
+end
+
 function style:ApplyArt()
     if not self.active then return end
     -- Bag and micro buttons are children of this frame in FrameXML.  Keep it
@@ -503,6 +510,7 @@ function style:ApplyArt()
         MainMenuBarArtFrame:SetAlpha(1)
         MainMenuBarArtFrame:Show()
     end
+    HideFixedGryphons()
     for _, name in ipairs(STOCK_ART) do
         local region = _G[name]
         if region then region:SetAlpha(0) end
@@ -634,6 +642,8 @@ function style:Enable()
         local texture = _G[name]
         if texture then self.stanceArtTextures[name] = texture:GetTexture() end
     end
+    Save(MainMenuBarLeftEndCap)
+    Save(MainMenuBarRightEndCap)
     for _, name in ipairs(STOCK_ART) do Save(_G[name]) end
     for _, name in ipairs({ "MainMenuBarArtFrame", "MainMenuExpBar", "ReputationWatchBar",
         "ShapeshiftBarFrame",
@@ -655,8 +665,7 @@ function style:Enable()
     if MainMenuExpBar then MainMenuExpBar:SetAlpha(0) end
     if ReputationWatchBar then ReputationWatchBar:SetAlpha(0) end
     if MainMenuBarMaxLevelBar then MainMenuBarMaxLevelBar:SetAlpha(0) end
-    if MainMenuBarLeftEndCap then MainMenuBarLeftEndCap:SetAlpha(0) end
-    if MainMenuBarRightEndCap then MainMenuBarRightEndCap:SetAlpha(0) end
+    HideFixedGryphons()
 end
 
 function style:Disable()

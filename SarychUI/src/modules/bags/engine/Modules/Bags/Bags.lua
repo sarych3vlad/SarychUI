@@ -55,7 +55,6 @@ local SetItemButtonDesaturated = SetItemButtonDesaturated
 local SetItemButtonTexture = SetItemButtonTexture
 local SetItemButtonTextureVertexColor = SetItemButtonTextureVertexColor
 local ToggleFrame = ToggleFrame
-local UseContainerItem = UseContainerItem
 
 local BACKPACK_TOOLTIP = BACKPACK_TOOLTIP
 local BINDING_NAME_TOGGLEKEYRING = BINDING_NAME_TOGGLEKEYRING
@@ -1618,8 +1617,7 @@ function B:ClearEmptySlotVisuals(slot)
 	end
 
 	if slot.cooldown then
-		CooldownFrame_SetTimer(slot.cooldown, 0, 0, 0)
-		if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(slot.cooldown, 0, 0, 0, "items") end
+		SarychUI.CooldownSweep.Clear(slot.cooldown, "items")
 		slot.cooldown:Hide()
 	end
 
@@ -5492,8 +5490,7 @@ function B:UpdateKeySlot(slotID)
 	if texture then
 		B:PreferSarychUICooldown(slot.cooldown)
 		local start, duration, enable = GetContainerItemCooldown(bagID, slotID)
-		CooldownFrame_SetTimer(slot.cooldown, start, duration, enable)
-		if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(slot.cooldown, start, duration, enable, "items") end
+		SarychUI.CooldownSweep.Set(slot.cooldown, start, duration, enable, "items")
 		if duration > 0 and enable == 0 then
 			SetItemButtonTextureVertexColor(slot, 0.4, 0.4, 0.4)
 		else
@@ -5772,36 +5769,36 @@ function B:FormatMoney(amount)
 	return str
 end
 
-function B:GetGraysInfo()
-	if #self.SellFrame.Info.itemList > 0 then
-		twipe(self.SellFrame.Info.itemList)
+local function OnGraySold(link, value, count)
+	if B.SellFrame.Info.details then
+		E:Print(format("%s|cFF00DDDDx%d|r %s", link, count, B:FormatMoney(value)))
 	end
+	E.callbacks:Fire("VendorGreys_ItemSold", value)
+end
 
+function B:VendorGrays()
+	twipe(self.SellFrame.Info.itemList)
+	return SarychUI.GrayItems.Sell(OnGraySold)
+end
+
+-- Only a confirmed deletion needs a snapshot and the paced cursor workflow.
+function B:GetGraysInfo()
 	local itemList = self.SellFrame.Info.itemList
+	twipe(itemList)
 	local value = 0
-
-	for bag = 0, 4 do
+	for bag = 0, NUM_BAG_SLOTS do
 		for slot = 1, GetContainerNumSlots(bag) do
-			local itemID = GetContainerItemID(bag, slot)
-
-			if itemID then
-				local _, link, rarity, _, _, iType, _, _, _, _, itemPrice = GetItemInfo(itemID)
-
-				if (rarity and rarity == 0) and (iType and iType ~= "Quest") and (itemPrice and itemPrice > 0) then
-					local stackCount = select(2, GetContainerItemInfo(bag, slot)) or 1
-					itemPrice = itemPrice * stackCount
-
-					value = value + itemPrice
-					tinsert(itemList, {bag, slot, link, itemPrice, stackCount})
-				end
+			local link, price, count = SarychUI.GrayItems.Stack(bag, slot)
+			if link then
+				value = value + price
+				tinsert(itemList, {bag, slot, link, count})
 			end
 		end
 	end
-
 	return #itemList, value
 end
 
-function B:VendorGrays(delete)
+function B:DeleteGrays()
 	if self.SellFrame:IsShown() then return end
 
 	local itemCount = #self.SellFrame.Info.itemList
@@ -5809,12 +5806,10 @@ function B:VendorGrays(delete)
 
 	local info = self.SellFrame.Info
 
-	info.delete = delete or false
 	info.SellTimer = 0
 	info.ProgressMax = itemCount
 	info.ProgressTimer = (itemCount - 1) * info.SellInterval
 	info.UpdateTimer = 0
-	info.goldGained = 0
 	info.itemsSold = 0
 
 	self.SellFrame.statusbar:SetValue(0)
@@ -5825,15 +5820,18 @@ function B:VendorGrays(delete)
 end
 
 function B:VendorGrayCheck()
+	if B.SellFrame:IsShown() then return end
+	if MerchantFrame:IsShown() then
+		if MerchantFrame.selectedTab == 2 then return end
+		if B:VendorGrays() == 0 then E:Print(L["No gray items to sell."]) end
+		return
+	end
 	local itemCount, value = B:GetGraysInfo()
-
 	if itemCount == 0 then
 		E:Print(L["No gray items to delete."])
-	elseif not MerchantFrame:IsShown() then
+	else
 		E.PopupDialogs.DELETE_GRAYS.Money = value
 		E:StaticPopup_Show("DELETE_GRAYS")
-	else
-		B:VendorGrays()
 	end
 end
 
@@ -6800,56 +6798,23 @@ function B:MERCHANT_CLOSED()
 	B.SellFrame:Hide()
 end
 
-function B:ProgressQuickVendor()
-	local info = B.SellFrame.Info
-	local bag, slot, link, itemPrice, stackCount = unpack(info.itemList[1])
-
-	if info.delete then
-		itemPrice = 0
-		PickupContainerItem(bag, slot)
-		DeleteCursorItem()
-	else
-		UseContainerItem(bag, slot)
-
-		if link and info.details then
-			E:Print(format("%s|cFF00DDDDx%d|r %s", link, stackCount, B:FormatMoney(itemPrice)))
-		end
-
-		E.callbacks:Fire("VendorGreys_ItemSold", itemPrice)
-	end
-
-	tremove(info.itemList, 1)
-
-	return itemPrice, #info.itemList == 0
-end
-
-function B.VendorGreys_OnUpdate(self, elapsed)
+function B.DeleteGrays_OnUpdate(self, elapsed)
 	local info = self.Info
 	info.SellTimer = info.SellTimer - elapsed
 
 	if info.SellTimer <= 0 then
 		info.SellTimer = info.SellInterval
 
-		local goldGained, lastItem = B:ProgressQuickVendor()
-		info.goldGained = info.goldGained + goldGained
-
-		if lastItem then
-			self:Hide()
-
-			if info.goldGained > 0 then
-				if SarychUI and SarychUI.PrintGrayItemsSold then
-					SarychUI:PrintGrayItemsSold(info.goldGained)
-				else
-					E:Print(format(L["Vendored gray items for: %s"], B:FormatMoney(info.goldGained)))
-				end
-			end
-
-			return
-		else
-			info.itemsSold = info.itemsSold + 1
-
-			self.statusbar:SetValue(info.itemsSold)
+		if MerchantFrame:IsShown() or CursorHasItem() then self:Hide(); return end
+		local bag, slot, link, count = unpack(tremove(info.itemList, 1))
+		local current, _, quantity = SarychUI.GrayItems.Stack(bag, slot)
+		if current == link and quantity == count then
+			PickupContainerItem(bag, slot)
+			if CursorHasItem() then DeleteCursorItem() end
 		end
+		if #info.itemList == 0 then self:Hide(); return end
+		info.itemsSold = info.itemsSold + 1
+		self.statusbar:SetValue(info.itemsSold)
 	end
 
 	info.UpdateTimer = info.UpdateTimer + elapsed
@@ -6873,7 +6838,7 @@ function B:CreateSellFrame()
 	B.SellFrame.title = B.SellFrame:CreateFontString(nil, "OVERLAY")
 	B.SellFrame.title:FontTemplate(nil, 12, "OUTLINE")
 	B.SellFrame.title:Point("TOP", 0, -2)
-	B.SellFrame.title:SetText(L["Vendoring Grays"])
+	B.SellFrame.title:SetText(L["Deleting Grays"])
 
 	B.SellFrame.statusbar = CreateFrame("StatusBar", "ElvUIVendorGraysFrameStatusbar", B.SellFrame)
 	B.SellFrame.statusbar:Size(180, 16)
@@ -6893,7 +6858,7 @@ function B:CreateSellFrame()
 		itemList = {}
 	}
 
-	B.SellFrame:SetScript("OnUpdate", B.VendorGreys_OnUpdate)
+	B.SellFrame:SetScript("OnUpdate", B.DeleteGrays_OnUpdate)
 end
 
 function B:UpdateSellFrameSettings()

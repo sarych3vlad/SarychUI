@@ -268,7 +268,7 @@ local function RefreshButtonBorders()
     local style = SarychUI_InterfaceStyle
     local menu = SarychUI.modules.mainmenubar
     if style and style.enabled then
-        style:RefreshGloss()
+        style:RefreshIconStyle()
     elseif menu.ApplyButtonBorderAlpha then
         menu:ApplyButtonBorderAlpha()
     end
@@ -387,11 +387,13 @@ local function GetOptions()
 									if previous == value then return end
 
 									db.barStyle = value
+									if SarychUI.RebuildModuleOptions then SarychUI:RebuildModuleOptions(moduleName) end
 									RefreshStylePreviews()
 									NotifyOptionsChange()
 
 									local function revert()
 										db.barStyle = previous
+										if SarychUI.RebuildModuleOptions then SarychUI:RebuildModuleOptions(moduleName) end
 										RefreshStylePreviews()
 										NotifyOptionsChange()
 									end
@@ -479,8 +481,8 @@ local function GetOptions()
                             },
                             show_on_alt = {
                                 type = "toggle",
-                                name = L["Show_On_Alt"],
-                                desc = L["Show_On_Alt_Desc"],
+                                name = "Show_On_Alt",
+                                desc = "Show_On_Alt_Desc",
                                 order = 3,
                                 width = "full",
                                 suiHelpIcon = SarychUI.DOTA_ALT_HELP_ICON,
@@ -498,7 +500,7 @@ local function GetOptions()
                             show_with_target = {
                                 type = "toggle",
                                 name = L["Show_With_Target"],
-                                desc = L["Show_With_Target_Desc"],
+                                desc = "Show_With_Target_Desc",
                                 order = 4,
                                 width = "full",
                                 hidden = HideHotkeyVisibilityOptions,
@@ -515,7 +517,7 @@ local function GetOptions()
                             fade_after_combat = {
                                 type = "toggle",
                                 name = L["Fade_After_Combat"],
-                                desc = L["Fade_After_Combat_Desc"],
+                                desc = "Fade_After_Combat_Desc",
                                 order = 6,
                                 width = "full",
                                 hidden = function()
@@ -1204,8 +1206,8 @@ local function GetOptions()
                                         },
                                         show_page_numbers_on_alt = {
                                             type = "toggle",
-                                            name = L["Show_Page_Numbers_On_Alt"],
-                                            desc = L["Show_Page_Numbers_On_Alt_Desc"],
+                                            name = "Show_Page_Numbers_On_Alt",
+                                            desc = "Show_Page_Numbers_On_Alt_Desc",
                                             order = 2,
                                             width = "full",
                                             suiHelpIcon = SarychUI.DOTA_ALT_HELP_ICON,
@@ -1332,8 +1334,8 @@ local function GetOptions()
                                         },
                                         show_reputation_bar_on_alt = {
                                             type = "toggle",
-                                            name = L["Show_Reputation_Bar_On_Alt"],
-                                            desc = L["Show_Reputation_Bar_On_Alt_Desc"],
+                                            name = "Show_Reputation_Bar_On_Alt",
+                                            desc = "Show_Reputation_Bar_On_Alt_Desc",
                                             order = 2,
                                             width = "full",
                                             suiHelpIcon = SarychUI.DOTA_ALT_HELP_ICON,
@@ -1447,8 +1449,8 @@ local function GetOptions()
                                         },
                                         show_experience_bar_on_alt = {
                                             type = "toggle",
-                                            name = L["Show_Experience_Bar_On_Alt"],
-                                            desc = L["Show_Experience_Bar_On_Alt_Desc"],
+                                            name = "Show_Experience_Bar_On_Alt",
+                                            desc = "Show_Experience_Bar_On_Alt_Desc",
                                             order = 2,
                                             width = "full",
                                             suiHelpIcon = SarychUI.DOTA_ALT_HELP_ICON,
@@ -1653,8 +1655,8 @@ local function GetOptions()
                                         },
                                         show_side_panels_on_alt = {
                                             type = "toggle",
-                                            name = L["Show_Side_Panels_On_Alt"],
-                                            desc = L["Show_Side_Panels_On_Alt_Desc"],
+                                            name = "Show_Side_Panels_On_Alt",
+                                            desc = "Show_Side_Panels_On_Alt_Desc",
                                             order = 2,
                                             width = "full",
                                             suiHelpIcon = SarychUI.DOTA_ALT_HELP_ICON,
@@ -1715,10 +1717,13 @@ local function GetOptions()
         local enabled = page.args.enabled
         enabled.name = "ui.enable_a54eaf37"
         page.suiBodyDisabled = function() return not enabled.get() end
-        local set = enabled.set
-        enabled.set = function(info, value)
-            set(info, value)
-            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+        page.suiLiveBodyDisabled = true
+        if page.suiHideBodyWhenDisabled then
+            local set = enabled.set
+            enabled.set = function(info, value)
+                set(info, value)
+                if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+            end
         end
     end
 
@@ -1838,8 +1843,6 @@ local function GetOptions()
             RefreshStylePreviews()
             if SarychUI.ActionBarTransparencyPreview then SarychUI.ActionBarTransparencyPreview:RefreshAll() end
             NotifyOptionsChange()
-            -- Opacity and the input blocker require the same rebuild as extensions.
-            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
         end
         local function AddSectionSwitch(key, page)
             local enabled = {
@@ -1869,6 +1872,7 @@ local function GetOptions()
                 end
             end
             page.args.enabled = enabled
+            page.suiLiveBodyDisabled = true
             page.suiBodyDisabled = function() return not enabled.get() end
         end
         for key, page in pairs(appearance.args) do AddSectionSwitch(key, page) end

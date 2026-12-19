@@ -125,16 +125,13 @@ function module:_BuildAddonButtonIconOptionsImpl(ids)
 				GetIconSettings(db, buttonID).managed = isManaged
 				OnIconSettingChanged(buttonID, "managed", isManaged)
 				RefreshConfig()
-				if SarychUI.OptionsCore and SarychUI.OptionsCore.ScheduleSmartRefresh then
-					SarychUI.OptionsCore:ScheduleSmartRefresh(true)
-				end
 			end,
 		}
 		args[key] = {
 			type = "group",
 			name = displayName,
 			order = 20 + i,
-			suiBodyDisabled = function() return not managed.get() end,
+			suiLiveBodyDisabled = true, suiBodyDisabled = function() return not managed.get() end,
 			args = {
 				enabled = managed,
 				shown = {
@@ -754,11 +751,10 @@ function module:GetOptions()
 			if preview and preview.ClearLiveValue then preview:ClearLiveValue() end
 			NotifyMinimapPreview()
 			RefreshConfig()
-			if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
 		end
 		settings.args[key] = {
 			type = "group", name = title, order = order,
-			suiBodyDisabled = function() return not enabled.get() end,
+			suiLiveBodyDisabled = true, suiBodyDisabled = function() return not enabled.get() end,
 			args = { enabled = enabled, settings = body },
 		}
 	end

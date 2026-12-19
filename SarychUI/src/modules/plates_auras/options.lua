@@ -349,15 +349,23 @@ local function GetTypeNames()
 	return names
 end
 
+local function AvailableSpellTypes()
+	local names = GetTypeNames()
+	for group, types in pairs(SarychUI.PlatesAuraCategories) do
+		if not SarychUI.IsPlateAuraGroupEnabled(group) then
+			for _, kind in ipairs(types) do names[kind] = nil end
+		end
+	end
+	return names
+end
+
 -- Cache spell names and icons
 local SpellNames = {}
 local SpellIcons = {}
--- Opening the type editor does not change the spell's saved category.
-local SpellTypeEditing = {}
-
 -- Build spells configuration table (similar to BigDebuffs)
 -- This function rebuilds the structure dynamically
-local function BuildSpells(typeNames)
+local pendingSpell
+local function BuildSpells(typeNames, reroute)
 	local Spells = {}
 	local spellData = module:GetSpellData() or {}
 	
@@ -442,31 +450,6 @@ local function BuildSpells(typeNames)
 							OnDataSetting(spellID, "enabled", on)
 							if SarychUI.SyncOpenOptionsValues then SarychUI:SyncOpenOptionsValues() end
 						end,
-					},
-					type = {
-						type = "group",
-						inline = true,
-						name = L and (L["Spell Type"] or SarychUI:T("ui.spell_type_a8e05dbc")) or SarychUI:T("ui.spell_type_a8e05dbc"),
-						args = {
-							type = {
-								name = L and (L["Type"] or SarychUI:T("ui.type_d4a6795c")) or SarychUI:T("ui.type_d4a6795c"),
-								type = "select",
-								order = 1,
-								values = typeNames,
-								get = function()
-									local db = SarychUI.db.profile.modules[moduleName]
-									return (db.spells[spellID] and db.spells[spellID].type) or spell.type or "other"
-								end,
-								set = function(info, value)
-									local db = SarychUI.db.profile.modules[moduleName]
-									if not db.spells[spellID] then
-										db.spells[spellID] = {}
-									end
-									db.spells[spellID].type = value
-									OnDataSetting(spellID, "type", value)
-								end,
-							},
-						},
 					},
 					priority = {
 						type = "group",
@@ -786,7 +769,7 @@ local function BuildSpells(typeNames)
 						hidden = function()
 							local db = SarychUI.db.profile.modules[moduleName]
 							local currentType = (db.spells[spellID] and db.spells[spellID].type) or spell.type or "other"
-							return currentType ~= "other"
+							return SarychUI.PlateAuraDisplayType(currentType) ~= "other" and spell.duplicateType ~= "other"
 						end,
 						args = {
 							enabled = {
@@ -848,24 +831,80 @@ local function BuildSpells(typeNames)
 		}  -- End of Spells[spell.type].args[key]
 			local entry = Spells[spell.type].args[key]
 			local controls = entry.args
-			for key, toggleKey in pairs({ type="enabled", priority="customPriority", highlight="enabled", allowFromOthers="enabled" }) do
+			for key, toggleKey in pairs({ priority="customPriority", highlight="enabled", allowFromOthers="enabled" }) do
 				local group = controls[key]
 				group.suiHeaderToggleKey = toggleKey
 				group.suiHideEmptyPanel = true
 				if group.args[toggleKey] then group.args[toggleKey].name = "ui.enable_a54eaf37" end
 			end
-			controls.type.name = "ui.plates_auras.change_spell_type"
-			controls.type.args.enabled = {
-				type="toggle", name="ui.enable_a54eaf37", order=0,
-				get=function() return SpellTypeEditing[spellID] == true end,
-				set=function(_, value)
-					SpellTypeEditing[spellID] = value == true or value == 1
-					RefreshOptionsDisabledState()
-				end,
+			local choosingDuplicate = false
+			local function Destinations()
+				local names = AvailableSpellTypes()
+				names[spell.type] = nil
+				names[SarychUI.PlateAuraDisplayType(spell.type)] = nil
+				return names
+			end
+			controls.move = {
+				type="group", inline=true, order=998, name="ui.plates_auras.move_spell",
+				args={
+					destination={
+						type="select", name="", width="full", suiFullRow=true, order=1,
+						values=Destinations, suiPlaceholder="ui.spell_type_a8e05dbc",
+						get=function() return nil end,
+						disabled=function() return not next(Destinations()) end,
+						set=function(_, kind)
+							if not Destinations()[kind] then return end
+							local saved = SpellOverride(spellID)
+							saved.type = kind
+							if saved.duplicateType == kind then saved.duplicateType = nil end
+							pendingSpell = spellID
+							OnDataSetting(spellID, "type", kind)
+							SarychUI:RebuildModuleOptions(moduleName)
+						end,
+					},
+				},
 			}
-			controls.type.args.type.name = ""
-			controls.type.args.type.width = "full"
-			controls.type.args.type.hidden = function() return not SpellTypeEditing[spellID] end
+			local function SetDuplicate(kind)
+				local previous = spell.duplicateType
+				choosingDuplicate = false
+				if previous ~= kind then
+					SpellOverride(spellID).duplicateType = kind
+					OnDataSetting(spellID, "duplicateType", kind)
+					reroute()
+					if previous then pendingSpell = spellID end
+					-- An active search may gain or lose an entire tab without changing
+					-- the visible editor's hidden flags.
+					local core = SarychUI.OptionsCore
+					if core and core.ScheduleSmartRefresh then core:ScheduleSmartRefresh(true) end
+				end
+				RefreshOptionsDisabledState()
+			end
+			controls.duplicate = {
+				type="group", inline=true, order=901, name="ui.plates_auras.duplicate_spell_type",
+				suiHeaderToggleKey="enabled", suiHideEmptyPanel=true,
+				args={
+					enabled={
+						type="toggle", name="ui.enable_a54eaf37", order=0,
+						get=function() return choosingDuplicate or spell.duplicateType ~= nil end,
+						disabled=function() return not spell.duplicateType and not next(Destinations()) end,
+						set=function(_, value)
+							if value == true or value == 1 then
+								choosingDuplicate = true
+								RefreshOptionsDisabledState()
+							else
+								SetDuplicate(nil)
+							end
+						end,
+					},
+					destination={
+						type="select", name="", width="full", suiFullRow=true, order=1,
+						hidden=function() return not choosingDuplicate and not spell.duplicateType end,
+						values=Destinations, suiPlaceholder="ui.spell_type_a8e05dbc",
+						get=function() return spell.duplicateType end,
+						set=function(_, value) if Destinations()[value] then SetDuplicate(value) end end,
+					},
+				},
+			}
 			controls.priority.name = "ui.plates_auras.custom_spell_priority"
 			controls.priority.args.priority.hidden = function()
 				return not controls.priority.args.customPriority.get()
@@ -907,8 +946,134 @@ local function BuildSpells(typeNames)
 	return Spells
 end  -- End of function BuildSpells()
 
+local function NewSpellLookup()
+	local catalog = SarychUI.Data and SarychUI.Data.AuraTracking
+	return SarychUI.OptionsSearch:NewSpellLookup(function() return module:GetSpellData() end,
+		_G.sarPlatesAuras_SpellAliases, catalog and catalog.records)
+end
+
+local function CopyGroup(group, args)
+	local copy = {}
+	for key, value in pairs(group) do copy[key] = value end
+	copy.args = args
+	return copy
+end
+
+-- A second view of the same settings, without actions affecting the original.
+local function DuplicateView(entry, spell, kind, source)
+	local args = {}
+	for key, control in pairs(entry.args) do
+		if key ~= "duplicate" and key ~= "move" and key ~= "remove" then args[key] = control end
+	end
+	args.origin = {
+		type="group", inline=true, order=entry.args.duplicate.order,
+		name=format(SarychUI:T("ui.plates_auras.copy_from"), source),
+		args={
+			removeCopy={
+				type="execute", width="full", order=1, name="ui.plates_auras.remove_copy",
+				func=function()
+					if spell.duplicateType == kind then entry.args.duplicate.args.enabled.set(nil, false) end
+				end,
+			},
+		},
+	}
+	local view = CopyGroup(entry, args)
+	-- The shared fields have their own guards. Allow unlinking a disabled spell.
+	view.suiBodyDisabled, view.suiLiveBodyDisabled = nil, nil
+	return view
+end
+
+-- Keep the catalogue intact for edits, category changes and the global options search.
+local function AttachSpellFilter(spells)
+	local query, changed = "", false
+	local names = {}
+	spells.suiInlineTabFilter = {
+		type="input", name="ui.plates_auras.spell_filter",
+		get=function() return query end,
+		set=function(_, value)
+			query, changed = value or "", true
+		end,
+	}
+	function spells._filterView(core, path)
+		local added = pendingSpell
+		pendingSpell = nil
+		if query == "" and not added and not changed then return spells end
+		local search = SarychUI.OptionsSearch
+		local text = search:Fold(query)
+		local words = {}
+		for word in text:gmatch("[^ ]+") do words[#words+1] = word end
+		local number = text:match("^%d+$") and tonumber(text)
+		local aliases = _G.sarPlatesAuras_SpellAliases
+		local exact = added or (number and (aliases and aliases[number] or number))
+		local function Score(key, entry)
+			local digits = key:match("^spell(%d+)$")
+			if not digits then return end
+			if exact and tonumber(digits) == exact then return 0 end
+			if number then return digits:find(text, 1, true) and 2 or nil end
+			if text == "" then return 3 end
+			local name = names[key]
+			if not name then
+				name = search:Fold(entry.name())
+				names[key] = name
+			end
+			if name == text then return 0 end
+			for _, word in ipairs(words) do
+				if not name:find(word, 1, true) then return end
+			end
+			return name:sub(1, #text) == text and 1 or 2
+		end
+		local view = CopyGroup(spells, {})
+		local best, bestGroup, bestType, bestKey
+		local matches = {}
+		for groupKey, group in pairs(spells.args) do
+			local branch = CopyGroup(group, {})
+			view.args[groupKey] = branch
+			for kind, page in pairs(group.args) do
+				local result = CopyGroup(page, {addSpell=page.args.addSpell})
+				branch.args[kind] = result
+				for key, entry in pairs(page.args) do
+					local score = Score(key, entry)
+					if score then
+						result.args[key] = entry
+						matches[result], matches[branch] = true, true
+						if not best or score < best or (score == best and (key < bestKey or (key == bestKey and kind == entry._primaryType))) then
+							best, bestGroup, bestType, bestKey = score, groupKey, kind, key
+						end
+					end
+				end
+			end
+		end
+		local root = table.concat(path, "/")
+		core._inlineTabState = core._inlineTabState or {}
+		local navigate = added or (changed and text ~= "")
+		for groupKey, branch in pairs(view.args) do
+			if best and text ~= "" and not matches[branch] then
+				view.args[groupKey] = nil
+			else
+				for kind, page in pairs(branch.args) do
+					if best and text ~= "" and not matches[page] then
+						branch.args[kind] = nil
+					elseif not best and text ~= "" then
+						page._emptyText = "ui.search.empty"
+					else
+						page._revealSelection = changed or added ~= nil
+					end
+				end
+			end
+		end
+		if navigate and bestGroup then
+			core._inlineTabState[root] = bestGroup
+			core._inlineTabState[root .. "/" .. bestGroup] = bestType
+			view.args[bestGroup].args[bestType]._preferredKey = bestKey
+		end
+		changed = false
+		return view
+	end
+end
+
 -- Module options
 function module:GetOptions()
+	local RouteSpellEntries
 	local typeNames = GetTypeNames()
 	local testModeOpt = {
 		type = "execute",
@@ -937,6 +1102,52 @@ function module:GetOptions()
 			return not (SarychUI.db.profile.modules[moduleName] and SarychUI.db.profile.modules[moduleName].enabled)
 		end,
 	}
+
+	local spellIDToAdd = ""
+
+	local function TryAddSpell(value, category)
+		spellIDToAdd = value or ""
+		local spellID = SarychUI.OptionsSearch:DraftSpellID(spellIDToAdd)
+		if not spellID then
+			print(SarychUI:T("ui.options_113fb3578e"))
+			return
+		end
+		local spellName = GetSpellInfo(spellID)
+		if not spellName then
+			print(SarychUI:T("ui.options_38a1135102") .. spellID .. SarychUI:T("ui.options_29f17fb7d8"))
+			return
+		end
+		if not AvailableSpellTypes()[category] then return end
+		local success, message = module:AddSpell(spellID, category, 100, true, nil)
+		if success then
+			print(SarychUI:T("ui.options_bf7af6689a") .. spellName .. " (ID: " .. spellID .. SarychUI:T("ui.options_cccedc8768") .. (typeNames[category] or category) .. ")")
+			spellIDToAdd = ""
+			local aliases = _G.sarPlatesAuras_SpellAliases
+			pendingSpell = aliases and aliases[spellID] or spellID
+			RefreshModule()
+			if SarychUI.RebuildModuleOptions then
+				SarychUI:RebuildModuleOptions(moduleName)
+			elseif SarychUI.NotifySarychUIOptionsChange then
+				SarychUI:NotifySarychUIOptionsChange()
+			end
+		else
+			print(SarychUI:T("ui.options_f429c3179b") .. (message or SarychUI:T("ui.options_1047bb7bef")))
+		end
+	end
+	local function BuildAddSpell(category)
+		return {
+			type="group", name="ui.add_spell_7324ee9c", order=0, inline=true, suiOneRowAdd=true,
+			args={
+				spellID={
+					type="input", name="ui.plates_auras.spell_filter", order=1,
+					_inputSearch=NewSpellLookup, suiSaveButton=SarychUI:T("ui.options_559a87f7cc"),
+					get=function() return spellIDToAdd end,
+					suiOnDraft=function(text) spellIDToAdd = text or "" end,
+					set=function(_, value) TryAddSpell(value, category) end,
+				},
+			},
+		}
+	end
 
 	local options = {
 		type = "group",
@@ -1624,94 +1835,16 @@ function module:GetOptions()
 				order = 5,
 				disabled = function() return not SarychUI.db.profile.modules[moduleName].enabled end,
 				args = (function()
-					local selectedSpellType = "other"
-					local spellIDToAdd = ""
-
-					local function TryAddSpell(value)
-						spellIDToAdd = value or ""
-						local spellID = tonumber(spellIDToAdd)
-						if not spellID then
-							print(SarychUI:T("ui.options_113fb3578e"))
-							return
-						end
-						local spellName = GetSpellInfo(spellID)
-						if not spellName then
-							print(SarychUI:T("ui.options_38a1135102") .. spellID .. SarychUI:T("ui.options_29f17fb7d8"))
-							return
-						end
-						local success, message = module:AddSpell(spellID, selectedSpellType, 100, true, nil)
-						if success then
-							print(SarychUI:T("ui.options_bf7af6689a") .. spellName .. " (ID: " .. spellID .. SarychUI:T("ui.options_cccedc8768") .. (typeNames[selectedSpellType] or selectedSpellType) .. ")")
-							spellIDToAdd = ""
-							RefreshModule()
-							if SarychUI.RebuildModuleOptions then
-								SarychUI:RebuildModuleOptions(moduleName)
-							elseif SarychUI.NotifySarychUIOptionsChange then
-								SarychUI:NotifySarychUIOptionsChange()
-							end
-						else
-							print(SarychUI:T("ui.options_f429c3179b") .. (message or SarychUI:T("ui.options_1047bb7bef")))
-						end
-					end
-
-					local function BuildArgs()
-						local args = {
-							addSpell = {
-								type = "group",
-								name = "ui.add_spell_7324ee9c",
-								order = 0,
-								inline = true,
-								suiOneRowAdd = true,
-								_syncSpellType = function(typeKey)
-									if typeKey and typeNames[typeKey] then
-										selectedSpellType = typeKey
-									end
-								end,
-								args = {
-									spellType = {
-										type = "select",
-										name = "ui.type_d4a6795c",
-										desc = "ui.spell_type_a8e05dbc",
-										order = 1,
-										values = typeNames,
-										get = function() return selectedSpellType end,
-										set = function(info, value)
-											selectedSpellType = value
-										end,
-									},
-									spellID = {
-										type = "input",
-										name = "ui.options_89f89c02cf",
-										desc = L and (L["Spell ID All Ranks Desc"] or SarychUI:T("ui.options_d982ee50e1")) or SarychUI:T("ui.options_d982ee50e1"),
-										order = 2,
-										suiSaveButton = SarychUI:T("ui.options_559a87f7cc"),
-										get = function() return spellIDToAdd end,
-										suiOnDraft = function(text)
-											spellIDToAdd = text or ""
-										end,
-										set = function(info, value)
-											TryAddSpell(value)
-										end,
-									},
-								},
-							},
-						}
-
-						local Spells = BuildSpells(typeNames)
-						for key, value in pairs(Spells) do
-							if type(value) == "table" then
-								value.suiTwoPane = true
-								if value.order then
-									value.order = value.order + 1
-								end
-								args[key] = value
+					local Spells = BuildSpells(typeNames, function() RouteSpellEntries() end)
+					for _, value in pairs(Spells) do
+						if type(value) == "table" then
+							value.suiTwoPane = true
+							if value.order then
+								value.order = value.order + 1
 							end
 						end
-
-						return args
 					end
-
-					return BuildArgs()
+					return Spells
 				end)(),
 			},
 		},
@@ -1754,12 +1887,37 @@ function module:GetOptions()
 	-- CC/Cast share one live container, as do Mobility/Other. Keep their common
 	-- position controls together; legacy CastX/OtherX offsets never reach the renderer.
 	groups.display={type="group",name="ui.display_settings_91ae2667",order=6,
-		suiPreviewGroup="all",suiTwoPane=true,suiListSort="order",args={
+		suiPreviewGroup="all",suiTwoPane=true,suiShowEnabledState=true,suiListSort="order",args={
 			appearance=Detail("ui.display_settings_91ae2667",1,{
-				appearanceBox={type="group",name="",order=1,inline=true,args=sizes.displayGroup.args},
+				onlyMyAuras={
+					type="group", name="ui.plates_auras.only_my_auras", order=1, inline=true,
+					args={
+						enabled={
+							type="toggle", name="ui.enable_a54eaf37", order=1, width="full",
+							desc="ui.plates_auras.only_my_auras_desc",
+							get=function() return SarychUI.db.profile.modules[moduleName].onlyMyAuras == true end,
+							set=function(_, value)
+								SarychUI.db.profile.modules[moduleName].onlyMyAuras = value and true or false
+								module:DoAuraRerenderNow()
+							end,
+						},
+					},
+				},
+				appearanceBox={type="group",name="ui.appearance_c407960b",order=2,inline=true,args=sizes.displayGroup.args},
 			}),
 		}}
-	groups.display.args.elvui = Detail("ui.plates_auras.additional_elvui", 2, sizes.responsiveScaleGroup.args)
+	groups.display.args.secondControl = Detail("ui.plates_auras.second_control", 2, {
+		enabled={
+			type="toggle", name="ui.enable_a54eaf37", order=1,
+			get=function() return ProfileDisplay().secondControl == true end,
+			set=function(_, value)
+				ProfileDisplay().secondControl = value
+				OnDisplaySettingPreview("secondControl", value)
+			end,
+		},
+	})
+	groups.display.args.secondControl.suiDetailFooter = "ui.plates_auras.second_control_note"
+	groups.display.args.elvui = Detail("ui.plates_auras.additional_elvui", 3, sizes.responsiveScaleGroup.args)
 	groups.display.args.elvui.hidden = sizes.responsiveScaleGroup.hidden
 	groups.display.args.elvui.suiDetailFooter = "ui.plates_auras.additional_elvui_note"
 	groups.display.args.appearance.args.nativeBorders = {
@@ -1839,41 +1997,103 @@ function module:GetOptions()
 	options.suiLayoutPreviewNotice=ProfileModeInfoText
 	local spells=options.args.spells
 	local original=spells.args
-	local mapping={
-		control={"cc"},cast={"silence","interrupts"},player={"other"},
-		mobility={"snare","roots"},other={"immunities","buffs_defensive","buffs_offensive","buffs_other","disarm"},
-	}
+	local mapping = SarychUI.PlatesAuraCategories
+	local pages = {}
+	-- Keep the original editor even when its group is hidden.
+	local entries = {}
+	for _, page in pairs(original) do
+		if page.suiTwoPane then
+			for key, entry in pairs(page.args) do entries[key] = entry end
+		end
+	end
+	RouteSpellEntries = function()
+		for _, page in pairs(pages) do
+			for key in pairs(page) do if entries[key] then page[key] = nil end end
+		end
+		for id, spell in pairs(module:GetSpellData() or {}) do
+			local key = "spell" .. id
+			local entry = entries[key]
+			if entry then
+				local primary = SarychUI.PlateAuraDisplayType(spell.type)
+				entry._primaryType = primary
+				if pages[primary] then pages[primary][key] = entry end
+				local extra = spell.duplicateType
+				if extra ~= primary and pages[extra] and SarychUI.PlateAuraDisplayType(extra) == extra then
+					pages[extra][key] = DuplicateView(entry, spell, extra, typeNames[spell.type] or spell.type)
+				end
+			end
+		end
+	end
+	local function CategoryHeader(key, group)
+		local function Enabled() return SarychUI.IsPlateAuraGroupEnabled(key) end
+		group.args.category = {
+			type="header", name=group.name, order=0, suiTitleAccent=true,
+			suiHeaderAction={
+				type="toggle", name="ui.enable_a54eaf37", get=Enabled,
+				disabled=function() return not SarychUI.db.profile.modules[moduleName].enabled end,
+				set=function(_, value)
+					local db = SarychUI.db.profile.modules[moduleName]
+					db.disabledGroups = db.disabledGroups or {}
+					db.disabledGroups[key] = not value or nil
+					RouteSpellEntries()
+					if _G.sarPlatesAuras_RefreshUnregisteredDebuffs then
+						_G.sarPlatesAuras_RefreshUnregisteredDebuffs(key)
+					end
+					module:DoAuraRerenderNow()
+					if SarychUI.PlatesAurasLayoutPreview then SarychUI.PlatesAurasLayoutPreview:RefreshAll() end
+				end,
+			},
+		}
+		local function Hidden() return not Enabled() end
+		group.suiHideEmptyTwoPane = true
+		group.args.size.hidden = Hidden
+		group.args.position.hidden = Hidden
+		return Hidden
+	end
 	spells.suiInlineTabs=true
 	spells.args={}
 	for _,key in ipairs({"control","cast","player","mobility","other"}) do
 		local group=groups[key]
+		local hidden = key ~= "player" and CategoryHeader(key, group) or nil
 		local categories={}
 		for index,category in ipairs(mapping[key]) do
 			local page=original[category] or {type="group",name=typeNames[category],args={}}
 			page.order=index
 			page.suiTwoPane=true
+			page._stableScrollGutters=true
 			page.suiShowEnabledState=true
-			page.args.addSpell=original.addSpell
+			local add = BuildAddSpell(category)
+			page.args.addSpell = add
 			if key=="player" then
-				local add={};for field,value in pairs(original.addSpell) do add[field]=value end
-				add.args={};for field,value in pairs(original.addSpell.args) do add.args[field]=value end
-				add.suiHeaderToggleKey="showUnregisteredDebuffs"
-				add.args.showUnregisteredDebuffs={type="toggle",name="ui.plates_auras.unregistered_debuffs",
-					desc="ui.plates_auras.unregistered_debuffs_desc",order=0,
-					disabled=function() return not SarychUI.db.profile.modules[moduleName].enabled end,
-					get=function() return SarychUI.db.profile.modules[moduleName].showUnregisteredDebuffs==true end,
-					set=function(_,value)
-						SarychUI.db.profile.modules[moduleName].showUnregisteredDebuffs=value and true or false
-						if value and _G.sarPlatesAuras_RefreshUnregisteredDebuffs then _G.sarPlatesAuras_RefreshUnregisteredDebuffs() end
-						module:OnAuraDataSettingChanged()
-					end}
-				page.args.addSpell=add
+				local function DiscoveryToggle(field, label, order)
+					return {
+						type="toggle", name=label, desc=label .. "_desc", order=order,
+						disabled=function() return not SarychUI.db.profile.modules[moduleName].enabled end,
+						get=function() return SarychUI.db.profile.modules[moduleName][field] == true end,
+						set=function(_, value)
+							local db=SarychUI.db.profile.modules[moduleName]
+							db[field]=value and true or false
+							if value and db.showUnregisteredDebuffs and _G.sarPlatesAuras_RefreshUnregisteredDebuffs then
+								_G.sarPlatesAuras_RefreshUnregisteredDebuffs()
+							end
+							module:OnAuraDataSettingChanged()
+						end,
+					}
+				end
+				add._suiHeaderToggleKeys={"showUnregisteredDebuffs","unregisteredDebuffsFromOthers"}
+				add.args.showUnregisteredDebuffs=DiscoveryToggle("showUnregisteredDebuffs","ui.plates_auras.unregistered_debuffs",0)
+				local others=DiscoveryToggle("unregisteredDebuffsFromOthers","ui.plates_auras.unregistered_others",0.5)
+				others.hidden=function() return not add.args.showUnregisteredDebuffs.get() end
+				add.args.unregisteredDebuffsFromOthers=others
 			end
+			pages[category]=page.args
 			categories[category]=page
 		end
-		spells.args[key]={type="group",name=group.name,order=group.order,
+		spells.args[key]={type="group",name=group.name,order=group.order,hidden=hidden,
 			childGroups="tab",suiInlineTabs=true,suiPreviewGroup=key,suiPreviewSelectedSpell=true,args=categories}
 	end
+	RouteSpellEntries()
+	AttachSpellFilter(spells)
 	return options
 
 end

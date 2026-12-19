@@ -116,7 +116,10 @@ local function EnsureOverlays()
 			local enchantFrame = _G["TempEnchant" .. i]
 			local icon = _G["TempEnchant" .. i .. "Icon"]
 			if enchantFrame and icon then
-				local texture = enchantFrame:CreateTexture(nil, "OVERLAY")
+				-- Keep the replacement between the weapon (BACKGROUND) and its border (OVERLAY).
+				local texture = enchantFrame:CreateTexture(nil, "BORDER")
+				texture:SetTexCoord(icon:GetTexCoord())
+				enchantFrame._suiEnchantIcon = texture
 				texture:SetAllPoints(icon)
 				texture:Hide()
 				overlays[i] = texture

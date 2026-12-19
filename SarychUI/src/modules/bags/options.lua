@@ -629,8 +629,10 @@ function module:GetOptions()
 							-- frames. Keep the current runtime intact until ReloadUI instead of
 							-- leaving either implementation half-disabled in this session.
 							db.enabled = false
+							if isDefaultMode() then module:ApplyBagControls(true) end
 							ShowReloadPopup(function()
 								db.enabled = previous
+								if isDefaultMode() then module:ApplyBagControls() end
 								if SarychUI and SarychUI.NotifySarychUIOptionsChange then
 									SarychUI:NotifySarychUIOptionsChange()
 								end
@@ -737,9 +739,6 @@ function module:GetOptions()
 									if module.ApplyBagSortSettings then
 										module:ApplyBagSortSettings()
 									end
-									if SarychUI.RefreshConfig then
-										SarychUI:RefreshConfig()
-									end
 								end,
 							},
 						},
@@ -761,8 +760,6 @@ function module:GetOptions()
 									set = function(info, val)
 										AutomationDB().enableBagSortButton = val and 1 or 0
 										if module.ApplyBagSortSettings then module:ApplyBagSortSettings() end
-										RefreshBagsOptionsPanel()
-										if SarychUI.RefreshConfig then SarychUI:RefreshConfig() end
 									end,
 								},
 							}
@@ -1626,16 +1623,11 @@ function module:GetOptions()
     end
     local function Page(title, order, enabled, args, hidden)
         enabled.name, enabled.order = "ui.enable_a54eaf37", 0
-        local setter = enabled.set
-        enabled.set = function(info, value)
-            setter(info, value)
-            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
-        end
         args.enabled = enabled
         return {
             type = "group", name = title, order = order, hidden = hidden,
             disabled = function() return not DB().enabled end,
-            suiBodyDisabled = function() return not enabled.get() end,
+            suiLiveBodyDisabled = true, suiBodyDisabled = function() return not enabled.get() end,
             args = args,
         }
     end
@@ -1689,6 +1681,41 @@ function module:GetOptions()
         categories = Page(categoryTitle, 20, SectionToggle("customCategoriesEnabled"),
             {settings = blocks.customCategoriesBox}, isDefaultMode),
         advanced = Page("ui.deep_settings", 30, SectionToggle("advancedEnabled"), advanced, isDefaultMode),
+        controls = Page("ui.control_a4bba03c", 5, {
+            type = "toggle",
+            get = function() return DB().bagControlsEnabled ~= false end,
+            set = function(_, value)
+                DB().bagControlsEnabled = value == true
+                module:ApplyBagControls()
+            end,
+        }, {
+            bindings = {
+                type = "group", inline = true, name = "ui.bindings.title", order = 1,
+                args = {
+                    backpack = {
+                        type = "keybinding", name = BINDING_NAME_TOGGLEBACKPACK or "TOGGLEBACKPACK",
+                        order = 1, width = "full", suiSkipWritableProfile = true,
+                        disabled = function() return InCombatLockdown() or SarychUI.BindingMode:IsActive() end,
+                        get = function() return (GetBindingKey("TOGGLEBACKPACK")) end,
+                        set = function(_, key) SarychUI.BindingMode:SetCommandKey("TOGGLEBACKPACK", 1, key) end,
+                    },
+                },
+            },
+            quickOpen = {
+                type = "group", inline = true, name = "ui.bags.quick_open", order = 2,
+                args = {
+                    openAll = {
+                        type = "toggle", name = "ui.bags.open_all", order = 1, width = "full",
+                        desc = "ui.bags.open_all_desc",
+                        get = function() return DB().openAllOnBackpack == true end,
+                        set = function(_, value)
+                            DB().openAllOnBackpack = value == true
+                            module:ApplyBagControls()
+                        end,
+                    },
+                },
+            },
+        }, isElvUIMode),
         search = Page("ui.bags.search", 10, search, {}, isElvUIMode),
         sorting = Page("ui.bags.sorting", 20, sort, {
             exceptions = {type = "group", name = exceptionsTitle, order = 1, inline = true, args = exceptions},

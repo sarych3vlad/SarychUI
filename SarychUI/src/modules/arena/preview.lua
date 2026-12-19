@@ -179,7 +179,6 @@ local function MakeIcon(parent, texture)
 	local cooldown = CreateFrame("Cooldown", nil, btn, nil, "arena.preview:2")
 	cooldown:SetAllPoints(btn)
 	cooldown:SetFrameLevel(btn:GetFrameLevel() + 1)
-	cooldown:SetAlpha(0.65)
 	cooldown.__sary_cc_noCount = true
 	if cooldown.SetDrawEdge then
 		cooldown:SetDrawEdge(true)
@@ -197,9 +196,6 @@ local function MakeIcon(parent, texture)
 	cdText:SetShadowOffset(1, -1)
 	btn._cdText = cdText
 
-	-- Compat aliases used by Layout show/hide.
-	btn.iconFrame = btn
-	btn.Icon = btn
 	btn._remain = 18
 	btn._cdEnds = nil
 	return btn
@@ -216,17 +212,12 @@ end
 
 local function StartPreviewCooldown(btn, forceRestart)
 	if not btn or not btn._cooldown then return end
-	local remain = tonumber(btn._remain) or 18
+	local remain = btn._testFullDuration or tonumber(btn._remain) or 18
 	local now = GetTime()
 	if not forceRestart and btn._cdEnds and now < (btn._cdEnds - 0.05) then
 		return
 	end
-	-- Mid-swipe look (same as CC action-button preview).
-	local duration = remain * 1.35
-	local start = now - (duration - remain)
-	btn._cooldown:Show()
-	btn._cooldown:SetCooldown(start, duration)
-	btn._cdEnds = start + duration
+	btn._cdEnds = SarychUI.CooldownSweep.Preview(btn._cooldown, now, remain, btn._testFullDuration)
 	if btn._cdText then
 		btn._cdText:SetText(FormatCdText(remain))
 		btn._cdText:Show()
@@ -238,6 +229,10 @@ local function TickPreviewCooldown(btn)
 	local now = GetTime()
 	local ends = btn._cdEnds
 	if not ends or now >= (ends - 0.05) then
+		if btn._testFullDuration then
+			StartPreviewCooldown(btn, true)
+			return
+		end
 		if not btn._readyUntil then
 			btn._readyUntil = now + 5
 			btn._cdEnds = nil
@@ -346,12 +341,6 @@ local function MakeRow(parent, sample)
 	trinket:SetPoint("LEFT", row, "RIGHT", 2, -2)
 	trinket._remain = 45
 	row.trinket = trinket
-	if ArenaDB().frameType == "gladius" then
-		trinket._suiReadyLayer = trinket:CreateTexture(nil, "OVERLAY")
-		trinket._suiReadyLayer:SetAllPoints(trinket)
-		trinket._suiReadyLayer:Hide()
-	end
-
 	local racial = MakeIcon(row, "Interface\\Icons\\racial_orc_berserkerstrength")
 	racial:SetPoint("LEFT", trinket, "RIGHT", 5, 0)
 	racial._remain = 90
@@ -568,7 +557,11 @@ local function MakeRow(parent, sample)
 		fade:SetDuration(0.5)
 		fade:SetChange(change)
 	end
-	combatFrame:SetScript("OnShow", function() combatPulse:Play() end)
+	combatFrame.texture, combatFrame.glow, combatFrame.pulse = combatTexture, combatGlow, combatPulse
+	combatFrame.combatIconStyle = nil
+	combatFrame:SetScript("OnShow", function(self)
+		if not self.combatIconStyle then combatPulse:Play() end
+	end)
 	combatFrame:SetScript("OnHide", function() combatPulse:Stop(); combatGlow:SetAlpha(0) end)
 	combatFrame:Hide()
 	row.combatIndicator = combatFrame
@@ -662,6 +655,7 @@ function Preview:Create(parent)
 	local rows = {}
 	for i, sample in ipairs(SAMPLES) do
 		local row = MakeRow(stack, sample)
+		row.trinket._testFullDuration = i == 2 and 120 or nil
 		if i == 1 then
 			row:SetPoint("TOPLEFT", stack, "TOPLEFT", 0, 0)
 		else
@@ -781,7 +775,8 @@ function Preview:Create(parent)
 		local drWidth = drIconSize * 2 + 3
 			+ (gladius and math.max(7, math.abs(tonumber(drSettings and drSettings.x) or 7)) or 7)
 		local abilityWidth = INFO_W + 12
-		local leftExtra = (drSide == "LEFT" and drWidth or 0)
+		local targetSpace = gladius and layout.targetSpace or 0
+		local leftExtra = targetSpace + (drSide == "LEFT" and drWidth or 0)
 			+ (abilitySide == "LEFT" and abilityWidth or 0)
 		local rightExtra = (drSide == "RIGHT" and drWidth or 0)
 			+ (abilitySide == "RIGHT" and abilityWidth or 0)
@@ -826,6 +821,7 @@ function Preview:Create(parent)
 				local frameDB = SarychUI.db and SarychUI.db.profile
 					and SarychUI.db.profile.modules and SarychUI.db.profile.modules.frame
 				local size = 26 * (tonumber(frameDB and frameDB.combatIndicatorScale) or 0.85)
+				SarychUI.ApplyCombatIndicatorStyle(row.combatIndicator, frameDB and frameDB.combatIndicatorStyle)
 				row.combatIndicator:SetSize(size, size)
 				if db.showCombatIndicator == true and i <= visibleCount
 					and (i == 1 or i == 3) then row.combatIndicator:Show()
@@ -833,6 +829,7 @@ function Preview:Create(parent)
 			end
 			if gladius then
 				row:SetSize(currentRowW, currentRowH)
+				arenaModule:LayoutGladiusTarget(row, row.portrait, style, layout, i, CreateFrame)
 				local sample = SAMPLES[i]
 				row.castTimeText:SetText(arenaModule:GladiusCastTime(style,1.5,1.5/0.35))
 				row.health:SetSize(layout.hw,layout.hh)
@@ -857,7 +854,7 @@ function Preview:Create(parent)
 				end
 				row.cast:ClearAllPoints()
 				row.cast:SetPoint("TOPLEFT", row, "TOPLEFT",
-					castLeft and (-castWidth - 11) or (castHeight - 1), layout.cy)
+					castLeft and (-castWidth - 11 - targetSpace) or (castHeight - 1), layout.cy)
 				row.cast:SetSize(castWidth, castHeight)
 				row.castBg:SetSize(castWidth + castHeight, castHeight)
 				row.castIcon:SetSize(castHeight, castHeight)
@@ -939,7 +936,6 @@ function Preview:Create(parent)
 
 			if trinketsOn then
 				row.trinket:Show()
-				row.trinket.iconFrame:Show()
 				row.racial:ClearAllPoints()
 				if iconColumn then
 					row.racial:SetPoint("TOP", row.trinket, "BOTTOM", 0, -iconSpacing)
@@ -949,7 +945,6 @@ function Preview:Create(parent)
 				end
 			else
 				row.trinket:Hide()
-				row.trinket.iconFrame:Hide()
 				row.racial:ClearAllPoints()
 				if gladius then row.racial:SetPoint("TOPLEFT", row, "TOPRIGHT", 6, 0)
 				else row.racial:SetPoint("LEFT", row, "RIGHT", 2, -2) end
@@ -957,16 +952,14 @@ function Preview:Create(parent)
 
 			if racialOn then
 				row.racial:Show()
-				row.racial.iconFrame:Show()
 			else
 				row.racial:Hide()
-				row.racial.iconFrame:Hide()
 			end
 			row.trinket:SetAlpha(i == 5 and 0 or 1)
 			row.racial:SetAlpha(i == 5 and 0 or 1)
 			local infoAnchor = iconColumn and row.trinket
 				or racialOn and row.racial or trinketsOn and row.trinket or row
-			local leftAnchor = gladius and row.portrait or row
+			local leftAnchor = targetSpace > 0 and row._suiTargetHealth or gladius and row.portrait or row
 			row.infoPanel:ClearAllPoints()
 			if abilitySide == "LEFT" then
 				row.infoPanel:SetPoint("RIGHT", leftAnchor, "LEFT", -7, 0)
@@ -1036,7 +1029,7 @@ function Preview:Create(parent)
 				proc:ClearAllPoints()
 				if procsLeft then
 					if procIndex == 1 then
-						if gladius then proc:SetPoint("RIGHT", row.portrait, "LEFT", -11, 0)
+						if gladius then proc:SetPoint("RIGHT", leftAnchor, "LEFT", -11, 0)
 						else proc:SetPoint("RIGHT", row, "LEFT", -2,
 							procY + (procColumn and procCount == 2 and (procHeight + procGap) / 2 or 0)) end
 					elseif procColumn and procCount == 2 then
@@ -1069,7 +1062,10 @@ function Preview:Create(parent)
 			row.drPanel:ClearAllPoints()
 			row.drPanel:SetSize(drIconSize * 2 + 3, drIconHeight)
 			if drSide == "LEFT" then
-				row.drPanel:SetPoint("RIGHT", leftAnchor, "LEFT", -2, 0)
+				if gladius then
+					row.drPanel:SetPoint("TOPRIGHT", leftAnchor, "TOPLEFT",
+						tonumber(drSettings and drSettings.x) or -2, tonumber(drSettings and drSettings.y) or 0)
+				else row.drPanel:SetPoint("RIGHT", leftAnchor, "LEFT", -2, 0) end
 			elseif gladius then
 				row.drPanel:SetPoint("TOPLEFT",
 					procsPrimary and row.procIcons[2] or infoAnchor, "TOPRIGHT",
@@ -1121,7 +1117,7 @@ function Preview:Create(parent)
 			if style.showDarkBackground ~= false then stack.gladiusBackground:Show()
 			else stack.gladiusBackground:Hide() end
 			stack.gladiusBackground:ClearAllPoints()
-			stack.gladiusBackground:SetPoint("TOPLEFT", rows[1], "TOPLEFT", -7.5, 6)
+			stack.gladiusBackground:SetPoint("TOPLEFT", rows[1], "TOPLEFT", -7.5 - targetSpace, 6)
 			stack.gladiusBackground:SetPoint("BOTTOMRIGHT", rows[visibleCount], "BOTTOMRIGHT",
 				7.5 + iconCount * 41, -5 - (showPets and 19 or 0))
 		end
@@ -1174,10 +1170,10 @@ function Preview:Create(parent)
 
 	local function PaintItem(row)
 		local arena = SarychUI.modules and SarychUI.modules.arena
-		if not arena or not row.trinket._suiReadyLayer then return end
+		if not arena then return end
 		local color = ArenaDB().frameType == "gladius" and arena:GetStyleSettings("gladius").colorTrinket
 		if arena.PaintGladiusTrinket then
-			arena:PaintGladiusTrinket(row.trinket, color, row.trinket._cdEnds, GetTime())
+			arena:PaintGladiusTrinket(row.trinket, color, row.trinket._cdEnds, GetTime(), SarychUI.OptionsPool and SarychUI.OptionsPool.CreateFrame)
 		end
 	end
 
@@ -1197,7 +1193,7 @@ function Preview:Create(parent)
 			row.trinket._readyUntil = nil
 			row.racial._readyUntil = nil
 			if trinketsOn then
-				StartPreviewCooldown(row.trinket, true)
+				StartPreviewCooldown(row.trinket, not row.trinket._testFullDuration)
 				if rowIndex == 1 and ArenaDB().frameType == "gladius" and SarychUI.modules.arena:GetStyleSettings("gladius").colorTrinket then
 					row.trinket._cdEnds = nil
 					row.trinket._readyUntil = GetTime()+5
@@ -1263,6 +1259,7 @@ function Preview:Create(parent)
 	host.RefreshStyle = LayoutLive
 	host.Refresh = Layout
 	host:SetScript("OnShow", function()
+		rows[2].trinket._cdEnds = nil
 		Layout()
 	end)
 	if SarychUI and SarychUI.BindOptionsPreviewAnim then

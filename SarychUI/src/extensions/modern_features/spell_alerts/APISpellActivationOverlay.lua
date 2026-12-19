@@ -82,6 +82,35 @@ local function GetOverlayGlowRule(spellID)
 	if index then return OVERLAY_GLOW_SPELL_TABLE(), index end
 end
 
+-- A button may lose every action mapping while the triggering buff is
+-- still present. Track the activation independently of the pooled overlay.
+local seenButtons, gainedAt = {}, {}
+function Cheese_SeenGlowActivation(globalID, button)
+	local seen = seenButtons[globalID]
+	if not seen then
+		seen = setmetatable({}, { __mode = "k" })
+		seenButtons[globalID] = seen
+	end
+	if seen[button] then return true end
+	seen[button] = true
+	-- A newly created button may first appear long after the proc started.
+	local rule, i = GetOverlayGlowRule(globalID)
+	while i and rule[i] do
+		local start = gainedAt[rule[i]]
+		if start and GetTime() - start >= SarychUI.PlatesAurasGlow.procIntroDuration then return true end
+		i = i + 1
+	end
+	return false
+end
+
+local function RetireGlowActivations()
+	for id in pairs(seenButtons) do
+		local rule, i = GetOverlayGlowRule(id)
+		while i and rule[i] and not buffs[rule[i]] do i = i + 1 end
+		if not i or not rule[i] then seenButtons[id] = nil end
+	end
+end
+
 local function Trim(text)
 	if ( type(text) ~= "string" ) then
 		return nil;
@@ -397,6 +426,7 @@ local function BuffGained(spellID, k, overlayTable)
 	if not IsEnabled() then
 		return;
 	end
+	gainedAt[spellID] = GetTime and GetTime()
 	ShowSpellOverlay(spellID, k, overlayTable);
 	local glowSpells = buffGlowSpells[spellID];
 	if ( glowSpells ) then
@@ -407,6 +437,7 @@ local function BuffGained(spellID, k, overlayTable)
 end
 
 local function BuffLost(spellID)
+	gainedAt[spellID] = nil
 	if not IsEnabled() then
 		return;
 	end
@@ -505,14 +536,17 @@ local function eventFrame2_OnEventUnitAura(self, event, unitID)
 				until not name
 			end
 		end
+		local lost
 		for spellID, hasBuff in pairs(buffs) do
 			if ( not hasBuff ) then
 				buffs[spellID] = true;
 			else
 				buffs[spellID] = nil;
 				BuffLost(spellID);
+				lost = true
 			end
 		end
+		if lost then RetireGlowActivations() end
 	end
 end
 
@@ -560,7 +594,10 @@ local function eventFrame1_OnEventPlayerLogin(self)
 	end
 end
 
+local runtimeEnabled = false
 function Cheese_SetRuntimeEnabled(enable)
+    if enable and runtimeEnabled then return end
+    runtimeEnabled = not not enable
     eventFrame1:SetScript("OnUpdate", nil)
     eventFrame1.spellbookRefreshPending = nil
     ClearMacroSpellCaches(true)
@@ -588,6 +625,9 @@ function Cheese_RefreshSpellOverlays()
 end
 
 function Cheese_ClearRuntime()
+	runtimeEnabled = false
+	wipe(seenButtons)
+	wipe(gainedAt)
 	for spellID in pairs(buffs) do
 		for frame, func in pairs(eventOverlayHideListeners) do
 			func(frame, spellID);

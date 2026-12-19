@@ -1,12 +1,32 @@
 -- SarychUI Alt Mode Utility
--- Tracks Alt for UI overlays. After /reload IsAltKeyDown() can spuriously
--- stay true - we force-clear on world enter, then re-sync.
+-- The visibility key defaults to Alt. Keep the existing consumer API for overlays.
 
 local pairs = pairs
 
 local AltMode = {}
 
 local isAltPressed = false
+local activeKey = "ALT"
+local enabled = true
+local modifiers = { ALT = "Alt", CTRL = "Ctrl", SHIFT = "Shift" }
+local bindingID = "visibility.altMod"
+
+function AltMode:NormalizeKey(key)
+	if type(key) ~= "string" or key == "" then return "ALT" end
+	key = key:upper()
+	local base = key:match("^[LR](%u+)$")
+	if modifiers[base] then return base end
+	if key == "NONE" or key == "ESCAPE" or key == "UNKNOWN" or key:find("[|{}%s]")
+		or key:find("^BUTTON%d") or key:find("^ALT%-") or key:find("^CTRL%-") or key:find("^SHIFT%-") then
+		return "ALT"
+	end
+	return key
+end
+
+function AltMode:KeyLabel(key)
+	key = self:NormalizeKey(key)
+	return modifiers[key] or key
+end
 local altCallbacks = {}
 local notifyingCallbacks = false
 local tooltipRefreshRequested = false
@@ -70,25 +90,22 @@ local function SetAltPressed(pressed, forceNotify)
 end
 
 local function SyncFromApi(forceNotify)
+	if not enabled or not modifiers[activeKey] then return end
 	if GetTime and GetTime() < ignoreUntil then
 		SetAltPressed(false, forceNotify)
 		return
 	end
-	local down = false
-	if type(IsAltKeyDown) == "function" then
-		down = not not IsAltKeyDown()
-	end
+	local down
+	if activeKey == "SHIFT" then down = IsShiftKeyDown()
+	elseif activeKey == "CTRL" then down = IsControlKeyDown()
+	elseif IsAltKeyDown then down = IsAltKeyDown() end
 	SetAltPressed(down, forceNotify)
 end
 
-local function HandleModifierStateChanged(key, state)
-	if key ~= "LALT" and key ~= "RALT" then
-		return
-	end
+local function HandleModifierStateChanged(key)
+	if not enabled or not modifiers[activeKey] or not key or key:sub(2) ~= activeKey then return end
 	lastModifierEvent = GetTime and GetTime() or 0
-	-- End grace period on a real key event.
 	ignoreUntil = 0
-	-- Prefer API over single-key state (LALT/RALT can desync).
 	SyncFromApi(false)
 end
 
@@ -102,12 +119,12 @@ eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:SetScript("OnEvent", function(_, event, ...)
 	if event == "MODIFIER_STATE_CHANGED" then
-		local key, state = ...
-		HandleModifierStateChanged(key, state)
+		HandleModifierStateChanged(...)
 	elseif event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_LOGIN" then
 		-- Force non-Alt UI after reload/login; IsAltKeyDown can be stuck true.
 		ignoreUntil = (GetTime and GetTime() or 0) + 1.25
 		SetAltPressed(false, true)
+		if not enabled or not modifiers[activeKey] then return end
 		-- After grace, sync real keyboard state (user may still hold Alt).
 		local delayFrame = AltMode._syncDelayFrame
 		if not delayFrame then
@@ -146,16 +163,47 @@ updateFrame:SetScript("OnUpdate", function(self, elapsed)
 	SyncFromApi(false)
 end)
 
+-- Ordinary keys use the same secure override as the other visibility commands.
+-- Dispatch only press/release edges. Never capture the keyboard during play.
+function AltMode:ApplySettings(force)
+	local profile = SarychUI.db and SarychUI.db.profile
+	local db = profile and profile.modules and profile.modules.visibility_control
+	local key = self:NormalizeKey(db and db.altModKey)
+	local on = not db or (db.enabled ~= false and db.enabled ~= 0 and db.altModEnabled ~= false and db.altModEnabled ~= 0)
+	if not force and activeKey == key and enabled == on then return end
+	SetAltPressed(false)
+	activeKey, enabled = key, on
+	local bindings = SarychUI.ToggleBindings
+	if on and not modifiers[key] then
+		bindings:SetAction(bindingID, key, function(down)
+			if enabled and activeKey == key then SetAltPressed(down) end
+		end, "both")
+	elseif bindings then
+		bindings:RemoveAction(bindingID)
+	end
+	if on and modifiers[key] then
+		updateFrame:Show()
+		SyncFromApi(false)
+	else
+		updateFrame:Hide()
+		if self._syncDelayFrame then self._syncDelayFrame:Hide() end
+	end
+	if SarychUI.SetModifierHintLabel then SarychUI:SetModifierHintLabel(self:KeyLabel(key)) end
+end
+
 function AltMode:Initialize()
 	eventFrame:RegisterEvent("MODIFIER_STATE_CHANGED")
 	eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 	eventFrame:RegisterEvent("PLAYER_LOGIN")
-	updateFrame:Show()
 	ignoreUntil = (GetTime and GetTime() or 0) + 1.25
+	self:ApplySettings(true)
 	SetAltPressed(false, true)
 end
 
 function AltMode:Shutdown()
+	enabled = false
+	if SarychUI.ToggleBindings then SarychUI.ToggleBindings:RemoveAction(bindingID) end
+	SetAltPressed(false)
 	updateFrame:Hide()
 	eventFrame:UnregisterAllEvents()
 	if self._syncDelayFrame then self._syncDelayFrame:Hide() end

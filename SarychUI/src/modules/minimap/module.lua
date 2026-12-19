@@ -316,7 +316,16 @@ local function StopManagedButtonDrag(button, commit, releaseOwner)
 	-- its hooked OnDragStop cannot recurse or commit twice. Never synthesize a click.
 	if releaseOwner and wasDragging then
 		local stop = button.GetScript and button:GetScript("OnDragStop")
-		if stop then stop(button) end
+		-- HookScript may expose a native dispatcher, not the owner's Lua
+		-- callback. Do not replay that dispatcher outside a real drag event.
+		-- Respect scripts replaced by the owner after we installed the hook.
+		if stop == button._SarychUIHookedOnDragStop then
+			stop = button._SarychUIOriginalOnDragStop
+		end
+		if stop and not pcall(stop, button) then
+			-- A foreign handler must not abort the angle commit or auto-hide.
+			if button.UnlockHighlight then button:UnlockHighlight() end
+		end
 		if button.StopMovingOrSizing then button:StopMovingOrSizing() end
 		if button.SetButtonState then button:SetButtonState("NORMAL") end
 	end
@@ -424,6 +433,8 @@ local function UninstallSarychUIButtonDrag(button)
 			button:SetScript("OnDragStop", button._SarychUIOriginalOnDragStop)
 		end
 		button._SarychUIDragHooked = nil
+		button._SarychUIOriginalOnDragStop = nil
+		button._SarychUIHookedOnDragStop = nil
 	end
 	if button.SetMovable and button._SarychUIOriginalMovable ~= nil then
 		pcall(button.SetMovable, button, button._SarychUIOriginalMovable)
@@ -432,7 +443,7 @@ local function UninstallSarychUIButtonDrag(button)
 	button._SarychUIDragInstalled = nil
 	button._SarychUICompatDragScripts = nil
 	button._SarychUIOriginalOnDragStart = nil
-	button._SarychUIOriginalOnDragStop = nil
+	-- HookScript is permanent. Keep the matching owner callback for re-enable.
 	button._SarychUIOriginalMovable = nil
 end
 
@@ -447,6 +458,7 @@ local function InstallSarychUIButtonDrag(button, buttonID)
 	button._SarychUIOriginalMovable = button.IsMovable and button:IsMovable() or false
 
 	if not button._SarychUIDragHooked then
+		button._SarychUIOriginalOnDragStop = button:GetScript("OnDragStop")
 		if button.HookScript then
 			button:HookScript("OnDragStart", ManagedButtonOnDragStart)
 			button:HookScript("OnDragStop", ManagedButtonOnDragStop)
@@ -455,11 +467,11 @@ local function InstallSarychUIButtonDrag(button, buttonID)
 		else
 			-- Compatibility fallback for clients without Frame:HookScript.
 			button._SarychUIOriginalOnDragStart = button:GetScript("OnDragStart")
-			button._SarychUIOriginalOnDragStop = button:GetScript("OnDragStop")
 			button:SetScript("OnDragStart", CompatManagedButtonOnDragStart)
 			button:SetScript("OnDragStop", CompatManagedButtonOnDragStop)
 			button._SarychUICompatDragScripts = true
 		end
+		button._SarychUIHookedOnDragStop = button:GetScript("OnDragStop")
 		button._SarychUIDragHooked = true
 	end
 	if button.SetMovable then

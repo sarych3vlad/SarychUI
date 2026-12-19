@@ -6,7 +6,6 @@ do
 
 local L = {
 	["ui.personal_resources.auras_alignment"] = "Aura alignment",
-	["ui.personal_resources.auras_text_scale"] = "Timer text scale",
 	["ui.personal_resources.auras_flash"] = "Blizzard-style flashing",
 	["ui.personal_resources.auras_flash_desc"] = "Pulse aura opacity during the last 31 seconds, like Blizzard buffs. Independent of the cooldown swipe and timer text.",
 	["ui.personal_resources.auras_desc"] = "Show buffs on your character cast by your character. Uses total duration, not remaining time. Permanent and foreign effects are excluded. Timer text uses the Cooldowns and Timers extension.",
@@ -14,8 +13,12 @@ local L = {
 	["ui.personal_resources.auras_duration"] = "Duration below (sec.)",
 	["ui.personal_resources.auras_cooldown"] = "Cooldown swipe",
 	["ui.personal_resources.auras_text"] = "Timer text",}
+L["ui.plates_auras.only_my_auras"] = "Show only my auras"
+L["ui.plates_auras.only_my_auras_desc"] = "Show only auras applied by your character in every category. Overrides individual permissions for other casters and the Remove restrictions setting."
 L["ui.plates_auras.unregistered_debuffs"] = "Show all unregistered debuffs"
-L["ui.plates_auras.unregistered_debuffs_desc"] = "Show harmful auras applied by your character when they are absent from the configured categories. Registered spells, including disabled ones, retain their own settings."
+L["ui.plates_auras.unregistered_debuffs_desc"] = "Show your unregistered debuffs. Enable Remove restrictions to include other sources."
+L["ui.plates_auras.unregistered_others"] = "Remove restrictions"
+L["ui.plates_auras.unregistered_others_desc"] = "Show unregistered debuffs from any source, including other players. Registered spells retain their own settings."
 L["ui.nameplates.legion_auto_name"] = "Use Legion name sizing"
 L["ui.nameplates.gcd_show_pets"] = "Show on pets"
 L["ui.nameplates.gcd_anchor_name"] = "Attach to name"
@@ -37,6 +40,7 @@ L["ui.nameplates.legion_expand_target_name"] = "Expand name on target"
 L["ui.nameplates.legion_preview_cast"] = "Fireball"
 L["ui.nameplates.legion_reset"] = "Reset Legion appearance"
 L["ui.player_resources.bar_texture"] = "Texture"
+L["ui.player_resources.border_intensity"] = "Border intensity"
 L["ui.player_resources.texture_default"] = "Default"
 L["ui.player_resources.texture_legion"] = "Legion"
 L["ui.infinite_ignore.statistics_total"] = "Total entries: %d"
@@ -58,6 +62,13 @@ L["ui.infinite_ignore.added"] = "%s added to the additional ignore list."
 L["ui.infinite_ignore.removed"] = "%s removed from the ignore list."
 L["ui.infinite_ignore.missing"] = "This player is not on the ignore list."
 L["ui.personal_resources.totems_title"] = "Shaman totems"
+L["ui.cc.location.nameplateAuras"] = "Nameplate Auras"
+L["ui.cc.last_five_red"] = "Last |cffff0000seconds in red|r"
+L["ui.cc.red_threshold"] = "Turn red at (seconds)"
+L["ui.cc.nameplate_auras_exempt"] = "Nameplate auras size exception"
+L["ui.cc.aura_tracking_exempt"] = "Aura tracking size exception"
+L["ui.cc.nameplate_auras_exempt_desc"] = "Show nameplate aura timers regardless of minimum icon size and scale."
+L["ui.cc.aura_tracking_exempt_desc"] = "Show tracked aura timers regardless of minimum icon size and scale."
 L["ui.cc.personal_resources_exempt"] = "Personal resource display exception"
 L["ui.cc.personal_resources_exempt_desc"] = "Show personal resource timers regardless of minimum icon size and scale."
 L["ui.cc.location.personalResources"] = "Personal resource display"
@@ -93,7 +104,8 @@ L["ui.profiles.too_large"] = "The profile exceeds the transfer size limit."
 
 L["ui.class_color_for_health_bar_820c8c62"] = "Class color for health bar"
 
-L["ui.unit_frames.smoothing"] = "Smooth bars"
+L["ui.ufl.name"] = "UnitFrameLayers"
+L["ui.ufl.desc"] = "Shows incoming heals and how much damage shields can absorb. Animates health loss."
 
 L["ui.unit_frames.resource_effects"] = "Player resource bar textures"
 
@@ -101,7 +113,7 @@ L["ui.unit_frames.player_class_color"] = "Player: class color"
 
 L["ui.announcements.party_abilities"] = "Announce allied abilities"
 
-L["ui.announcements.party_abilities_desc"] = "Use {SUI_MODIFIER} + left-click on an allied ability icon to send the player name and ability status (ready or remaining cooldown) to the selected channel. Allied ability icons must be enabled."
+L["ui.announcements.party_abilities_desc"] = "Use |cFFFFD700Alt|r + left-click on an allied ability icon to send the player name and ability status (ready or remaining cooldown) to the selected channel. Allied ability icons must be enabled."
 
 L["ui.announcements.ability_ready"] = "%s for %s is ready"
 
@@ -111,6 +123,7 @@ L["ui.announcements.ability_pending"] = "%s for %s: cooldown pending"
 
 
 
+L["ui.plates_auras.spell_filter"] = "Name or ID"
 L["ui.search.placeholder"] = "Find a section…"
 
 L["ui.search.hint"] = "Quick navigation"
@@ -159,6 +172,8 @@ L["ui.plates_auras.reset_all"] = "Reset all"
 
 L["ui.nameplates.distance_reset_confirm"] = "Reset all nameplate distance settings for %s?\n\nPosition, name anchoring, font, outline and shadow will return to defaults."
 
+L["ui.plates_auras.second_control"] = "Additional crowd control icon"
+L["ui.plates_auras.second_control_note"] = "The second-highest priority crowd control effect appears next to the main icon."
 L["ui.plates_auras.native_colors"] = "Original border colors"
 
 L["ui.plates_auras.native_colors_desc"] = "Use Blizzard debuff borders: magic is blue, curses purple, diseases brown, poisons green, and effects without a dispel type red. Colors follow the actual aura type. Helpful effects do not receive this border."
@@ -171,9 +186,15 @@ L["ui.plates_auras.position_plate"] = "attached to the nameplate"
 
 L["ui.plates_auras.position_shared_note"] = "Position is shared with %s. Changing the offset moves both groups."
 
+L["ui.visibility.alt_key"] = "Alt Mod key"
+L["ui.visibility.alt_help"] = "Hold the key to show the selected elements. A regular key overrides its usual in-game action while enabled. Press Esc when binding to restore Alt."
+L["ui.visibility.alt_text"] = "Health and mana text"
+L["ui.visibility.alt_chat"] = "Chat bar"
 L["ui.visibility.shared_key_note"] = "Assign the same key to all visibility types - they will toggle together."
 
 L["ui.visibility.blacklist_required"] = "Requires an active player or group aura blacklist."
+L["ui.visibility.frame_auras_desc"] = "Controls the frames selected under Auras → Unit frame auras → Hide auras. Auras start visible. Press once to hide them and again to show them. Blacklists work independently."
+L["ui.visibility.frame_auras_required"] = "Enable Hide auras under Auras → Unit frame auras and select at least one frame."
 
 L["ui.addon_purpose.internal_cooldowns"] = "Shows item procs and internal cooldowns in the character window and on action bars."
 
@@ -181,7 +202,10 @@ L["ui.addon_management.open"] = "Open AddOns"
 
 L["ui.plates_auras.spell_priority_note"] = "Priority within a category: 1 - highest"
 
-L["ui.plates_auras.change_spell_type"] = "Change spell type"
+L["ui.plates_auras.duplicate_spell_type"] = "Duplicate in another category"
+L["ui.plates_auras.copy_from"] = "Copy from “%s”"
+L["ui.plates_auras.remove_copy"] = "Remove copy"
+L["ui.plates_auras.move_spell"] = "Move to another category"
 
 L["ui.plates_auras.custom_spell_priority"] = "Custom spell priority"
 
@@ -205,6 +229,10 @@ L["ui.loot_preview.orb"] = "Frozen Orb"
 
 L["ui.automation.choose_quality"] = "Choose item quality"
 
+L["ui.bags.quick_open"] = "Quick access"
+L["ui.bags.open_all"] = "Open all bags"
+L["ui.bags.open_all_desc"] = "Use the backpack key to open and close all bags."
+L["ui.bindings.replace_key"] = "%s is already bound to “%s”. Reassign it?"
 L["ui.bags.search"] = "Search bar"
 
 L["ui.bags.sorting"] = "Bag sorting"
@@ -223,13 +251,9 @@ L["ui.plates_auras.cooldown_enabled"] = "Enable radial cooldown"
 
 L["ui.plates_auras.cooldown_desc"] = "Show a radial timer sweep over aura icons. Timer numbers remain visible."
 
-L["ui.interface_style.crop_icons"] = "Apply icon style"
 
-L["ui.interface_style.crop_icons_desc"] = "Applies the dark style to icons by zooming the image and cropping its edges. Disabling immediately restores the original geometry and full image. Border and background settings are preserved."
 
-L["ui.interface_style.background"] = "Button background and shadow"
 
-L["ui.interface_style.background_color"] = "Background and shadow color"
 
 L["ui.floating_text.arena_start"] = "Arena battle start"
 
@@ -563,15 +587,15 @@ L["Font_Flags_Desc"] = "Options: NONE, OUTLINE, THICKOUTLINE, MONOCHROMEOUTLINE"
 
 L["Font_Size_Small"] = "Text Size (< 60s)"
 
-L["Font_Size_Small_Desc"] = "Text size for remaining time under 60 seconds"
+L["Font_Size_Small_Desc"] = "Under 60 seconds. The size is based on an icon width of 36. Text scales with the icon."
 
-L["Font_Size_Medium"] = "Text Size (1-10 min)"
+L["Font_Size_Medium"] = "Text Size (1:00–9:59)"
 
-L["Font_Size_Medium_Desc"] = "Text size for 1:00-9:59 and >=10 minutes"
+L["Font_Size_Medium_Desc"] = "From 1:00 to 9:59. The size is based on an icon width of 36. Text scales with the icon."
 
-L["Font_Size_Large"] = "Text Size (>10 min)"
+L["Font_Size_Large"] = "Text Size (10 min or more)"
 
-L["Font_Size_Large_Desc"] = "Text size for minute values >= 10"
+L["Font_Size_Large_Desc"] = "10 minutes or more. The size is based on an icon width of 36. Text scales with the icon."
 
 L["Default_Color"] = "Default Text Color"
 
@@ -1479,6 +1503,8 @@ L["PA_OffsetX"] = "X offset"
 
 L["PA_OffsetY"] = "Y offset"
 
+L["PA_AdaptiveTwoRows"] = "Adaptive two-row layout"
+L["PA_AdaptiveTwoRowsDesc"] = "Fills each column from top to bottom. Odd-numbered icons go in the top row and even-numbered icons in the bottom row."
 L["PA_Size"] = "Icon size"
 
 L["PA_Spacing"] = "Spacing"
@@ -1929,7 +1955,7 @@ M["ui.quick_actions_29fa2be4"] = "Quick actions"
 
 M["Быстрые настройки Blizzard"] = "Blizzard quick settings"
 
-M["ui.quick_status_report_to_chat_hold_cffffd700alt_r__337ba482"] = "Quick status report to chat: hold {SUI_MODIFIER} and left-click an ability, HP/MP bar, or aura - handy for telling the group about readiness, resources, or effects."
+M["ui.quick_status_report_to_chat_hold_cffffd700alt_r__337ba482"] = "Quick status report to chat: hold |cFFFFD700Alt|r and left-click an ability, HP/MP bar, or aura - handy for telling the group about readiness, resources, or effects."
 
 M["Вал'анир"] = "Val'anyr"
 
@@ -2593,7 +2619,7 @@ M["Общая"] = "General"
 
 M["Общий"] = "General"
 
-M["ui.announce_with_cffffd700alt_r_left_click_a4f79170"] = "Announce with {SUI_MODIFIER} + Left-Click"
+M["ui.announce_with_cffffd700alt_r_left_click_a4f79170"] = "Announce with |cFFFFD700Alt|r + Left-Click"
 
 M["ui.announce_buffs_and_debuffs_89fe5ee8"] = "Announce buffs and debuffs"
 
@@ -2777,7 +2803,7 @@ M["ui.always_show_the_wheel_e2b56611"] = "Always show the wheel"
 
 M["Показывать курсор при выборе секторов (вне центрального круга)."] = "Show cursor when selecting sectors (outside the center circle)."
 
-M["ui.show_original_errors_only_with_cffffd700alt_r_496ec38a"] = "Show original errors only with {SUI_MODIFIER}"
+M["ui.show_original_errors_only_with_cffffd700alt_r_496ec38a"] = "Show errors only with {SUI_MODIFIER}"
 
 M["ui.show_remaining_characters_in_the_chat_edit_box_b9c3b65e"] = "Show remaining characters in the chat edit box"
 
@@ -2835,11 +2861,11 @@ M["ui.right_clicking_enemy_arena_frames_sets_them_as_f_cde93033"] = "Right-click
 
 M["ui.prevents_accidentally_closing_the_default_option_42ff541f"] = "Prevents accidentally closing the default options window: |cFFFFD700ESC|r saves changes like |cFFFFD700OK|r instead of canceling."
 
-M["ui.with_cffffd700alt_r_left_click_on_a_player_targe_b6d4a837"] = "With {SUI_MODIFIER} + Left-Click on a player, target, or focus buff/debuff icon, posts the spell link to chat. Mouse click only, not keybinds."
+M["ui.with_cffffd700alt_r_left_click_on_a_player_targe_b6d4a837"] = "With |cFFFFD700Alt|r + Left-Click on a player, target, or focus buff/debuff icon, posts the spell link to chat. Mouse click only, not keybinds."
 
-M["ui.with_cffffd700alt_r_left_click_on_an_ability_but_5a5029ba"] = "With {SUI_MODIFIER} + Left-Click on an ability button, posts status to chat: ready / on cooldown / not enough resource. Mouse click only, not keybinds."
+M["ui.with_cffffd700alt_r_left_click_on_an_ability_but_5a5029ba"] = "With |cFFFFD700Alt|r + Left-Click on an ability button, posts status to chat: ready / on cooldown / not enough resource. Mouse click only, not keybinds."
 
-M["ui.with_cffffd700alt_r_left_click_on_player_target__8339c727"] = "With {SUI_MODIFIER} + Left-Click on player, target, or focus HP/MP bars, posts current health or mana percent to chat. Mouse click only, not keybinds."
+M["ui.with_cffffd700alt_r_left_click_on_player_target__8339c727"] = "With |cFFFFD700Alt|r + Left-Click on player, target, or focus HP/MP bars, posts current health or mana percent to chat. Mouse click only, not keybinds."
 
 M["ui.on_invites_7cf9b0df"] = "On invites"
 
@@ -5583,7 +5609,6 @@ M["ui.text_position_2185be4f"] = "Text position"
 
 M["ui.where_to_place_the_numbers_on_the_bar_5ff343cb"] = "Where to place the numbers on the bar."
 
-M["ui.unitframelayers_support_2ed51314"] = "UnitFrameLayers support"
 
 M["Включить анимацию"] = "Enable animation"
 
@@ -5797,7 +5822,7 @@ M["Настройки видео, кроме разрешения, оконно�
 
 M["Громкость и настройки звука, кроме устройства вывода."] = "Volumes and sound options except the output device."
 
-M["Вкладки чата с типами сообщений, размером шрифта и фоном, а также цвета чата. Подписки на каналы настраиваются в меню Blizzard."] = "Chat tabs with their message types, font size, background and chat colors. Channel subscriptions are managed in Blizzard's menu."
+M["Положение и размеры окон, порядок вкладок, типы сообщений, шрифты, фон, цвета и оформление чата. Подписки на каналы остаются у персонажа."] = "Window positions and sizes, tab order, message types, fonts, backgrounds, colors and chat appearance. Channel subscriptions stay with the character."
 
 M["Друзья с заметками. Только добавляет друзей, никого не удаляет."] = "Friends with their notes. Only adds friends, nobody is removed."
 
@@ -5919,6 +5944,14 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.chat.copy_shortcut_note"] = "Ctrl + left-click tab |TInterface\\TUTORIALFRAME\\UI-TUTORIAL-FRAME:22:22:0:0:512:512:8:72:428:492|t |TInterface\\TUTORIALFRAME\\UI-TUTORIAL-FRAME:22:22:0:0:512:512:8:80:225:306|t",
 
+    ["ui.chat.shorten_mode"] = "Shortening mode",
+    ["ui.chat.shorten_auto"] = "Automatic",
+    ["ui.chat.square_brackets"] = "Enable square brackets",
+    ["ui.chat.shorten_auto_help"] = "Show 4. Alex or [4] [Alex]. Guild and party use [G] and [P]. Manual labels are kept.",
+    ["ui.chat.history_title"] = "Message history",
+    ["ui.chat.history_count"] = "Number of messages",
+    ["ui.chat.history_help"] = "You can increase the default chat history limit from 128 to 2,500 messages.",
+    ["ui.chat.ctrl_scroll_edge"] = "|cffffffffEnable |r|cFFFFD700Ctrl|r|cffffffff to jump to the beginning or end of chat|r",
     ["ui.chat.scroll_shortcut_note"] = "while holding Shift |TInterface\\TUTORIALFRAME\\UI-TUTORIAL-FRAME:22:22:0:0:512:512:8:72:428:492|t",
 
     ["ui.chat.shift_history"] = "Recall message: Shift + Up",
@@ -6029,6 +6062,9 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.group_frames.snap_to_panel"] = "Snap to quick panel",
 
+    ["ui.group_frames.only_my_timed_buffs"] = "Only my timed buffs",
+    ["ui.group_frames.show_targets"] = "Show party members’ targets",
+    ["ui.arena.show_target"] = "Show target",
     ["ui.group_frames.full_health_muted"] = "Desaturate at full health",
 
     ["ui.group_frames.full_health_dimming"] = "Additional dimming",
@@ -6063,6 +6099,7 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.cooldowns.proc_glow"] = "Proc Glow",
 
+    ["ui.glow.start_animation"] = "Start Animation",
     ["ui.cooldowns.glow_cycle_duration"] = "Glow cycle duration",
 
 })
@@ -6133,8 +6170,13 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.arena.timers"] = "Arena timers",
 
+    ["ui.arena.tremor_flash"] = "Show a flash on each tick",
+    ["ui.arena.timer_flash"] = "Flash when the countdown ends",
+    ["ui.cc.invite_sound_cs2"] = "CS2-style sound",
+    ["ui.cc.invite_sound_cs2_desc"] = "The DLL plays the CS2 sound when the game window flashes in the background. Returning to the game stops the sound. Press Test and use Alt+Tab within 3 seconds.",
     ["ui.arena.timer_tremor"] = "Tremor Totem ticks",
 
+    ["ui.arena.timer_mechanics"] = "Arena mechanics",
     ["ui.arena.timer_eyes"] = "Shadow Sight crystals",
 
     ["ui.arena.timer_move"] = "Free movement",
@@ -6261,6 +6303,10 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.chat.data_bar.right"] = "Right",
 
+    ["ui.chat.always_show"] = "Always show",
+    ["ui.chat.always_class_color"] = "Always show class colors",
+    ["ui.chat.always_class_color_note"] = "When enabled, player names use class colors in all chat tabs and channels. You can’t turn off class colors for individual tabs or channels.",
+    ["ui.chat.always_class_color_desc"] = "Keeps sender class colors enabled in all channels, including new ones. Turning this off clears those checkboxes and lets you set them manually.",
     ["ui.chat.in_chat"] = "In chat",
 
     ["ui.chat.data_bar.desc"] = "Three configurable data texts below the chat window.",
@@ -6604,6 +6650,11 @@ SarychUI.RegisterUIMap("enUS", {
 
 SarychUI.RegisterUIMap("enUS", {
 
+    ["ui.unit_frames.thousands_suffix"] = "Thousands suffix",
+    ["ui.unit_frames.decimal_separator"] = "Decimal separator",
+    ["ui.unit_frames.decimal_dot"] = "Period (36.3)",
+    ["ui.unit_frames.decimal_comma"] = "Comma (36,3)",
+    ["ui.unit_frames.short_values"] = "Abbreviated values",
     ["ui.unit_frames.display_conditions"] = "Display conditions",
 
     ["ui.unit_frames.change_text_size"] = "Change text size",
@@ -6792,6 +6843,19 @@ SarychUI.RegisterUIMap("enUS", {
     ["ui.attack.style.timer"] = "Timer",
 
     ["ui.attack.style.icon"] = "Icon",
+    ["ui.frame.combat_timer"] = "Show timer",
+    ["ui.frame.combat_inside"] = "Inside the icon",
+    ["ui.frame.pseudo_title"] = "Pseudo-combat",
+    ["ui.frame.pseudo_HUNTER"] = "%sHunter%s pets",
+    ["ui.frame.pseudo_WARLOCK"] = "%sWarlock%s demons",
+    ["ui.frame.pseudo_DEATHKNIGHT"] = "%sDeath knight%s ghoul",
+    ["ui.frame.pseudo_MAGE"] = "%sMage%s water elemental",
+    ["ui.frame.pseudo_SHAMAN"] = "%sShaman%s wolves",
+    ["ui.frame.pseudo_casting"] = "Include pet casts with no visible target",
+    ["ui.frame.pseudo_hint"] = "Arena only. When a pet targets you or an ally, Sap may fail on its owner even outside combat. A translucent icon warns you of this possibility.",
+    ["ui.frame.combat_icon_settings"] = "Icon settings",
+    ["ui.frame.combat_timer_settings"] = "Timer settings",
+    ["ui.frame.combat_timer_hint"] = "Estimated time until combat ends. The digits flash for the last 3 seconds. In Icon style, the icon flashes with them and keeps flashing after zero. Blizzard style keeps its own icon animation.",
 
     ["ui.attack.icon_text_color"] = "Icon text color",
 
@@ -6968,6 +7032,9 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.interface_style.dark"] = "Dark style",
 
+    ["ui.interface_style.nameplate_border_color"] = "Nameplate border color",
+    ["ui.interface_style.nameplate_aura_borders"] = "Aura borders",
+
     ["ui.interface_style.world_font_restart"] = "Interface text updates immediately. To change or restore damage numbers and names above units, fully close and restart the game. /reload alone is not enough.",
 
     ["ui.chat.data_bar.font"] = "Information panel font",
@@ -7018,6 +7085,9 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.action_bars.move_all_desc"] = "Highlight all bars and select one with the left mouse button. The coordinate window follows the selection. Bar centers and edges snap to each other and to the screen center.",
 
+    ["ui.action_bars.show_gryphons"] = "Show gryphons",
+    ["ui.action_bars.left_gryphon"] = "Left gryphon",
+    ["ui.action_bars.right_gryphon"] = "Right gryphon",
     ["ui.action_bars.move_all_title"] = "Move all bars",
 
     ["ui.action_bars.page_eight_note"] = "Class page: Defensive Stance, Tree of Life or Shadow Dance.",
@@ -7069,6 +7139,8 @@ SarychUI.RegisterUIMap("enUS", {
     ["ui.cooldown_tracking.by_time"] = "By remaining time",
 
     ["ui.cooldown_tracking.column_direction"] = "Column direction",
+    ["ui.cooldown_tracking.column_spacing"] = "Column spacing",
+    ["ui.cooldown_tracking.row_spacing"] = "Row spacing",
 
     ["ui.cooldown_tracking.cooldown_order"] = "Cooldown order",
 
@@ -7083,6 +7155,7 @@ SarychUI.RegisterUIMap("enUS", {
     ["ui.cooldown_tracking.from_center"] = "From center",
 
     ["ui.cooldown_tracking.grow_up"] = "Grow upward",
+    ["ui.cooldown_tracking.panel"] = "Panel to configure",
     ["ui.cooldown_tracking.center_rows"] = "Center rows vertically",
 
     ["ui.cooldown_tracking.highlight_new"] = "Highlight new cooldowns",
@@ -7103,6 +7176,12 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.cooldown_tracking.original_interruptbar"] = "Original InterruptBar",
 
+    ["ui.cooldown_tracking.plates"] = "On nameplates",
+    ["ui.cooldown_tracking.plate_settings"] = "Nameplate settings",
+    ["ui.cooldown_tracking.aura_gap"] = "Gap to player auras",
+    ["ui.cooldown_tracking.audience"] = "Configure spells for",
+    ["ui.cooldown_tracking.allies"] = "Allies",
+    ["ui.cooldown_tracking.enemies"] = "Enemies",
     ["ui.cooldown_tracking.placement"] = "Placement",
 
     ["ui.cooldown_tracking.separate_interrupts"] = "Separate interrupt display",
@@ -7127,7 +7206,6 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.exhaustiontick_dd2312e9"] = "Hide the rested experience marker (ExhaustionTick) beside the experience bar, independently of its overlay textures.",
 
-    ["ui.gloss_40047f21"] = "Gloss intensity",
 
     ["ui.id_4a4df58f"] = "Add item (ID or link)",
 
@@ -7845,7 +7923,7 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.transfer_profiles.target"] = "Apply to current spec %d. Talents stay unchanged.",
 
-    ["ui.transfer_profiles.other_class"] = "Bars from another class cannot be applied. Macros and bindings are available.",
+    ["ui.transfer_profiles.other_class"] = "Action bars and talents from another class cannot be applied.",
 
     ["ui.transfer_profiles.combat"] = "Action profiles cannot be saved or applied in combat.",
 
@@ -8305,6 +8383,7 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.arena.hide_team_counts"] = "Hide team player counts",
 
+    ["ui.arena.team_counts_on_change"] = "Briefly show the count when the number of players changes",
     ["ui.arena.hide_team_counts_note"] = "Hides both teams’ player counters at the top of the screen.",
 
     ["ui.party_abilities.trinkets_inside_frame"] = "Show trinkets inside the frame",

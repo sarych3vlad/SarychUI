@@ -24,6 +24,15 @@ end
 -- One overlay implementation for both renderers. Its parent is always the
 -- existing icon, so casts, scaling and side labels keep their usual anchors.
 function module:UpdatePetLifetime(root, icon)
+    -- Both renderers report icon replacement here, even with lifetime disabled.
+    -- ElvUI can reuse the same host for a totem or a normal unit afterwards.
+    local style = SarychUI_InterfaceStyle
+    local previous = root._suiStyledPetIcon
+    if previous ~= icon and style and style.SetPlateAuraActive then
+        if previous then style:SetPlateAuraActive(previous, false) end
+        if icon and icon.texture then style:SetPlateAuraActive(icon, true, icon.texture) end
+        root._suiStyledPetIcon = icon
+    end
     local visual = lifetimeVisuals[root]
     local db = SarychUI:GetModuleProfile("health_indicators")
     local lifetimes = SarychUI.NameplatePetLifetimes

@@ -21,9 +21,6 @@ function extension:Enable()
 end
 
 function extension:GetOptions()
-    local function Refresh()
-        if SUI.OptionsCore then SUI.OptionsCore:ScheduleSmartRefresh(true) end
-    end
     local args = {
         enabled = {
             type = "toggle", name = "ui.enable_a54eaf37", order = 0,
@@ -45,7 +42,6 @@ function extension:GetOptions()
                 end
                 extension:Enable()
                 if LootHistory_UpdateButtonVisibility then LootHistory_UpdateButtonVisibility() end
-                Refresh()
             end,
         },
     }
@@ -55,16 +51,9 @@ function extension:GetOptions()
             local group = extension["Get" .. key .. "Options"](extension)
             group.name = key == "LootHistory" and SarychUI:T("ui.options_2ecf4bfaf0") or SarychUI:T("ui.options_c3f46b6a25")
             group.order, group.inline = order, true
-            local originalSet = group.args.enabled.set
-            group.args.enabled.set = function(info, value)
-                originalSet(info, value)
-                Refresh()
-            end
             if key == "pretty_lootalert" then
                 local offset = group.args.castbarOffsetEnabled
                 offset.name = SarychUI:T("ui.options_464421ba3a")
-                local offsetSet = offset.set
-                offset.set = function(info, value) offsetSet(info, value); Refresh() end
                 local position = group.args.castbarOffsetY
                 position.name = SarychUI:T("ui.options_09d695be7c")
                 position.suiFullRow = true
@@ -101,7 +90,7 @@ function extension:GetOptions()
         },
     }
     return { type = "group", name = "ui.text_ed7b24eb", args = args,
-        suiBodyDisabled = function() return DB().enabled == false end }
+        suiLiveBodyDisabled = true, suiBodyDisabled = function() return DB().enabled == false end }
 end
 
 function extension:RefreshConfig() self:Enable() end

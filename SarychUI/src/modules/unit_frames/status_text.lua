@@ -1,7 +1,7 @@
 local module = SarychUI:GetModule("frame")
 local ApplyFontScale = SarychUI.Frameworks.ApplyFontScale
 local states = {}
-local active, hooked = false, false
+local active, hooked, shortActive = false, false, false
 
 local function Settings()
     return SarychUI:GetModuleProfile("frame")
@@ -11,6 +11,24 @@ function module:GetStatusTextScale(saved)
     if not saved and not self:IsTextSectionEnabled("scale") then return 1 end
     local db = Settings()
     return math.max(0.5, math.min(1.5, tonumber(db and db.statusTextScale) or 1))
+end
+
+local function ShortNumber(value, db)
+    if value < 1000 then return tostring(value) end
+    local divisor, suffix = 1000, db.shortValueSuffix == "k" and "k" or "K"
+    if value >= 999950 then divisor, suffix = 1000000, "M" end
+    local tenths = math.floor(value * 10 / divisor + 0.5)
+    local whole, fraction = math.floor(tenths / 10), tenths % 10
+    if fraction == 0 then return whole .. suffix end
+    return whole .. (db.shortValueDecimal == "," and "," or ".") .. fraction .. suffix
+end
+
+local function ShortValuesEnabled(db)
+    return db.enabled and db.shortStatusValues == true
+end
+
+local function ShortPair(value, maximum, db)
+    return ShortNumber(value, db) .. " / " .. ShortNumber(maximum, db)
 end
 
 -- Shared text values for live BFA bars and the settings sample. Standard
@@ -23,7 +41,9 @@ function module:FormatStatusText(value, maximum, bar, mode)
             and (not bar.powerToken or bar.powerToken == "MANA")
         local left = percent and supportsPercent and (math.ceil(value / maximum * 100) .. "%") or nil
         local right = value
-        if db.bfaThousandsSeparator then
+        if ShortValuesEnabled(db) then
+            right = ShortNumber(value, db)
+        elseif db.bfaThousandsSeparator then
             right = SarychUI.Frameworks.FormatThousands(value)
         elseif bar.capNumericDisplay then
             right = TextStatusBar_CapDisplayOfNumericValue(value)
@@ -31,7 +51,8 @@ function module:FormatStatusText(value, maximum, bar, mode)
         -- Pad each displayed BFA value, including percent and resource text.
         return nil, left and (" " .. left .. " "), " " .. tostring(right) .. " "
     end
-    if percent then return math.ceil(value / maximum * 100) .. "%" end
+    if percent or (bar.showPercentage and not bar.showNumeric) then return math.ceil(value / maximum * 100) .. "%" end
+    if ShortValuesEnabled(db) then return ShortPair(value, maximum, db) end
     if bar.capNumericDisplay then
         value = TextStatusBar_CapDisplayOfNumericValue(value)
         maximum = TextStatusBar_CapDisplayOfNumericValue(maximum)
@@ -66,11 +87,24 @@ local function UpdateBar(bar, nativeRendered)
     if not state then return end
     HideSides(state)
     local db = Settings()
-    if not db or not db.enabled or db.textIndicatorMode ~= "bfa" then return end
+    if not db or not db.enabled then return end
+    local standard = db.textIndicatorMode ~= "bfa"
+    if standard and not shortActive then return end
     local value = bar:GetValue()
     local _, maximum = bar:GetMinMaxValues()
     if bar.pauseUpdates or not value or not maximum or maximum <= 0
         or (value == 0 and bar.zeroText) or not state.center:IsShown() then return end
+
+    if standard then
+        -- FrameXML already handled visibility, zero text and percentage mode.
+        if (bar.showPercentage or GetCVarBool("statusTextPercentage")) and not bar.showNumeric then return end
+        local text = ShortPair(value, maximum, db)
+        if bar.prefix and (bar.alwaysPrefix or not (bar.cvar and GetCVar(bar.cvar) == "1" and bar.textLockable)) then
+            text = bar.prefix .. " " .. text
+        end
+        state.center:SetText(text)
+        return
+    end
 
     if not state.left then
         state.left = CreateSide(bar, state, "LEFT", 2)
@@ -99,7 +133,10 @@ end
 function module:RefreshStatusText()
     if not active then return end
     local db = Settings()
-    if not db or db.textIndicatorMode ~= "bfa" then return end
+    if not db then return end
+    local short = ShortValuesEnabled(db) and true or false
+    if db.textIndicatorMode ~= "bfa" and not short and not shortActive then return end
+    shortActive = short
     for bar in pairs(states) do module:RefreshStatusBarText(bar) end
 end
 
@@ -112,6 +149,10 @@ function module:ApplyStatusTextStyle()
         hooked = true
     end
     local scale = self:GetStatusTextScale()
+    local short = ShortValuesEnabled(db) and true or false
+    -- Rebuild the center when switching from BFA with shortening still on.
+    local refresh = short or shortActive or db.textIndicatorMode == "bfa" or not self:IsTextSectionEnabled("visibility")
+    shortActive = short
     self:ForEachTextStatusBar(function(bar, center)
         if not center then return end
         local state = states[bar]
@@ -122,14 +163,12 @@ function module:ApplyStatusTextStyle()
         state.font = ApplyFontScale(center, state.font, scale)
         -- The visibility section owns fades; resizing must preserve them.
         HideSides(state)
-        if not self:IsTextSectionEnabled("visibility") or db.textIndicatorMode == "bfa" then
-            module:RefreshStatusBarText(bar)
-        end
+        if refresh then module:RefreshStatusBarText(bar) end
     end)
 end
 
 function module:ResetStatusTextStyle()
-    active = false
+    active, shortActive = false, false
     for bar, state in pairs(states) do
         HideSides(state)
         if state.font then ApplyFontScale(state.center, state.font, 1) end

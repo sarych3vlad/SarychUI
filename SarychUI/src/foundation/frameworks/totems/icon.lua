@@ -40,8 +40,8 @@ function Icon:Create(parent, texture, context)
     return view
 end
 
-function Icon:Draw(view, origin, now, context)
-    local duration = 3
+function Icon:Draw(view, origin, now, context, duration)
+    duration = duration or 3
     local start, left = SarychUI.TotemPulses:GetPhase(origin,now,duration)
     local width, height = view.timerOwner:GetWidth(), view.timerOwner:GetHeight()
     local fraction = math.min(1,left/duration)
@@ -61,13 +61,13 @@ function Icon:Draw(view, origin, now, context)
         view.edge:SetSize(width, 1)
         view.procBorder:SetSize(width * 48 / 26, height * 48 / 26)
         view.procBorder:SetAlpha(0.65 + 0.35 * math.cos((now - start) / duration * 2 * math.pi))
-        view.text:SetFontObject(GameFontHighlightSmall)
     end
     local cc = SarychUI.modules.cc
     if cc and cc.UpdateTimerText then
-        cc:UpdateTimerText(view.text, left, duration, view.timerOwner, not view.round, options[context] or options.nameplate)
+        cc:UpdateTimerText(view.text, left, duration, view.timerOwner, not view.round, options[context] or options.nameplate, width)
     else view.text:Hide() end
     view.host:Show()
+    return start
 end
 
 function Icon:Hide(view)

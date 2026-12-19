@@ -2,7 +2,6 @@
 local SUI = SarychUI
 local Transfer = SUI.Transfer
 local PROFILE_VERSION = 1
-local CATEGORIES = { macros = true, actions = true, bindings = true, talents = true }
 local EMPTY = {}
 
 local function T(key, ...)
@@ -57,7 +56,7 @@ function Transfer.SaveActionProfile()
     local store = Store(true)
     if not store then return nil, T("ui.transfer_profiles.unavailable") end
     local group = Transfer.GetActionProfileTalentGroup()
-    local data, err = Transfer.Capture(CATEGORIES, false)
+    local data, err = Transfer.Capture()
     if not data then return nil, err end
     local talents = SUI.TalentProfiles
     if talents then
@@ -130,19 +129,25 @@ function Transfer.ReadActionProfile(id, group)
         return body and Encode.Deserialize(body)
     end)
     if not ok or type(data) ~= "table" or data.version ~= PROFILE_VERSION
-        or data.character ~= entry.character or data.class ~= entry.class
-        or type(data.macros) ~= "table" or type(data.actions) ~= "table"
-        or type(data.bindings) ~= "table" then
+        or data.character ~= entry.character or data.class ~= entry.class then
         return nil, T("ui.transfer_profiles.invalid")
     end
-    -- Always return a fresh, restricted working copy. Equipment remapping may
-    -- mutate it, but must never rewrite the saved snapshot or other categories.
-    return {
-        version = data.version, character = data.character, class = data.class,
-        macros = data.macros, macroDefs = data.macroDefs,
-        actions = data.actions, bindings = data.bindings,
-        talents = type(data.talents) == "string" and data.talents or nil,
-    }
+    -- Older saves contain only bars, keys and macros. A missing category is
+    -- different from an empty table (e.g. all camera settings at defaults).
+    local copy = { version = data.version, character = data.character, class = data.class }
+    local found = false
+    for _, category in ipairs(Transfer.CATEGORIES) do
+        local key = category.key
+        if data[key] ~= nil then
+            if type(data[key]) ~= "table" then return nil, T("ui.transfer_profiles.invalid") end
+            copy[key], found = data[key], true
+        end
+    end
+    if not found then return nil, T("ui.transfer_profiles.invalid") end
+    if copy.actions or copy.macros then copy.macroDefs = data.macroDefs end
+    if copy.actions or copy.interface then copy.actionBarVisibility = data.actionBarVisibility end
+    if type(data.talents) == "string" then copy.talents = data.talents end
+    return copy
 end
 
 function Transfer.ApplyActionProfile(data, selected, targetGroup, remap, onDone, isCurrent)
@@ -150,11 +155,15 @@ function Transfer.ApplyActionProfile(data, selected, targetGroup, remap, onDone,
     if targetGroup ~= Transfer.GetActionProfileTalentGroup() then
         return false, T("ui.transfer_profiles.spec_changed")
     end
-    local selection, any = {}, false
-    for key in pairs(CATEGORIES) do
-        if selected[key] then selection[key], any = true, true end
+    local selection, hasSettings = {}, false
+    for _, category in ipairs(Transfer.CATEGORIES) do
+        local key = category.key
+        if selected[key] and type(data[key]) == "table" then
+            selection[key], hasSettings = true, true
+        end
     end
-    if not any then return false, T("ui.transfer_profiles.select_category") end
+    if selected.talents and data.talents then selection.talents = true end
+    if not hasSettings and not selection.talents then return false, T("ui.transfer_profiles.select_category") end
     if (selection.actions or selection.talents) and data.class ~= select(2, UnitClass("player")) then
         return false, T("ui.transfer_profiles.other_class")
     end
@@ -164,7 +173,7 @@ function Transfer.ApplyActionProfile(data, selected, targetGroup, remap, onDone,
             return false, T("ui.transfer_profiles.spec_changed")
         end
         if isCurrent and not isCurrent() then return false end
-        if selection.macros or selection.bindings or selection.actions then
+        if hasSettings then
             return Transfer.Import(data, selection, remap)
         end
         return true

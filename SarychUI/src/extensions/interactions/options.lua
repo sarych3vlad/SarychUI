@@ -40,11 +40,10 @@ local function Register(key, title, optionsMethod, apply)
                 modules[key] = modules[key] or {}
                 modules[key].enabled = value and true or false
                 Apply()
-                if SUI.OptionsCore then SUI.OptionsCore:ScheduleSmartRefresh(true) end
             end,
         }
         return { type = "group", name = title, args = args,
-            suiBodyDisabled = function() return not Enabled(key) end }
+            suiLiveBodyDisabled = true, suiBodyDisabled = function() return not Enabled(key) end }
     end
 end
 

@@ -257,7 +257,7 @@ local function AddBarSections(sections, display)
 		local s = style()
 		s[key] = value
 		if not (InCombatLockdown and InCombatLockdown()) then
-			if key == "castEnabled" and module.ApplySettings then module:ApplySettings()
+			if (key == "castEnabled" or key == "showTarget") and module.ApplySettings then module:ApplySettings()
 			else module:ApplyGladiusStyle() end
 			module:UpdateArenaAppearance()
 			module:UpdateTrinketCooldownColors()
@@ -366,6 +366,16 @@ local function AddBarSections(sections, display)
 			},
 		}
 	end
+	sections.targetHealth = {
+		type="group", name="ui.arena.show_target", order=10, hidden=GladiusOnly,
+		suiTitleAccent=true,
+		args={enabled={
+			type="toggle", name="ui.enable_a54eaf37", order=0,
+			disabled=function() return InCombatLockdown() end,
+			get=function() return style().showTarget == true end,
+			set=function(_, value) commit("showTarget", value == true) end,
+		}},
+	}
 	build("hp",2,25,11)
 	build("mp",3,15,10)
 	build("cast",4,18,10)
@@ -411,6 +421,11 @@ local function AddBarSections(sections, display)
 	return fill
 end
 
+local function RefreshArenaLayers()
+	local layers = SarychUI.UnitFrameLayers
+	if layers and layers.RefreshArenaEffects then layers:RefreshArenaEffects() end
+end
+
 local function ResetSection(key, db, kind)
 	local defaults = SarychUI.defaults.profile.modules.arena
 	local style = StyleSettings()
@@ -421,7 +436,8 @@ local function ResetSection(key, db, kind)
 	end
 	local function resetStyle(fields) restore(style, defaults.styles[kind], fields) end
 	if key == "displayBox" then
-		restore(db, defaults, {"showCombatIndicator","rangeCheckEnabled"})
+		restore(db, defaults, {"showCombatIndicator","rangeCheckEnabled","smoothBars"})
+		RefreshArenaLayers()
 		resetStyle({"scale","frameSpacing","showCastShield"})
 		if classic then
 			resetStyle({"fontSize","showSpecText"})
@@ -430,6 +446,8 @@ local function ResetSection(key, db, kind)
 				"barWidth","barTexture","barCustom","barColor"})
 			style.barOpacity = 100 -- do not import legacy fills again
 		end
+	elseif key == "targetHealth" then
+		resetStyle({"showTarget"})
 	elseif key == "hp" then
 		resetStyle({"hpEnabled","hpWidth","hpHeight","hpSize","hpFormat","hpThousands","hpName"})
 	elseif key == "mp" then
@@ -545,6 +563,16 @@ local function ArrangeAppearance(page)
 			classicSpec=toggles.classicSpec,
 			combatIndicator=toggles.combatIndicator,
 			rangeCheckEnabled=toggles.rangeCheckEnabled,
+			smoothBars={
+				type="toggle", name="ui.ufl.name", suiTooltip=function() return "ui.ufl.desc" end, order=4, width="full",
+				get=function() local db=GetDB(); return not db or db.smoothBars ~= false end,
+				set=function(_, value)
+					local db=GetDB(); if not db then return end
+					db.smoothBars = value == true
+					RefreshArenaLayers()
+					if not GladiusOnly() and StyleSettings().showTarget then module:ApplyGladiusStyle() end
+				end,
+			},
 		}),
 		protection=Panel("ui.arena.bars.protected",2,{
 			showCastShield=display.showCastShield,
@@ -605,9 +633,7 @@ local function TestAction(count)
 			if db.testMode == count then
 				module:StopTestMode()
 			else
-				local previous = db.testMode or 0
-				db.testMode = count
-				if not module:Test(count) then db.testMode = previous end
+				module:StartTestMode(count)
 			end
 			RefreshArenaOptions()
 		end,
@@ -666,11 +692,12 @@ local function ResetArena(db, kind)
 		db[key] = db[key] or {}
 		RestoreTable(db[key], base[key])
 	end
-	for _, key in ipairs({"showCombatIndicator","rangeCheckEnabled","diminishingDisplay","additionalInfo",
+	for _, key in ipairs({"showCombatIndicator","rangeCheckEnabled","smoothBars","diminishingDisplay","additionalInfo",
 		"showDragFrame","showGrid","testMode","arenaNumbers","arenaNumbersNameplates","arenaNumbersArenaFrames",
-		"hideGroupRaidText","retab","hideArenaTeamCountText","arenaStartEnabled"}) do
+		"hideGroupRaidText","retab","hideArenaTeamCountText","showArenaTeamCountOnChange","arenaStartEnabled"}) do
 		db[key] = base[key]
 	end
+	RefreshArenaLayers()
 	-- Only these shared controls belong to the arena page.
 	if modules.tools then
 		modules.tools.enableArenaPointer = defaults.tools.enableArenaPointer
@@ -1801,6 +1828,8 @@ function module:GetOptions()
 					core._twoPaneDetailScroll = core._twoPaneDetailScroll or {}
 					core._twoPaneDetailScroll[pathKey] = 0
 					core._addonListTabState = core._addonListTabState or {}
+					local abilities = SarychUI.extensions and SarychUI.extensions.party_abilities
+					if abilities then abilities.spellAudience = "enemies" end
 					core._addonListTabState.party_abilities = "spells"
 					core:SelectSection("sui:extensions")
 					core:Refresh()
@@ -1873,14 +1902,14 @@ function module:GetOptions()
 	ExtraSection("arenaNumbersBox", "arenaNumbers", 1)
 	local timerOptions = extra.args.arenaTimers
 	if timerOptions then
-		for index, key in ipairs({"tremor", "eyes"}) do
+		for index, key in ipairs({"tremor", "eyes", "mechanics"}) do
 			local box = timerOptions.args[key]
 			box.args.position.hidden = nil
 			box.args.position.suiBorderless = true
 			if box.args.display then box.args.display.hidden = nil end
 			local entryKey = "timer_" .. key
 			extra.args[entryKey] = box
-			ExtraSection(entryKey, "enabled", 1 + index)
+			ExtraSection(entryKey, "enabled", key == "mechanics" and 3.5 or 1 + index)
 			local settings = extra.args[entryKey].args.settings
 			settings.suiBorderless = nil
 			settings.suiTwoCol = true
@@ -1889,11 +1918,8 @@ function module:GetOptions()
 			end
 			settings.args.position = nil
 			if settings.args.display then settings.args.display.order = 0.5 end
-			local test = timerOptions.suiHeaderAction
-			extra.args[entryKey].suiTabBarExtra = {
-				type = "execute", name = "", suiTestActive = test.suiTestActive,
-				func = test.func, disabled = test.disabled,
-			}
+			extra.args[entryKey].suiTabBarExtra = box.suiTabBarExtra
+			box.suiTabBarExtra = nil
 		end
 		extra.args.arenaTimers = nil
 	end
@@ -1921,6 +1947,20 @@ function module:GetOptions()
                     db.hideArenaTeamCountText = value and true or false
                     module:ApplyTeamCountFilter()
                     RefreshArenaOptions()
+                end,
+            },
+            showOnChange = {
+                type = "toggle", name = "ui.arena.team_counts_on_change", order = 2, width = "full",
+                hidden = function()
+                    local db = GetDB(); return not (db and db.enabled and db.hideArenaTeamCountText)
+                end,
+                get = function()
+                    local db = GetDB(); return db and db.showArenaTeamCountOnChange == true
+                end,
+                set = function(_, value)
+                    local db = GetDB(); if not db then return end
+                    db.showArenaTeamCountOnChange = value and true or false
+                    module:ApplyTeamCountFilter()
                 end,
             },
             description = {

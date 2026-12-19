@@ -447,7 +447,7 @@ local function FramePositionPage(prefix, title, frameName, dragFlag, defaultX, d
                 return "ui.unit_frames.vehicle.pet_note"
             end
         end or nil,
-        suiBodyDisabled = function() return not Enabled() end, args = {
+        suiLiveBodyDisabled = true, suiBodyDisabled = function() return not Enabled() end, args = {
         enabled = {
             type = "toggle", name = "ui.enable_a54eaf37", order = 0,
             get = Enabled, disabled = InCombatLockdown,
@@ -459,7 +459,6 @@ local function FramePositionPage(prefix, title, frameName, dragFlag, defaultX, d
                 ApplyFrameSettings()
                 ApplyPositionDrag()
                 RefreshConfig()
-                if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
             end,
         },
         positionBox = PositionBox(prefix, "ui.change_frame_layout_15df02f4", frameName, dragFlag,
@@ -869,6 +868,7 @@ function module:GetOptions()
                                 desc = "ui.unit_frames.thousands_separator_desc",
                                 order = 6,
                                 hidden = function() return FrameDB().textIndicatorMode ~= "bfa" end,
+                                disabled = function() return FrameDB().shortStatusValues == true end,
                                 get = function() return FrameDB().bfaThousandsSeparator == true end,
                                 set = function(_, value)
                                     FrameDB().bfaThousandsSeparator = value and true or false
@@ -1694,11 +1694,11 @@ function module:GetOptions()
         }
     end
     frameAppearance.smoothingBox = {
-        type = "group", name = "ui.unit_frames.smoothing", inline = true,
+        type = "group", name = "ui.ufl.name", inline = true,
         disabled = function() return not IsUnitFrameLayersEnabled() end,
         args = {
             enabled = {
-                type = "toggle", order = 0,
+                type = "toggle", suiTooltip = function() return "ui.ufl.desc" end, order = 0,
                 get = function() local db = UnitFrameLayersDB(); return not db or db.smoothBars ~= false end,
                 set = function(_, value)
                     local db = UnitFrameLayersDB(); if not db then return end
@@ -1776,11 +1776,10 @@ function module:GetOptions()
             if preview and preview.ClearLiveValue then preview:ClearLiveValue() end
             if preview and preview.SetActiveKey then preview:SetActiveKey(nil) end
             RefreshConfig()
-            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
         end
         visual.args[key] = {
             type = "group", name = title, order = order, hidden = hidden, disabled = disabled,
-            suiBodyDisabled = function() return not enabled.get() end,
+            suiLiveBodyDisabled = true, suiBodyDisabled = function() return not enabled.get() end,
             args = key == "pvpBox"
                 and { enabled = enabled, icons = settings.args.icons, timer = settings.args.timer }
                 or { enabled = enabled, settings = next(settings.args) and settings or nil },
@@ -1832,19 +1831,87 @@ function module:GetOptions()
                 db.textIndicatorSections[section] = value == true
                 module:ApplyTextIndicators()
                 RefreshConfig()
-                if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
             end,
         }
         text.args[key] = {
             type = "group", name = title, order = order + 1, hidden = hidden,
-            suiBodyDisabled = function() return not enabled.get() end,
+            suiLiveBodyDisabled = true, suiBodyDisabled = function() return not enabled.get() end,
             args = { enabled = enabled, settings = settings },
         }
     end
 
+    local function HideShortValueChoices()
+        return not isEnabled() or not FrameDB().shortStatusValues
+    end
+    local function ShortValueChoice(key, label, order, values)
+        return {
+            type = "select", name = label, order = order, values = values, width = "full",
+            hidden = HideShortValueChoices,
+            get = function() return FrameDB()[key] or values.__order[1] end,
+            set = function(_, value)
+                FrameDB()[key] = value
+                module:RefreshStatusText()
+            end,
+        }
+    end
+    text.args.shortValues = {
+        type = "group", name = "ui.unit_frames.short_values", order = 7,
+        suiLiveBodyDisabled = true, suiHideBodyWhenDisabled = true,
+        suiBodyDisabled = HideShortValueChoices,
+        args = {
+            enabled = {
+                type = "toggle", name = "ui.enable_a54eaf37", order = 0,
+                get = function() return FrameDB().shortStatusValues == true end,
+                set = function(_, value)
+                    FrameDB().shortStatusValues = value == true
+                    module:RefreshStatusText()
+                    RefreshConfig()
+                    -- The collapsed page has no field visibility watchers.
+                    if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+                end,
+            },
+            suffix = ShortValueChoice("shortValueSuffix", "ui.unit_frames.thousands_suffix", 2,
+                { __order = { "K", "k" }, K = "K", k = "k" }),
+            decimal = ShortValueChoice("shortValueDecimal", "ui.unit_frames.decimal_separator", 3, {
+                __order = { ".", "," },
+                ["."] = SarychUI:T("ui.unit_frames.decimal_dot"),
+                [","] = SarychUI:T("ui.unit_frames.decimal_comma"),
+            }),
+        },
+    }
+
+    text._panelTree = { percentagesBox = true }
+    local percentages = text.args.percentagesBox
+    percentages.suiBorderless = true
+    percentages.args.settings.name = "ui.general_d40de76d"
+    percentages.args.scale = {
+        type = "group", inline = true, name = "ui.scale_e037e967", order = 2,
+        args = {
+            enabled = {
+                type = "toggle", name = "ui.action_bars.change_scale", order = 1, width = "full",
+                get = function() return FrameDB().healthPercentScaleEnabled == true end,
+                set = function(_, value)
+                    FrameDB().healthPercentScaleEnabled = value == true
+                    module:UpdateTextIndicatorFonts()
+                    RefreshConfig()
+                end,
+            },
+            value = {
+                type = "range", name = "ui.scale_e037e967", order = 2, width = "full",
+                min = 0.5, max = 2, step = 0.05, isPercent = true,
+                hidden = function() return not FrameDB().healthPercentScaleEnabled end,
+                get = function() return FrameDB().healthPercentScale or 1 end,
+                set = function(_, value)
+                    FrameDB().healthPercentScale = value
+                    module:UpdateTextIndicatorFonts()
+                end,
+            },
+        },
+    }
+
     local threat = {
         type = "group", name = "ui.unit_frames.threat_percent", order = 6, childGroups = "tab",
-        suiBodyDisabled = function() return not isOn("threatTextEnabled") end,
+        suiLiveBodyDisabled = true, suiBodyDisabled = function() return not isOn("threatTextEnabled") end,
         args = {
             enabled = {
                 type = "toggle", name = "ui.enable_a54eaf37", order = 0,
@@ -1853,7 +1920,6 @@ function module:GetOptions()
                     FrameDB().threatTextEnabled = value == true
                     module:ApplyTextIndicators()
                     RefreshConfig()
-                    if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
                 end,
             },
         },
@@ -1910,7 +1976,7 @@ function module:GetOptions()
                 local set = option.set
                 option.set = function(...)
                     set(...)
-                    RefreshFramePreviews()
+                    if SarychUI.FrameTextPreview then SarychUI.FrameTextPreview:RefreshAll() end
                 end
             end
             if option.args then BindTextPreview(option) end
@@ -1932,6 +1998,30 @@ function module:GetOptions()
     combat.args.scaleBox = { type = "group", name = "", inline = true, order = 1,
         hidden = function() return not isOn("enableCombatIndicator") end,
         args = { combat_scale = general.args.combat_scale } }
+    local function IndicatorOption(key, default, opt, legacyKey)
+        opt.width = "full"
+        if opt.type == "range" then opt.suiPreviewKey = key end
+        opt.get = function()
+            local db = FrameDB()
+            if db and db[key] ~= nil then return db[key] end
+            return legacyKey and db and db[legacyKey] or default
+        end
+        opt.set = function(_, value)
+            local db = FrameDB(); if not db then return end
+            db[key] = value
+            if module.ApplyCombatIndicator then module:ApplyCombatIndicator() end
+            OnCombatSetting(key, value)
+        end
+        return opt
+    end
+    combat.args.scaleBox.args.style = IndicatorOption("combatIndicatorStyle", "blizzard", {
+        type="select", name="ui.action_bars.appearance_type", order=1,
+        values=function() return {
+            __order={"blizzard","icon"},
+            blizzard="|cffffd700"..SarychUI:T("ui.action_bars.blizzard_interface").."|r",
+            icon=SarychUI:T("ui.attack.style.icon"),
+        } end,
+    })
     local special = combat.args.specialBox.args
     combat.args.specialBox = nil
     combat.args.eliteBox = { type = "group", inline = true, name = "ui.elite_mob_offset_a1e8986d", order = 5,
@@ -1964,15 +2054,10 @@ function module:GetOptions()
                 end,
             }
         end
-        local set = enabled.set
-        enabled.set = function(info, value)
-            set(info, value)
-            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
-        end
         combat.args[key] = {
             type = "group", name = title, order = order,
             hidden = function() return not isOn("enableCombatIndicator") end,
-            suiBodyDisabled = function() return not enabled.get() end,
+            suiLiveBodyDisabled = true, suiBodyDisabled = function() return not enabled.get() end,
             args = {
                 enabled = enabled,
                 preview = { type = "description", name = "", order = 1, width = "full",
@@ -1981,5 +2066,116 @@ function module:GetOptions()
             },
         }
     end
+    local function TimerEnabled() return isOn("combatIndicatorTimer") end
+    local function RefreshTimers()
+        if module.ApplyCombatIndicator then module:ApplyCombatIndicator() end
+        NotifyCombatPreview()
+        -- A frame only needs a navigation branch when it has a timer panel.
+        if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+    end
+    combat._panelTree = {}
+    local timerUnits = {}
+    local timerArgs = {
+        enabled={type="toggle",name="ui.enable_a54eaf37",order=0,desc="ui.frame.combat_timer_hint",
+            get=TimerEnabled, set=function(_, value)
+                local db=FrameDB(); if not db then return end
+                db.combatIndicatorTimer = value and 1 or 0
+                RefreshTimers()
+            end},
+        preview={type="description",name="",order=1,width="full",suiPreview="CombatIndicatorPreview",suiPreviewUnit="target"},
+        display={
+            type="group", inline=true, name="ui.display_settings_91ae2667", order=2,
+            hidden=function() return not TimerEnabled() end,
+            args=timerUnits,
+        },
+    }
+    for index, prefix in ipairs({"Player", "Target", "Focus"}) do
+        local unit = prefix:lower()
+        local page = combat.args[unit.."Box"]
+        local function Selected() return module:IsCombatTimerSelected(unit) end
+        local function HasTimer() return TimerEnabled() and Selected() end
+        combat._panelTree[unit.."Box"] = HasTimer
+        timerUnits[unit] = {
+            type="toggle", name=page.name, width="full", order=index,
+            get=Selected, set=function(_, value)
+                local db=FrameDB(); if not db then return end
+                db.combatIndicatorTimerUnits = db.combatIndicatorTimerUnits or {}
+                db.combatIndicatorTimerUnits[unit] = value == true
+                RefreshTimers()
+            end,
+        }
+        local function TimerOption(field, default, opt)
+            return IndicatorOption("combatIndicator"..prefix.."Timer"..field, default, opt,
+                "combatIndicatorTimer"..field)
+        end
+        page.args.settings.name = function()
+            return HasTimer() and "ui.frame.combat_icon_settings" or ""
+        end
+        page.args.timerSettings = {
+            type="group", inline=true, order=3, name="ui.frame.combat_timer_settings",
+            hidden=function() return not HasTimer() end,
+            args={
+                position=TimerOption("Position","RIGHT", {
+                    type="select", name="ui.position_a70a9ff4", order=1,
+                    values=function() return {
+                        __order={"TOP","BOTTOM","RIGHT","LEFT","CENTER"},
+                        TOP=SarychUI:T("ui.attack.position.top"), BOTTOM=SarychUI:T("ui.attack.position.bottom"),
+                        LEFT=SarychUI:T("ui.attack.position.left"), RIGHT=SarychUI:T("ui.attack.position.right"),
+                        CENTER=SarychUI:T("ui.frame.combat_inside"),
+                    } end,
+                }),
+                x=TimerOption("X",0,{type="range",name="ui.options_a3d6a6c502",order=2,min=-100,max=100,step=1}),
+                y=TimerOption("Y",0,{type="range",name="ui.options_322c955d5f",order=3,min=-100,max=100,step=1}),
+                size=TimerOption("Size",14,{type="range",name="ui.text_fbbfdb37",order=4,min=8,max=40,step=1}),
+            },
+        }
+    end
+    combat.args.timerBox = {
+        type="group", name="ui.frame.combat_timer", order=8,
+        hidden=function() return not isOn("enableCombatIndicator") end,
+        suiBodyDisabled=function() return not TimerEnabled() end,
+        args=timerArgs,
+    }
+    local function PseudoToggle(key, order, default)
+        local label = key=="enabled" and "ui.enable_a54eaf37" or "ui.frame.pseudo_"..key
+        if key ~= "enabled" and key ~= "casting" then
+            local color = RAID_CLASS_COLORS and RAID_CLASS_COLORS[key]
+            local start = color and string.format("|cff%02x%02x%02x", color.r*255+0.5,
+                color.g*255+0.5, color.b*255+0.5) or ""
+            label = SarychUI:T(label, start, color and "|r" or "")
+        end
+        return {
+            type="toggle", order=order, width="full",
+            name=label,
+            get=function()
+                local db=FrameDB()
+                local cfg=db and db.combatPseudo
+                if not cfg or cfg[key]==nil then return default end
+                return cfg[key]==true
+            end,
+            set=function(_, value)
+                local db=FrameDB()
+                if not db then return end
+                db.combatPseudo=db.combatPseudo or {}
+                db.combatPseudo[key]=value==true
+            end,
+        }
+    end
+    local pseudo = PseudoToggle("enabled", 0, false)
+    combat.args.pseudoBox = {
+        type="group", name="ui.frame.pseudo_title", order=9,
+        hidden=function() return not isOn("enableCombatIndicator") end,
+        suiLiveBodyDisabled=true, suiBodyDisabled=function() return not pseudo.get() end,
+        suiDetailFooter="ui.frame.pseudo_hint",
+        args={
+            enabled=pseudo,
+            HUNTER=PseudoToggle("HUNTER",1,true),
+            WARLOCK=PseudoToggle("WARLOCK",2,true),
+            DEATHKNIGHT=PseudoToggle("DEATHKNIGHT",3,true),
+            MAGE=PseudoToggle("MAGE",4,true),
+            SHAMAN=PseudoToggle("SHAMAN",5,false),
+            casting=PseudoToggle("casting",6,true),
+        },
+    }
     return options
 end

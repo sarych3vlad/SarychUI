@@ -320,6 +320,17 @@ function module:GetOptions()
 											if SarychUI.PlayerResourcesPreview then SarychUI.PlayerResourcesPreview:RefreshAll() end
 										end,
 									},
+									borderIntensity = {
+										type = "range", name = "ui.player_resources.border_intensity",
+										order = 4, width = "full", suiFullRow = true,
+										min = 0, max = 100, step = 1,
+										get = function() return module:GetBorderIntensity() end,
+										set = function(_, value)
+											Sub("plate").borderIntensity = value
+											module:RefreshPlateBorders()
+											if SarychUI.PlayerResourcesPreview then SarychUI.PlayerResourcesPreview:RefreshAll() end
+										end,
+									},
 								},
 							},
 							powerBox = {
@@ -411,14 +422,14 @@ function module:GetOptions()
 							},
 							layersBox = {
 								type = "group",
-								name = "ui.unitframelayers_support_2ed51314",
+								name = "ui.ufl.name",
 								order = 4,
 								inline = true,
 								args = {
 									unitFrameLayers = (function()
 										local t = Toggle("plate", "unitFrameLayers")
 										t.name = SarychUI:T("ui.enable_a54eaf37")
-										t.desc = SarychUI:T("ui.options_b8beb4fe7c")
+										t.suiTooltip = function() return "ui.ufl.desc" end
 										t.order = 1
 										t.width = "full"
 										t.set = function(_, v)

@@ -117,6 +117,40 @@ local function Prepare(frame)
     end
 end
 
+-- Wrath anchors the toast to the outside of the chat button strip.
+-- Native margin: 35 chat inset - 4 gap - 29 strip width + 1 toast offset.
+-- Clamp the shared toast only during our friend notifications. This keeps
+-- Blizzard's anchor (including top/bottom flips) live throughout a drag.
+local toastBounds
+local function RestoreToast()
+    if not toastBounds then return end
+    BNToastFrame:SetClampRectInsets(unpack(toastBounds.insets))
+    BNToastFrame:SetClampedToScreen(toastBounds.clamped)
+    toastBounds = nil
+end
+
+local function UpdateToast()
+    local toast = BNToastFrame
+    if not toast or not toast:IsShown() or not Layout:IsEnabled()
+        or (toast.toastType ~= "SarychUI_FriendOnline" and toast.toastType ~= "SarychUI_FriendOffline") then
+        RestoreToast()
+        return
+    end
+    if not toastBounds then
+        toastBounds = { insets = { toast:GetClampRectInsets() }, clamped = toast:IsClampedToScreen() }
+    end
+    local old = toastBounds.insets
+    local margin = 3 * UIParent:GetEffectiveScale() / toast:GetEffectiveScale()
+    toast:SetClampRectInsets(math.min(old[1], -margin), math.max(old[2], margin), old[3], old[4])
+    toast:SetClampedToScreen(true)
+end
+
+if BNToastFrame and type(BNToastFrame_Show) == "function" then
+    -- The native Show function assigns toastType after the frame's OnShow.
+    hooksecurefunc("BNToastFrame_Show", UpdateToast)
+    BNToastFrame:HookScript("OnHide", RestoreToast)
+end
+
 function Layout:Update()
     if updating then return end
     if not self:IsEnabled() and not next(saved) then return end
@@ -141,6 +175,7 @@ function Layout:Update()
     else
         Restore()
     end
+    UpdateToast()
     if _G.FB_ApplyChatFrameButtonSetting then _G.FB_ApplyChatFrameButtonSetting() end
     updating = false
 end

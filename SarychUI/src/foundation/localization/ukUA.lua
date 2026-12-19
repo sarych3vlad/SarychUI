@@ -6,7 +6,6 @@ do
 
 local L = {
 	["ui.personal_resources.auras_alignment"] = "Вирівнювання аур",
-	["ui.personal_resources.auras_text_scale"] = "Масштаб тексту таймера",
 	["ui.personal_resources.auras_flash"] = "Миготіння як у Blizzard",
 	["ui.personal_resources.auras_flash_desc"] = "Плавно змінювати прозорість аур протягом останньої 31 секунди, як у стандартних бафів Blizzard. Незалежно від кругового CD і тексту.",
 	["ui.personal_resources.auras_desc"] = "Показувати позитивні ефекти на вашому персонажі, накладені ним самим. Враховується повна тривалість, а не залишок часу. Постійні та чужі ефекти виключено. Текст використовує розширення перезарядок і таймерів.",
@@ -14,8 +13,12 @@ local L = {
 	["ui.personal_resources.auras_duration"] = "Тривалість менше (сек.)",
 	["ui.personal_resources.auras_cooldown"] = "Кругове CD",
 	["ui.personal_resources.auras_text"] = "Текст таймера",}
+L["ui.plates_auras.only_my_auras"] = "Показувати лише мої аури"
+L["ui.plates_auras.only_my_auras_desc"] = "У всіх групах показувати лише аури, накладені вашим персонажем. Має пріоритет над дозволами для чужих аур і налаштуванням «Зняти обмеження»."
 L["ui.plates_auras.unregistered_debuffs"] = "Показувати всі незареєстровані дебафи"
-L["ui.plates_auras.unregistered_debuffs_desc"] = "Показувати негативні аури, накладені вашим персонажем, якщо їх немає в налаштованих категоріях. Зареєстровані заклинання, зокрема вимкнені, використовують власні налаштування."
+L["ui.plates_auras.unregistered_debuffs_desc"] = "Показувати незареєстровані дебафи вашого персонажа. Щоб бачити й чужі дебафи, увімкніть «Зняти обмеження»."
+L["ui.plates_auras.unregistered_others"] = "Зняти обмеження"
+L["ui.plates_auras.unregistered_others_desc"] = "Показувати незареєстровані дебафи з усіх джерел, зокрема від інших гравців. Зареєстровані заклинання зберігають свої налаштування."
 L["ui.nameplates.legion_auto_name"] = "Розмір імені як у Legion"
 L["ui.nameplates.gcd_show_pets"] = "Показувати у вихованців"
 L["ui.nameplates.gcd_anchor_name"] = "Кріпити до імені"
@@ -37,6 +40,7 @@ L["ui.nameplates.legion_expand_target_name"] = "Розкривати ім’я �
 L["ui.nameplates.legion_preview_cast"] = "Вогняна куля"
 L["ui.nameplates.legion_reset"] = "Скинути оформлення Legion"
 L["ui.player_resources.bar_texture"] = "Текстура"
+L["ui.player_resources.border_intensity"] = "Інтенсивність обводки"
 L["ui.player_resources.texture_default"] = "За замовчуванням"
 L["ui.player_resources.texture_legion"] = "Легіон"
 L["ui.infinite_ignore.statistics_total"] = "Усього у списку: %d"
@@ -57,6 +61,11 @@ L["ui.infinite_ignore.already"] = "%s уже у списку ігноруван�
 L["ui.infinite_ignore.added"] = "%s додано до додаткового списку ігнорування."
 L["ui.infinite_ignore.removed"] = "%s видалено зі списку ігнорування."
 L["ui.infinite_ignore.missing"] = "Цього гравця немає у списку ігнорування."
+L["ui.cc.location.nameplateAuras"] = "Аури на індикаторах здоров’я"
+L["ui.cc.nameplate_auras_exempt"] = "Виняток для модуля «Аури на індикаторах здоров’я»"
+L["ui.cc.aura_tracking_exempt"] = "Виняток для розширення «Відстеження аур»"
+L["ui.cc.nameplate_auras_exempt_desc"] = "Показувати таймери аур на індикаторах здоров’я незалежно від мінімального розміру та масштабу іконок."
+L["ui.cc.aura_tracking_exempt_desc"] = "Показувати таймери відстежуваних аур незалежно від мінімального розміру та масштабу іконок."
 L["ui.cc.personal_resources_exempt"] = "Виняток для розширення «Персональний індикатор ресурсів»"
 L["ui.cc.personal_resources_exempt_desc"] = "Показувати таймери персональних ресурсів незалежно від мінімального масштабу та розміру піктограм."
 L["ui.cc.location.personalResources"] = "Персональний індикатор ресурсів"
@@ -96,7 +105,8 @@ L["ui.profiles.too_large"] = "Профіль перевищує допустим
 
 L["ui.class_color_for_health_bar_820c8c62"] = "Колір класу для смуги здоров’я"
 
-L["ui.unit_frames.smoothing"] = "Плавність індикаторів"
+L["ui.ufl.name"] = "UnitFrameLayers"
+L["ui.ufl.desc"] = "Показує очікуване зцілення й скільки шкоди можуть поглинути щити. Анімує втрату здоров’я."
 
 L["ui.unit_frames.resource_effects"] = "Текстури на смузі ресурсу гравця"
 
@@ -104,7 +114,7 @@ L["ui.unit_frames.player_class_color"] = "Player гравця: колір кла
 
 L["ui.announcements.party_abilities"] = "Оголошувати здібності союзників"
 
-L["ui.announcements.party_abilities_desc"] = "Натисніть {SUI_MODIFIER} + ЛКМ на значку здібності союзника, щоб надіслати у вибраний канал ім’я гравця та стан здібності: готова або час до завершення перезаряджання. Відображення здібностей союзників має бути ввімкнене."
+L["ui.announcements.party_abilities_desc"] = "Натисніть |cFFFFD700Alt|r + ЛКМ на значку здібності союзника, щоб надіслати у вибраний канал ім’я гравця та стан здібності: готова або час до завершення перезаряджання. Відображення здібностей союзників має бути ввімкнене."
 
 L["ui.announcements.ability_ready"] = "%s у %s готова"
 
@@ -114,6 +124,7 @@ L["ui.announcements.ability_pending"] = "%s у %s: час перезаряджа
 
 
 
+L["ui.plates_auras.spell_filter"] = "Назва або ID"
 L["ui.search.placeholder"] = "Знайти розділ…"
 
 L["ui.search.hint"] = "Швидкий перехід"
@@ -160,6 +171,8 @@ L["ui.plates_auras.reset_all"] = "Скинути все"
 
 L["ui.nameplates.distance_reset_confirm"] = "Скинути всі налаштування дистанції до неймплейта для %s?\n\nПозиція, прив’язка до імені, шрифт, контур і тінь повернуться до типових значень."
 
+L["ui.plates_auras.second_control"] = "Додаткова іконка контролю"
+L["ui.plates_auras.second_control_note"] = "Поруч з основною іконкою відображається другий за пріоритетом ефект контролю."
 L["ui.plates_auras.native_colors"] = "Оригінальні кольори рамок"
 
 L["ui.plates_auras.native_colors_desc"] = "Стандартна рамка Blizzard для дебафів: магія — синя, прокляття — фіолетова, хвороба — коричнева, отрута — зелена, без типу розвіювання — червона. Колір визначається самою аурою. Корисні ефекти залишаються без цієї рамки."
@@ -172,9 +185,15 @@ L["ui.plates_auras.position_plate"] = "до індикатора"
 
 L["ui.plates_auras.position_shared_note"] = "Позиція спільна з категорією «%s». Зміна зміщення переміщує обидві групи."
 
+L["ui.visibility.alt_key"] = "Клавіша Alt Mod"
+L["ui.visibility.alt_help"] = "Утримуйте клавішу, щоб показати вибрані елементи. Звичайна клавіша замінює свою дію в грі, поки режим увімкнено. Esc під час призначення повертає Alt."
+L["ui.visibility.alt_text"] = "Текст здоров’я та мани"
+L["ui.visibility.alt_chat"] = "Панель чату"
 L["ui.visibility.shared_key_note"] = "Можна призначити одну й ту саму клавішу для всіх типів видимості - вони перемикатимуться разом."
 
 L["ui.visibility.blacklist_required"] = "Для ввімкнення потрібен активний чорний список аур персонажа або групи."
+L["ui.visibility.frame_auras_desc"] = "Керує аурами на рамках, вибраних у «Аури → Аури на рамках → Приховати аури». Спочатку аури видно. Перше натискання приховує їх, повторне показує. Чорні списки діють окремо."
+L["ui.visibility.frame_auras_required"] = "Увімкніть «Аури → Аури на рамках → Приховати аури» й виберіть принаймні одну рамку."
 
 L["ui.addon_purpose.internal_cooldowns"] = "Показує спрацьовування та внутрішні перезарядки предметів у вікні персонажа й на панелі дій."
 
@@ -182,7 +201,10 @@ L["ui.addon_management.open"] = "Відкрити модифікації"
 
 L["ui.plates_auras.spell_priority_note"] = "Пріоритет у межах категорії: 1 - найвищий"
 
-L["ui.plates_auras.change_spell_type"] = "Змінити тип заклинання"
+L["ui.plates_auras.duplicate_spell_type"] = "Дублювати в іншій категорії"
+L["ui.plates_auras.copy_from"] = "Копія з категорії «%s»"
+L["ui.plates_auras.remove_copy"] = "Видалити копію"
+L["ui.plates_auras.move_spell"] = "Перемістити до іншої категорії"
 
 L["ui.plates_auras.custom_spell_priority"] = "Власний пріоритет заклинання"
 
@@ -206,6 +228,10 @@ L["ui.loot_preview.orb"] = "Крижана куля"
 
 L["ui.automation.choose_quality"] = "Виберіть якість предмета"
 
+L["ui.bags.quick_open"] = "Швидке відкриття"
+L["ui.bags.open_all"] = "Відкривати всі сумки"
+L["ui.bags.open_all_desc"] = "Клавіша рюкзака відкриває та закриває всі сумки."
+L["ui.bindings.replace_key"] = "Клавішу %s вже призначено для дії «%s». Перепризначити її?"
 L["ui.bags.search"] = "Рядок пошуку"
 
 L["ui.bags.sorting"] = "Сортування сумок"
@@ -546,15 +572,15 @@ L["Font_Flags_Desc"] = "Варіанти: NONE, OUTLINE, THICKOUTLINE, MONOCHROM
 
 L["Font_Size_Small"] = "Розмір шрифту (< 60 сек)"
 
-L["Font_Size_Small_Desc"] = "Розмір тексту для часу, що залишився менше 60 секунд"
+L["Font_Size_Small_Desc"] = "До 60 секунд. Розмір задано для значка шириною 36. Текст масштабується разом зі значком."
 
-L["Font_Size_Medium"] = "Розмір тексту (1-10 хв)"
+L["Font_Size_Medium"] = "Розмір тексту (1:00–9:59)"
 
-L["Font_Size_Medium_Desc"] = "Розмір тексту для 1:00–9:59 та >=10 хвилин"
+L["Font_Size_Medium_Desc"] = "Від 1:00 до 9:59. Розмір задано для значка шириною 36. Текст масштабується разом зі значком."
 
-L["Font_Size_Large"] = "Розмір тексту (>10 хв)"
+L["Font_Size_Large"] = "Розмір тексту (від 10 хв)"
 
-L["Font_Size_Large_Desc"] = "Розмір тексту для значень у хвилинах >= 10"
+L["Font_Size_Large_Desc"] = "Від 10 хвилин. Розмір задано для значка шириною 36. Текст масштабується разом зі значком."
 
 L["Default_Color"] = "Колір тексту за замовчуванням"
 
@@ -1456,6 +1482,8 @@ L["PA_OffsetX"] = "Зміщення X"
 
 L["PA_OffsetY"] = "Зміщення Y"
 
+L["PA_AdaptiveTwoRows"] = "Адаптивно у два рядки"
+L["PA_AdaptiveTwoRowsDesc"] = "Заповнює кожен стовпчик згори вниз. Непарні іконки йдуть у верхній рядок, парні — у нижній."
 L["PA_Size"] = "Розмір іконок"
 
 L["PA_Spacing"] = "Відступи"
@@ -1708,6 +1736,9 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.group_frames.snap_to_panel"] = "Примагнічувати до швидкої панелі",
 
+    ["ui.group_frames.only_my_timed_buffs"] = "Лише мої тимчасові позитивні ефекти",
+    ["ui.group_frames.show_targets"] = "Показувати цілі групи",
+    ["ui.arena.show_target"] = "Показувати ціль",
     ["ui.group_frames.full_health_muted"] = "Знебарвлювати за повного здоров’я",
 
     ["ui.group_frames.full_health_dimming"] = "Додаткове затемнення",
@@ -1742,6 +1773,7 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.cooldowns.proc_glow"] = "Світіння при активації",
 
+    ["ui.glow.start_animation"] = "Анімація початку",
     ["ui.cooldowns.glow_cycle_duration"] = "Тривалість циклу світіння",
 
 })
@@ -1782,15 +1814,15 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.alt_b8ac4fd2"] = "Показувати власників предмета в підказці лише при затиснутому {SUI_MODIFIER}.",
 
-    ["ui.quick_status_report_to_chat_hold_cffffd700alt_r__337ba482"] = "Швидкий звіт у чат: затисніть {SUI_MODIFIER} і клацніть лівою кнопкою миші по здібності, смузі HP/MP або аурі, щоб повідомити групі про готовність, ресурси або ефект.",
+    ["ui.quick_status_report_to_chat_hold_cffffd700alt_r__337ba482"] = "Швидкий звіт у чат: затисніть |cFFFFD700Alt|r і клацніть лівою кнопкою миші по здібності, смузі HP/MP або аурі, щоб повідомити групі про готовність, ресурси або ефект.",
 
-    ["ui.announce_with_cffffd700alt_r_left_click_a4f79170"] = "Оголошення через {SUI_MODIFIER} + ліва кнопка миші",
+    ["ui.announce_with_cffffd700alt_r_left_click_a4f79170"] = "Оголошення через |cFFFFD700Alt|r + ліва кнопка миші",
 
-    ["ui.with_cffffd700alt_r_left_click_on_player_target__8339c727"] = "При {SUI_MODIFIER} + ЛКМ по смугах HP/MP гравця, цілі та фокуса надсилає в чат поточний відсоток здоров’я або мани. Лише клацання мишею, не прив’язки клавіш.",
+    ["ui.with_cffffd700alt_r_left_click_on_player_target__8339c727"] = "При |cFFFFD700Alt|r + ЛКМ по смугах HP/MP гравця, цілі та фокуса надсилає в чат поточний відсоток здоров’я або мани. Лише клацання мишею, не прив’язки клавіш.",
 
-    ["ui.with_cffffd700alt_r_left_click_on_an_ability_but_5a5029ba"] = "При {SUI_MODIFIER} + ЛКМ по кнопці здібності надсилає в чат статус: готова / відновлюється / бракує ресурсу. Лише клацання мишею, не прив’язки клавіш.",
+    ["ui.with_cffffd700alt_r_left_click_on_an_ability_but_5a5029ba"] = "При |cFFFFD700Alt|r + ЛКМ по кнопці здібності надсилає в чат статус: готова / відновлюється / бракує ресурсу. Лише клацання мишею, не прив’язки клавіш.",
 
-    ["ui.with_cffffd700alt_r_left_click_on_a_player_targe_b6d4a837"] = "При {SUI_MODIFIER} + ЛКМ по значку бафа або дебафа гравця, цілі та фокуса надсилає в чат посилання на заклинання. Лише клацання мишею, не прив’язки клавіш.",
+    ["ui.with_cffffd700alt_r_left_click_on_a_player_targe_b6d4a837"] = "При |cFFFFD700Alt|r + ЛКМ по значку бафа або дебафа гравця, цілі та фокуса надсилає в чат посилання на заклинання. Лише клацання мишею, не прив’язки клавіш.",
 
     ["ui.show_percents_while_holding_cffffd700alt_r_c645b06e"] = "Показувати відсотки при затиснутому {SUI_MODIFIER}",
 
@@ -1830,7 +1862,7 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.messages_in_this_list_are_never_shown_even_while_36c1c24f"] = "Повідомлення з цього списку не показуються навіть при затиснутому {SUI_MODIFIER}.",
 
-    ["ui.show_original_errors_only_with_cffffd700alt_r_496ec38a"] = "Показувати оригінальні помилки лише з {SUI_MODIFIER}",
+    ["ui.show_original_errors_only_with_cffffd700alt_r_496ec38a"] = "Показувати помилки лише з {SUI_MODIFIER}",
 
     ["Показывать при зажатии {SUI_MODIFIER}"] = "Показувати при затиснутому {SUI_MODIFIER}",
 
@@ -1916,8 +1948,13 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.arena.timers"] = "Таймери арени",
 
+    ["ui.arena.tremor_flash"] = "Показувати спалах під час кожного тіку",
+    ["ui.arena.timer_flash"] = "Показувати спалах наприкінці відліку",
+    ["ui.cc.invite_sound_cs2"] = "Звук як у CS2",
+    ["ui.cc.invite_sound_cs2_desc"] = "Коли вікно гри блимає у фоні, DLL відтворює звук CS2. Звук припиняється після повернення до гри. Після натискання «Тест» є 3 секунди на Alt+Tab.",
     ["ui.arena.timer_tremor"] = "Тіки тотема тремтіння",
 
+    ["ui.arena.timer_mechanics"] = "Механіки арен",
     ["ui.arena.timer_eyes"] = "Кристали сутінкового зору",
 
     ["ui.arena.timer_move"] = "Вільне переміщення",
@@ -2046,6 +2083,10 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.chat.data_bar.right"] = "Праворуч",
 
+    ["ui.chat.always_show"] = "Показувати завжди",
+    ["ui.chat.always_class_color"] = "Завжди відображати колір класу",
+    ["ui.chat.always_class_color_note"] = "Поки налаштування ввімкнено, імена гравців у всіх вкладках і каналах чату мають колір класу. Вимкнути колір для окремої вкладки чи каналу неможливо.",
+    ["ui.chat.always_class_color_desc"] = "Вмикає колір класу авторів повідомлень у всіх каналах, зокрема нових. Після вимкнення всі ці позначки знімаються, і їх можна налаштувати вручну.",
     ["ui.chat.in_chat"] = "У чаті",
 
     ["ui.chat.data_bar.desc"] = "Три налаштовувані показники під вікном чату.",
@@ -2278,7 +2319,8 @@ SarychUI.RegisterUIMap("ukUA", {
 
 SarychUI.RegisterUIMap("ukUA", {
 
-    ["ui.cc.last_five_red"] = "Останні |cffff00005 секунд червоним|r",
+    ["ui.cc.last_five_red"] = "Останні |cffff0000секунди червоним|r",
+    ["ui.cc.red_threshold"] = "Показувати червоним починаючи з (сек.)",
 
     ["ui.cc.compact_minutes"] = "Показувати лише хвилини (1–10 хв)",
 
@@ -2434,6 +2476,11 @@ SarychUI.RegisterUIMap("ukUA", {
 
 SarychUI.RegisterUIMap("ukUA", {
 
+    ["ui.unit_frames.thousands_suffix"] = "Позначення тисяч",
+    ["ui.unit_frames.decimal_separator"] = "Десятковий роздільник",
+    ["ui.unit_frames.decimal_dot"] = "Крапка (36.3)",
+    ["ui.unit_frames.decimal_comma"] = "Кома (36,3)",
+    ["ui.unit_frames.short_values"] = "Скорочені значення",
     ["ui.unit_frames.display_conditions"] = "Умови відображення",
 
     ["ui.unit_frames.change_text_size"] = "Змінити розмір тексту",
@@ -2612,6 +2659,19 @@ SarychUI.RegisterUIMap("ukUA", {
     ["ui.attack.style.timer"] = "Таймер",
 
     ["ui.attack.style.icon"] = "Іконка",
+    ["ui.frame.combat_timer"] = "Показувати таймер",
+    ["ui.frame.combat_inside"] = "Усередині іконки",
+    ["ui.frame.pseudo_title"] = "Псевдобій",
+    ["ui.frame.pseudo_HUNTER"] = "Улюбленці %sмисливця%s",
+    ["ui.frame.pseudo_WARLOCK"] = "Демони %sчорнокнижника%s",
+    ["ui.frame.pseudo_DEATHKNIGHT"] = "Вовкулак %sлицаря смерті%s",
+    ["ui.frame.pseudo_MAGE"] = "Водяний елементаль %sмага%s",
+    ["ui.frame.pseudo_SHAMAN"] = "Вовки %sшамана%s",
+    ["ui.frame.pseudo_casting"] = "Враховувати чаклування улюбленця без видимої цілі",
+    ["ui.frame.pseudo_hint"] = "Лише на арені. Якщо улюбленець націлився на вас чи союзника, «Ошелешення» може не спрацювати на його власника навіть поза боєм. Напівпрозора іконка попереджає про таку можливість.",
+    ["ui.frame.combat_icon_settings"] = "Налаштування іконки",
+    ["ui.frame.combat_timer_settings"] = "Налаштування таймера",
+    ["ui.frame.combat_timer_hint"] = "Приблизний час до виходу з бою. Останні 3 секунди цифри блимають. У стилі «Іконка» разом із ними блимає іконка й продовжує блимати після нуля. У стилі Blizzard вона має власну анімацію.",
 
     ["ui.attack.icon_text_color"] = "Колір тексту на іконці",
 
@@ -2788,6 +2848,9 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.interface_style.dark"] = "Темний стиль",
 
+    ["ui.interface_style.nameplate_border_color"] = "Колір рамки індикатора здоров’я",
+    ["ui.interface_style.nameplate_aura_borders"] = "Рамки на аурах",
+
     ["ui.interface_style.world_font_restart"] = "Текст інтерфейсу змінюється відразу. Щоб змінити або відновити шрифт чисел шкоди та імен над істотами, повністю закрийте й знову запустіть гру. Одного /reload недостатньо.",
 
     ["ui.chat.data_bar.font"] = "Шрифт інформаційної панелі",
@@ -2800,6 +2863,14 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.chat.tabs_and_input"] = "Вкладки та рядок введення",
 
+    ["ui.chat.shorten_mode"] = "Режим скорочення",
+    ["ui.chat.shorten_auto"] = "Автоматично",
+    ["ui.chat.square_brackets"] = "Увімкнути квадратні дужки",
+    ["ui.chat.shorten_auto_help"] = "Автоматичний формат — 4. Алекс або [4] [Алекс]. Для гільдії та групи використовуються [G] і [P]. Ручні скорочення зберігаються.",
+    ["ui.chat.history_title"] = "Історія повідомлень",
+    ["ui.chat.history_count"] = "Кількість повідомлень",
+    ["ui.chat.history_help"] = "Стандартний ліміт історії чату можна збільшити зі 128 до 2500 повідомлень.",
+    ["ui.chat.ctrl_scroll_edge"] = "|cffffffffУвімкнути |r|cFFFFD700Ctrl|r|cffffffff для швидкого переходу на початок або в кінець чату|r",
     ["ui.chat.scroll_shortcut_note"] = "при затиснутому Shift |TInterface\\TUTORIALFRAME\\UI-TUTORIAL-FRAME:22:22:0:0:512:512:8:72:428:492|t",
 
     ["ui.interface_style.system_font"] = "Змінити шрифт усієї системи",
@@ -2848,6 +2919,9 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.action_bars.move_all_desc"] = "Виділіть усі панелі та вибирайте потрібну лівою кнопкою миші. Вікно координат перемикається на вибрану панель. Центри й краї панелей прилипають одне до одного та до центру екрана.",
 
+    ["ui.action_bars.show_gryphons"] = "Показати грифонів",
+    ["ui.action_bars.left_gryphon"] = "Лівий грифон",
+    ["ui.action_bars.right_gryphon"] = "Правий грифон",
     ["ui.action_bars.move_all_title"] = "Переміщення всіх панелей",
 
     ["ui.action_bars.page_eight_note"] = "Класова сторінка: оборонна стійка, дерево життя або танок тіней.",
@@ -2899,6 +2973,8 @@ SarychUI.RegisterUIMap("ukUA", {
     ["ui.cooldown_tracking.by_time"] = "За часом, що залишився",
 
     ["ui.cooldown_tracking.column_direction"] = "Напрямок стовпчиків",
+    ["ui.cooldown_tracking.column_spacing"] = "Відступ між стовпчиками",
+    ["ui.cooldown_tracking.row_spacing"] = "Відступ між рядками",
 
     ["ui.cooldown_tracking.cooldown_order"] = "Порядок відновлення",
 
@@ -2913,6 +2989,7 @@ SarychUI.RegisterUIMap("ukUA", {
     ["ui.cooldown_tracking.from_center"] = "Від центру",
 
     ["ui.cooldown_tracking.grow_up"] = "Ріст угору",
+    ["ui.cooldown_tracking.panel"] = "Панель для налаштування",
     ["ui.cooldown_tracking.center_rows"] = "Розташовувати відносно центру",
 
     ["ui.cooldown_tracking.highlight_new"] = "Виділяти нове відновлення",
@@ -2933,6 +3010,12 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.cooldown_tracking.original_interruptbar"] = "Оригінальний InterruptBar",
 
+    ["ui.cooldown_tracking.plates"] = "На індикаторах",
+    ["ui.cooldown_tracking.plate_settings"] = "Налаштування на індикаторах",
+    ["ui.cooldown_tracking.aura_gap"] = "Відступ до здібностей гравця",
+    ["ui.cooldown_tracking.audience"] = "Для кого налаштувати",
+    ["ui.cooldown_tracking.allies"] = "Союзники",
+    ["ui.cooldown_tracking.enemies"] = "Противники",
     ["ui.cooldown_tracking.placement"] = "Розміщення",
 
     ["ui.cooldown_tracking.separate_interrupts"] = "Окреме відображення переривань",
@@ -2957,7 +3040,6 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.exhaustiontick_dd2312e9"] = "Приховує маркер відпочинку (ExhaustionTick) біля смуги досвіду, окремо від накладних текстур досвіду.",
 
-    ["ui.gloss_40047f21"] = "Яскравість блиску",
 
     ["ui.id_4a4df58f"] = "Додати предмет (ID чи посилання)",
 
@@ -3677,7 +3759,7 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.transfer_profiles.target"] = "Застосувати до поточної спеціалізації %d. Таланти не змінюються.",
 
-    ["ui.transfer_profiles.other_class"] = "Панелі іншого класу недоступні. Можна застосувати макроси та клавіші.",
+    ["ui.transfer_profiles.other_class"] = "Панелі дій і таланти іншого класу застосувати не можна.",
 
     ["ui.transfer_profiles.combat"] = "Збереження та застосування профілю панелей недоступні в бою.",
 
@@ -3987,6 +4069,7 @@ SarychUI.RegisterUIMap("ukUA", {
 
     ["ui.arena.hide_team_counts"] = "Приховувати кількість гравців у командах",
 
+    ["ui.arena.team_counts_on_change"] = "Ненадовго показувати при зміні кількості гравців",
     ["ui.arena.hide_team_counts_note"] = "Прибирає лічильник обох команд угорі екрана.",
 
     ["ui.party_abilities.trinkets_inside_frame"] = "Показувати тринкети всередині рамки",

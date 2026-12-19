@@ -151,14 +151,6 @@ local function Ensure(frame, icon)
     end
     -- Some icons only need the radial shade, without the extra black underlay.
     state.noDarken = frame.__suiTextureCooldownNoDarken == true
-    -- Per-owner contrast; other consumers keep the established .4 underlay.
-    local darkenAlpha = tonumber(frame.__suiTextureCooldownDarkenAlpha) or .4
-    if darkenAlpha ~= darkenAlpha then darkenAlpha = .4 end
-    darkenAlpha = min(1, max(0, darkenAlpha))
-    if state.darkenAlpha ~= darkenAlpha then
-        state.darken:SetVertexColor(0, 0, 0, darkenAlpha)
-        state.darkenAlpha = darkenAlpha
-    end
     if state.icon ~= icon then
         -- All three regions share the icon's host, scale and depth. Timer/stack
         -- text and glow borders remain on OVERLAY above the cooldown.

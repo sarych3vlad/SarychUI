@@ -10,13 +10,16 @@ local Combo = {}
 SarychUI.ComboPointRow = Combo
 
 -- Invalidate aura anchors when a nameplate row changes visibility/geometry.
--- PRD rows never bind here; placement follows the row via SetPoint.
+-- Only vertical changes affect auras. Horizontal layout belongs to each plate style.
 local function RefreshAuraLift(bar, hiding)
     local root = bar._auraRoot
     if not root or root._suiComboOwner ~= bar then return end
     local lift = not hiding and bar._auraAbove and bar:IsVisible() and
         math.max(0, bar:GetHeight() + AURA_ROW_GAP) * bar:GetEffectiveScale() or 0
-    if math.abs((root._suiComboLift or 0) - lift) < .001 then return end
+    local y = lift > 0 and bar._auraY * bar:GetEffectiveScale() or 0
+    if math.abs((root._suiComboLift or 0) - lift) < .001 and root._suiComboY == y
+        and root._suiComboAnchor == bar._auraAnchor then return end
+    root._suiComboY, root._suiComboAnchor = y, bar._auraAnchor
     root._suiComboLift = lift
     if _G.sarPlatesAuras_UpdatePlateLayout then _G.sarPlatesAuras_UpdatePlateLayout(root) end
 end
@@ -25,6 +28,7 @@ function Combo.BindNameplate(bar, root)
         local old = bar._auraRoot
         if old and old._suiComboOwner == bar then
             old._suiComboOwner, old._suiComboLift = nil, nil
+            old._suiComboY, old._suiComboAnchor = nil, nil
             if _G.sarPlatesAuras_UpdatePlateLayout then _G.sarPlatesAuras_UpdatePlateLayout(old) end
         end
         bar._auraRoot = root
@@ -246,9 +250,10 @@ function Combo.Layout(bar,anchor,settings,inheritScale)
     if inheritScale then bar:SetScale(Icons.Bounded(settings.comboScale,.8,.1,2)) end
     local bottom=(settings.comboAnchor or "BOTTOM")=="BOTTOM"
     bar:ClearAllPoints()
+    bar._auraAnchor = anchor
+    bar._auraY = (bottom and -3 or 3)+Icons.Bounded(settings.comboY,0,-200,200)
     bar:SetPoint(bottom and "TOP" or "BOTTOM",anchor,bottom and "BOTTOM" or "TOP",
-        Icons.Bounded(settings.comboX,0,-200,200),
-        (bottom and -3 or 3)+Icons.Bounded(settings.comboY,0,-200,200))
+        Icons.Bounded(settings.comboX,0,-200,200), bar._auraY)
     bar._auraAbove = not bottom
     RefreshAuraLift(bar)
 end

@@ -747,6 +747,9 @@ end
 
 -- Apply gryphons settings (from sarMainMenuBar/panelVisual.lua)
 local function ApplyGryphonsSettings()
+    if module.FreeStyle and module.FreeStyle.active then
+        return module.FreeStyle:LayoutGryphons()
+    end
     local hideGryphons = GetSetting('hideGryphons', false)
     
     if MainMenuBarLeftEndCap then

@@ -930,8 +930,7 @@ local function applyImport(window)
 	end
 end
 
--- Saved action profiles share macro/equipment handling, without the text input
--- or reload prompt used by the broader game-settings import.
+-- Saved characters share the importers and macro/equipment confirmation.
 function SarychUI:ApplySavedTransferProfile(data, selected, targetGroup, isCurrent, done)
 	local function cancel()
 		if isCurrent() then done(false) end
@@ -945,6 +944,10 @@ function SarychUI:ApplySavedTransferProfile(data, selected, targetGroup, isCurre
 				if not isCurrent() then return end
 				if err then SarychUI:Print(err) end
 				done(ok)
+				if ok and (selected.chat or selected.interface or selected.graphics
+					or (selected.actions and data.actionBarVisibility)) then
+					SarychUI:Print(T("ui.options_4f38ea2bfd"))
+				end
 			end
 			local ok, err, waiting = Transfer.ApplyActionProfile(data, selected, targetGroup, remap, complete, isCurrent)
 			if not waiting then complete(ok, err) end

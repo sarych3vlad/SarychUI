@@ -169,9 +169,6 @@ function module:GetNativeResourceOptions()
                 function() return math.floor((module[maxMethod] and module[maxMethod](module) or 2)*100)/100 end,
                 defaultScale,4,.01),
         }}
-        if prefix=="nativeTotem" then
-            group.args.timerScale=range("TimerScale",Text("Масштаб нижнего таймера","Lower timer scale"),.5,2,1.6,5,.05)
-        end
         return group
     end
     local function refresh()

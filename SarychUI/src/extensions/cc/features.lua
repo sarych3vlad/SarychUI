@@ -1,3 +1,4 @@
+local _, private = ...
 local module = SarychUI.modules.cc
 -- Runtime owned by cc; legacy tools profile keys are preserved.
 local S = {}
@@ -15,15 +16,13 @@ local function TimersDB()
 	local modules = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
 	return modules and modules[TIMERS_MODULE]
 end
-
-
-S.inviteCountdownFrame, S.inviteCountdownEventFrame, S.inviteCountdownPopupTimerFrame = nil, nil, nil
+S.inviteCountdownFrame, S.inviteCountdownEventFrame = nil, nil
 
 S.inviteCountdownInitialized, S.inviteTrackers, S.pvpFirstTrigger, S.popupTimer = false, nil, 0, nil
 
 S.startInviteTracker, S.stopInviteTracker, S.startInvitePopupTimer, S.stopInvitePopupTimer = nil, nil, nil, nil
 
-S.updateInvitePopupTimer, S.anchorInviteUnder, S.setInviteSmartText, S.hookInvitePopupButtons = nil, nil, nil, nil
+S.updateInvitePopupTimer, S.anchorInviteUnder, S.setInviteSmartText = nil, nil, nil
 
 S.arenaCountdownFrame, S.arenaCountdownEventFrame, S.arenaCountdownInitialized, S.arenaTracker = nil, nil, false, nil
 
@@ -45,10 +44,16 @@ end
 local function IsInviteCountdownEnabled()
     local db = TimersDB()
     if not db or not db.enabled then return false end
-    return db.enableInviteCountdown == 1
+    return db.enableInviteCountdown == 1 or db.enableInviteCountdown == true
 end
 
 local function GetInviteDuration(kind)
+    -- The Wrath proposal has no expiration field. Preserve the Circle estimate
+    -- and use DBM-Warmane's 40s deadline on known Warmane connections.
+    if kind == "LFG" then
+        local host = GetCVar and GetCVar("realmList")
+        if type(host) == "string" and host:lower():find("warmane.com", 1, true) then return 40 end
+    end
     return S.INVITE_DEFAULTS[kind] or 30
 end
 
@@ -90,64 +95,50 @@ local function InvitePVPConfirmPopupShown()
     end
 end
 
-function SarychUI.modules.cc:ApplyInviteCountdown()
-    local db = TimersDB()
-    if not db or not db.enabled then
-        -- Disable if module is disabled
-        if S.inviteCountdownInitialized then
-            SarychUI.modules.cc:DisableInviteCountdown()
-        end
-        return
-    end
+local function StopInviteTick()
+    if S.inviteTick then S.inviteTick:Cancel(); S.inviteTick = nil end
+end
 
-    if db.enableInviteCountdown == 1 then
-        -- Enable if not already enabled
-        if not S.inviteCountdownInitialized then
-            SarychUI.modules.cc:EnableInviteCountdown()
-        end
-
-        -- Если сейчас уже открыт подходящий попап/диалог - запустить таймеры сразу
-        if S.inviteCountdownInitialized then
-            local dlg = InviteLFGDialog()
-            if dlg and S.popupTimer and not S.popupTimer.active then
-                S.startInvitePopupTimer(dlg, GetInviteDuration("LFG") or 30)
-            end
-
-            local pp = InvitePartyPopupShown()
-            if pp and S.inviteTrackers and S.inviteTrackers.PARTY and not S.inviteTrackers.PARTY.active then
-                S.startInviteTracker(S.inviteTrackers.PARTY, pp)
-            end
-
-            local pvp = InvitePVPConfirmPopupShown()
-            if pvp and S.popupTimer and not S.popupTimer.active then
-                S.startInvitePopupTimer(pvp, 59.5)
-            end
+local function SyncInviteTick()
+    if S.popupTimer.active or S.inviteTrackers.PARTY.active then
+        if not S.inviteTick then
+            S.inviteTick = private.Compat.Timer.NewTicker(.1, S.tickInvites)
         end
     else
-        -- Disable if enabled
-        if S.inviteCountdownInitialized then
-            SarychUI.modules.cc:DisableInviteCountdown()
-        end
+        StopInviteTick()
     end
 end
 
-function SarychUI.modules.cc:EnableInviteCountdown()
-    local db = TimersDB()
-    if not db or not db.enabled then return end
+function module:ApplyInviteCountdown()
+    if not IsInviteCountdownEnabled() then self:DisableInviteCountdown(); return end
+    if not S.inviteCountdownInitialized then self:EnableInviteCountdown() end
+    local dlg = InviteLFGDialog()
+    if dlg and dlg:IsVisible() and not S.popupTimer.active then
+        S.startInvitePopupTimer(dlg, GetInviteDuration("LFG"))
+    end
+    local party = InvitePartyPopupShown()
+    if party then S.startInviteTracker(S.inviteTrackers.PARTY, party) end
+    local pvp = InvitePVPConfirmPopupShown()
+    if pvp and not S.popupTimer.active then S.startInvitePopupTimer(pvp, 59.5) end
+end
 
-    if S.inviteCountdownInitialized then return end -- Already enabled
+function module:EnableInviteCountdown()
+    if S.inviteCountdownInitialized or not IsInviteCountdownEnabled() then return end
 
-    -- Create main countdown frame
-    S.inviteCountdownFrame = CreateFrame("Frame", nil, UIParent)
-    S.inviteCountdownFrame:SetSize(110, 24)
-    S.inviteCountdownFrame:SetFrameStrata("DIALOG")
-    S.inviteCountdownFrame:SetFrameLevel(1000)
-    S.inviteCountdownFrame.text = S.inviteCountdownFrame:CreateFontString(nil, "OVERLAY")
+    if not S.inviteCountdownFrame then
+        local frame = CreateFrame("Frame", nil, UIParent)
+        frame:SetSize(110, 24)
+        frame:SetFrameStrata("DIALOG")
+        frame:SetFrameLevel(1000)
+        frame.text = frame:CreateFontString(nil, "OVERLAY")
+        frame.text:SetAllPoints()
+        frame.text:SetShadowColor(0, 0, 0, 1)
+        frame.text:SetShadowOffset(1, -1)
+        frame.text:SetTextColor(1, 1, 1)
+        frame:Hide()
+        S.inviteCountdownFrame = frame
+    end
     GetInviteFontSize(S.inviteCountdownFrame.text, S.INVITE_FONT_SIZE)
-    S.inviteCountdownFrame.text:SetAllPoints()
-    S.inviteCountdownFrame.text:SetShadowColor(0, 0, 0, 1)
-    S.inviteCountdownFrame.text:SetShadowOffset(1, -1)
-    S.inviteCountdownFrame:Hide()
 
     -- Trackers for different invite types
     S.inviteTrackers = {}
@@ -158,11 +149,8 @@ function SarychUI.modules.cc:EnableInviteCountdown()
             showAt = 0,
             deadline = 0,
             anchor = nil,
-            userClicked = false,
         }
     end
-    S.inviteTrackers.PVP = NewTracker("PVP")
-    S.inviteTrackers.LFG = NewTracker("LFG")
     S.inviteTrackers.PARTY = NewTracker("PARTY")
 
     S.pvpFirstTrigger = 0
@@ -183,37 +171,35 @@ function SarychUI.modules.cc:EnableInviteCountdown()
         S.inviteCountdownFrame:SetPoint("TOP", a, "BOTTOM", 0, -6)
     end
 
-    -- Set text function
     S.setInviteSmartText = function(sec)
-        GetInviteFontSize(S.inviteCountdownFrame.text, S.INVITE_FONT_SIZE)
-        if sec < 1 then
-            S.inviteCountdownFrame:Hide()
-            return
-        end
-        S.inviteCountdownFrame.text:SetTextColor(1, 1, 1)
         local compact = SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(sec)
-        S.inviteCountdownFrame.text:SetText(compact and (" "..compact.." ") or format(" %d ", floor(sec + 0.5)))
+        local text = compact and (" "..compact.." ") or format(" %d ", math.ceil(sec))
+        if text ~= S.lastPartyText then
+            S.inviteCountdownFrame.text:SetText(text)
+            S.lastPartyText = text
+        end
     end
 
     -- Start tracker
     S.startInviteTracker = function(tr, anchorFrame)
         if not IsInviteCountdownEnabled() then return end
+        if tr.active and tr.anchor == anchorFrame then return end
         tr.active = true
-        tr.userClicked = false
         tr.showAt = GetTime()
         tr.deadline = tr.showAt + (GetInviteDuration(tr.kind) or 30)
         tr.anchor = anchorFrame
         S.anchorInviteUnder(tr.anchor)
+        S.setInviteSmartText(tr.deadline - tr.showAt)
         S.inviteCountdownFrame:Show()
+        SyncInviteTick()
     end
 
     -- Stop tracker
     S.stopInviteTracker = function(tr)
         tr.active = false
         tr.showAt, tr.deadline, tr.anchor = 0, 0, nil
-        if not (S.inviteTrackers.PVP.active or S.inviteTrackers.LFG.active or S.inviteTrackers.PARTY.active) then
-            S.inviteCountdownFrame:Hide()
-        end
+        S.inviteCountdownFrame:Hide()
+        SyncInviteTick()
     end
 
     -- Start popup timer
@@ -221,8 +207,8 @@ function SarychUI.modules.cc:EnableInviteCountdown()
         if not IsInviteCountdownEnabled() then return end
         if not popup then return end
 
-        -- Если таймер уже активен для этого попапа, сначала останавливаем его
-        if S.popupTimer.active and S.popupTimer.popup == popup then
+        if S.popupTimer.active then
+            if S.popupTimer.popup == popup then return end
             S.stopInvitePopupTimer()
         end
 
@@ -238,16 +224,14 @@ function SarychUI.modules.cc:EnableInviteCountdown()
             -- Сохраняем очищенный оригинальный текст
             S.popupTimer.active = true
             S.popupTimer.popup = popup
+            S.popupTimer.isLFG = popup == InviteLFGDialog()
+            S.popupTimer.portScale = nil
             S.popupTimer.deadline = GetTime() + duration
             S.popupTimer.originalText1 = cleanText
             S.popupTimer.originalText2 = button2 and (button2:GetText() or ""):gsub("%s*%(%d+%)%s*$", "") or ""
 
-            -- Восстанавливаем очищенный текст на кнопке
-            button1:SetText(cleanText)
-
-            if S.inviteCountdownPopupTimerFrame then
-                S.inviteCountdownPopupTimerFrame:Show()
-            end
+            S.popupTimer.lastSeconds = nil
+            SyncInviteTick()
         end
     end
 
@@ -264,103 +248,91 @@ function SarychUI.modules.cc:EnableInviteCountdown()
         S.popupTimer.deadline = 0
         S.popupTimer.originalText1 = ""
         S.popupTimer.originalText2 = ""
-        if S.inviteCountdownPopupTimerFrame then
-            S.inviteCountdownPopupTimerFrame:Hide()
-        end
+        SyncInviteTick()
     end
 
     -- Update popup timer
     S.updateInvitePopupTimer = function()
         if not S.popupTimer.active or not S.popupTimer.popup then return end
-        local left = S.popupTimer.deadline - GetTime()
+        local timer, now = S.popupTimer, GetTime()
+        local popup = timer.popup
+        if not popup:IsVisible() then S.stopInvitePopupTimer(); return end
+        local left = timer.deadline - now
+        if not timer.isLFG and GetBattlefieldPortExpiration and type(popup.data) == "number" then
+            local remaining = GetBattlefieldPortExpiration(popup.data)
+            if remaining and remaining > 0 then
+                -- Retain units through the last second on millisecond-based cores.
+                timer.portScale = timer.portScale or (remaining > 1000 and 1000 or 1)
+                left = remaining / timer.portScale
+                timer.deadline = now + left
+            elseif timer.portScale then
+                left = 0
+            end
+        end
         if left <= 0 then
             S.stopInvitePopupTimer()
             return
         end
-        local seconds = (SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(left)) or floor(left + 0.5)
+        local seconds = (SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(left)) or math.ceil(left)
+        if seconds == timer.lastSeconds then return end
         local button1 = GetInvitePopupButtons(S.popupTimer.popup)
         if button1 and S.popupTimer.originalText1 then
+            timer.lastSeconds = seconds
             button1:SetText(S.popupTimer.originalText1 .. " (" .. seconds .. ")")
         end
     end
 
-    -- Create popup timer frame
-    S.inviteCountdownPopupTimerFrame = CreateFrame("Frame")
-    S.inviteCountdownPopupTimerFrame:Hide()
-    local pfAcc = 0
-    S.inviteCountdownPopupTimerFrame:SetScript("OnUpdate", function(self, elapsed)
-        -- ПРОВЕРЯЕМ, ВКЛЮЧЕН ЛИ МОДУЛЬ
-        if not IsInviteCountdownEnabled() then return end
-
-        pfAcc = pfAcc + elapsed
-        if pfAcc < S.INVITE_TICK then return end
-        pfAcc = 0
+    -- One cancellable job while either invite is active. The popup and
+    -- party label can overlap, but never schedule the same update twice.
+    S.tickInvites = function()
+        if not IsInviteCountdownEnabled() then module:DisableInviteCountdown(); return end
         S.updateInvitePopupTimer()
-    end)
-
-    -- Hook popup buttons
-    S.hookInvitePopupButtons = function(popup, tr)
-        for i=1,3 do
-            local btn = popup["button"..i]
-            if btn and btn.HookScript and not btn.__ic_hooked then
-                btn.__ic_hooked = true
-                btn:HookScript("OnClick", function() tr.userClicked = true end)
-            end
+        local tr = S.inviteTrackers.PARTY
+        if not tr.active then return end
+        local left = tr.deadline - GetTime()
+        if tr.anchor and tr.anchor.timeleft and tr.anchor.timeleft > 0 then left = tr.anchor.timeleft end
+        if left <= 0 or (tr.anchor and tr.anchor.IsShown and not tr.anchor:IsShown()) then
+            S.stopInviteTracker(tr)
+        elseif left < 1 then
+            S.inviteCountdownFrame:Hide()
+        else
+            S.setInviteSmartText(left)
         end
     end
 
-    -- Main OnUpdate
-    local acc = 0
-    S.inviteCountdownFrame:SetScript("OnUpdate", function(self, elapsed)
-        -- ПРОВЕРЯЕМ, ВКЛЮЧЕН ЛИ МОДУЛЬ
-        if not IsInviteCountdownEnabled() then return end
-
-        acc = acc + elapsed
-        if acc < S.INVITE_TICK then return end
-        acc = 0
-
-        S.updateInvitePopupTimer()
-
-        local order = {"LFG", "PVP", "PARTY"}
-        local drawn = false
-
-        for _,k in ipairs(order) do
-            local tr = S.inviteTrackers[k]
-            if tr.active then
-                if tr.anchor and tr.anchor.IsShown and tr.anchor:IsShown() then
-                    S.anchorInviteUnder(tr.anchor)
-                end
-                local left = tr.deadline - GetTime()
-                if left <= 0 then
-                    S.stopInviteTracker(tr)
-                else
-                    S.setInviteSmartText(left)
-                    drawn = true
-                    break
-                end
-            end
-        end
-
-        if not drawn and not (S.inviteTrackers.PVP.active or S.inviteTrackers.LFG.active or S.inviteTrackers.PARTY.active) then
-            S.inviteCountdownFrame:Hide()
-        end
-    end)
-
     -- Hook StaticPopups function
     local function HookStaticPopups()
+        -- Start the visible timer on either popup show or proposal event.
+        local ready = _G.LFDDungeonReadyPopup or InviteLFGDialog()
+        if ready and ready.HookScript and not ready.__suiCountdownHooked then
+            ready.__suiCountdownHooked = true
+            ready:HookScript("OnShow", function()
+                if not S.inviteCountdownInitialized or not IsInviteCountdownEnabled() then return end
+                S.startInvitePopupTimer(InviteLFGDialog(), GetInviteDuration("LFG"))
+            end)
+            local function StopProposal()
+                local timer = S.popupTimer
+                if timer and timer.active and timer.isLFG then S.stopInvitePopupTimer() end
+            end
+            ready:HookScript("OnHide", StopProposal)
+            -- After accepting, the status panel can replace the dialog
+            -- without hiding the parent popup.
+            local dialog = InviteLFGDialog()
+            if dialog and dialog ~= ready and dialog.HookScript then
+                dialog:HookScript("OnHide", StopProposal)
+            end
+        end
         for i=1,4 do
             local p = _G["StaticPopup"..i]
             if p and not p.__ic_hooked then
                 p.__ic_hooked = true
                 p:HookScript("OnShow", function(self)
                     -- ПРОВЕРЯЕМ, ВКЛЮЧЕН ЛИ МОДУЛЬ
-                    if not IsInviteCountdownEnabled() then return end
+                    if not S.inviteCountdownInitialized or not IsInviteCountdownEnabled() then return end
 
                     if self.which == "PARTY_INVITE" then
-                        S.hookInvitePopupButtons(self, S.inviteTrackers.PARTY)
                         S.startInviteTracker(S.inviteTrackers.PARTY, self)
                     elseif self.which == "CONFIRM_BATTLEFIELD_ENTRY" or self.which == "CONFIRM_ARENA_ENTRY" then
-                        S.hookInvitePopupButtons(self, S.inviteTrackers.PVP)
                         local currentTime = GetTime()
                         if S.pvpFirstTrigger == 0 then
                             S.pvpFirstTrigger = currentTime
@@ -374,14 +346,12 @@ function SarychUI.modules.cc:EnableInviteCountdown()
                     end
                 end)
                 p:HookScript("OnHide", function(self)
-                    if not IsInviteCountdownEnabled() then return end
+                    if not S.inviteCountdownInitialized or not IsInviteCountdownEnabled() then return end
 
-                    if self.which == "PARTY_INVITE" then
+                    if S.inviteTrackers.PARTY.anchor == self then
                         S.stopInviteTracker(S.inviteTrackers.PARTY)
-                    elseif self.which == "CONFIRM_BATTLEFIELD_ENTRY" or self.which == "CONFIRM_ARENA_ENTRY" then
-                        S.stopInviteTracker(S.inviteTrackers.PVP)
-                        S.stopInvitePopupTimer()
                     end
+                    if S.popupTimer.popup == self then S.stopInvitePopupTimer() end
                 end)
             end
         end
@@ -391,14 +361,17 @@ function SarychUI.modules.cc:EnableInviteCountdown()
     HookStaticPopups()
 
     -- Event frame
-    S.inviteCountdownEventFrame = CreateFrame("Frame")
+    S.inviteCountdownEventFrame = S.inviteCountdownEventFrame or CreateFrame("Frame")
     S.inviteCountdownEventFrame:RegisterEvent("PLAYER_LOGIN")
     S.inviteCountdownEventFrame:RegisterEvent("LFG_PROPOSAL_SHOW")
     S.inviteCountdownEventFrame:RegisterEvent("LFG_PROPOSAL_SUCCEEDED")
     S.inviteCountdownEventFrame:RegisterEvent("LFG_PROPOSAL_FAILED")
-    S.inviteCountdownEventFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
+    S.inviteCountdownEventFrame:RegisterEvent("LFG_PROPOSAL_UPDATE")
+    S.inviteCountdownEventFrame:RegisterEvent("PLAYER_LEAVING_WORLD")
+    S.inviteCountdownEventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    S.inviteCountdownEventFrame:RegisterEvent("PARTY_MEMBERS_CHANGED")
     S.inviteCountdownEventFrame:RegisterEvent("PARTY_INVITE_REQUEST")
-    S.inviteCountdownEventFrame:RegisterEvent("UPDATE_BATTLEFIELD_STATUS")
+
 
     S.inviteCountdownEventFrame:SetScript("OnEvent", function(self, event)
         -- ПРОВЕРЯЕМ, ВКЛЮЧЕН ЛИ МОДУЛЬ
@@ -410,15 +383,21 @@ function SarychUI.modules.cc:EnableInviteCountdown()
         elseif event == "LFG_PROPOSAL_SHOW" then
             local dlg = InviteLFGDialog()
             if dlg then
-                if S.inviteTrackers.LFG.active then S.stopInviteTracker(S.inviteTrackers.LFG) end
                 S.startInvitePopupTimer(dlg, GetInviteDuration("LFG") or 30)
             end
+        elseif event == "LFG_PROPOSAL_UPDATE" then
+            if S.popupTimer.isLFG and S.popupTimer.active and GetLFGProposal then
+                local exists, _, _, _, _, _, responded = GetLFGProposal()
+                if not exists or responded then S.stopInvitePopupTimer() end
+            end
         elseif event == "LFG_PROPOSAL_SUCCEEDED" or event == "LFG_PROPOSAL_FAILED" then
+            if S.popupTimer.isLFG then S.stopInvitePopupTimer() end
+        elseif event == "PLAYER_LEAVING_WORLD" or event == "PLAYER_ENTERING_WORLD" then
             S.stopInvitePopupTimer()
-        elseif event == "PARTY_INVITE_REQUEST" or event == "GROUP_ROSTER_UPDATE" then
+            S.stopInviteTracker(S.inviteTrackers.PARTY)
+        elseif event == "PARTY_INVITE_REQUEST" or event == "PARTY_MEMBERS_CHANGED" then
             local p = InvitePartyPopupShown()
             if p then
-                if S.inviteTrackers.PARTY.active then S.stopInviteTracker(S.inviteTrackers.PARTY) end
                 S.startInviteTracker(S.inviteTrackers.PARTY, p)
             end
         end
@@ -430,17 +409,9 @@ end
 function SarychUI.modules.cc:DisableInviteCountdown()
     if not S.inviteCountdownInitialized then return end
 
-    -- Hide frame
-    if S.inviteCountdownFrame then
-        S.inviteCountdownFrame:Hide()
-        S.inviteCountdownFrame:SetScript("OnUpdate", nil)
-    end
-
-    -- Stop popup timer
-    if S.inviteCountdownPopupTimerFrame then
-        S.inviteCountdownPopupTimerFrame:Hide()
-        S.inviteCountdownPopupTimerFrame:SetScript("OnUpdate", nil)
-    end
+    StopInviteTick()
+    S.tickInvites = nil
+    S.inviteCountdownFrame:Hide()
 
     -- Restore popup button texts
     if S.popupTimer and S.popupTimer.popup then
@@ -467,7 +438,6 @@ function SarychUI.modules.cc:DisableInviteCountdown()
     S.updateInvitePopupTimer = nil
     S.anchorInviteUnder = nil
     S.setInviteSmartText = nil
-    S.hookInvitePopupButtons = nil
 
     S.inviteCountdownInitialized = false
 end
@@ -605,7 +575,7 @@ function module:EnableArenaCountdown()
         if sec < 1 then
             S.arenaCountdownFrame.text:SetText(format(" %.1f ", floor(sec * 10) / 10))
         else
-            S.arenaCountdownFrame.text:SetText(format(" %d ", floor(sec + 0.5)))
+            S.arenaCountdownFrame.text:SetText(format(" %d ", math.ceil(sec)))
         end
         S.arenaCountdownFrame:Show()
     end
@@ -642,16 +612,21 @@ function module:EnableArenaCountdown()
     end)
 
     S.arenaCountdownEventFrame:RegisterEvent("CHAT_MSG_BG_SYSTEM_NEUTRAL")
+    S.arenaCountdownEventFrame:RegisterEvent("CHAT_MSG_RAID_BOSS_EMOTE")
+    S.arenaCountdownEventFrame:RegisterEvent("PLAYER_LOGOUT")
+    S.arenaCountdownEventFrame:RegisterEvent("PLAYER_LEAVING_WORLD")
     S.arenaCountdownEventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
     S.arenaCountdownEventFrame:SetScript("OnEvent", function(self, event, message)
-        if event == "PLAYER_ENTERING_WORLD" then S.stopArenaCountdownFunc(); return end
+        if event == "PLAYER_LOGOUT" or event == "PLAYER_LEAVING_WORLD" or event == "PLAYER_ENTERING_WORLD" then S.stopArenaCountdownFunc(); return end
         if not IsArenaCountdownEnabled() or type(message) ~= "string" then return end
-        if event ~= "CHAT_MSG_BG_SYSTEM_NEUTRAL" then return end
+        if event ~= "CHAT_MSG_BG_SYSTEM_NEUTRAL" and event ~= "CHAT_MSG_RAID_BOSS_EMOTE" then return end
         local _, instanceType = IsInInstance()
         if instanceType ~= "arena" and instanceType ~= "pvp" then return end
         local duration = ParseDoorAnnouncement(message)
         if duration == 0 then S.stopArenaCountdownFunc()
-        elseif duration then S.startArenaCountdownFunc(duration) end
+        elseif duration then
+            S.startArenaCountdownFunc(duration)
+        end
     end)
     S.arenaCountdownInitialized = true
 end

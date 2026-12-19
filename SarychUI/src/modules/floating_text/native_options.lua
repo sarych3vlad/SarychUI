@@ -53,6 +53,22 @@ local function Toggle(data)
         end,
     }
 end
+-- These controls belong to the incoming lines. The native text-style
+-- CVars handle outgoing numbers and must stay independent.
+local function DB() return SUI:GetModuleProfile("floating_text") end
+local function GroupingDisabled()
+    local db = DB()
+    return not db or not db.enabled or db.enableHealCombatTextAdjust ~= 1
+end
+local function GroupingHidden()
+    local db = DB()
+    return not db or db.incomingGrouping ~= true
+end
+local function RefreshGrouping(layout)
+    if SUI.CombatTextPreview then SUI.CombatTextPreview:RefreshAll() end
+    if layout and SUI.OptionsCore then SUI.OptionsCore:ScheduleSmartRefresh(true) end
+end
+
 function module:GetNativeCombatTextOptions()
     local args, watched = {}, {"PetSpellDamage", "combatTextFloatMode"}
     for _, data in ipairs(definitions) do
@@ -79,9 +95,36 @@ function module:GetNativeCombatTextOptions()
     }
     return {
         type="group", name=prefix .. "general", order=0,
-        args={native={type="group", name=prefix .. "title", inline=true, suiTwoCol=true, order=1,
-            suiTitleAccent=true, suiHeaderNote="ui.unit_frames.blizzard_settings_note",
-            suiHeaderNoteClick=function() SUI.WindowChrome:OpenBlizzardOptions(_G[panelName]) end,
-            args=args}},
+        args={
+            native={type="group", name=prefix .. "title", inline=true, suiTwoCol=true, order=1,
+                suiTitleAccent=true, suiHeaderNote="ui.unit_frames.blizzard_settings_note",
+                suiHeaderNoteClick=function() SUI.WindowChrome:OpenBlizzardOptions(_G[panelName]) end,
+                args=args},
+            groupingHeading={
+                type="header", name="ui.floating_text.style.grouping", order=2, suiTitleAccent=true,
+                suiHeaderAction={
+                    type="toggle", name="ui.enable_a54eaf37", disabled=GroupingDisabled,
+                    get=function() return not GroupingHidden() end,
+                    set=function(_, enabled)
+                        if GroupingDisabled() then return end
+                        DB().incomingGrouping = enabled == true
+                        RefreshGrouping(true)
+                    end,
+                },
+            },
+            grouping={
+                type="group", name="", inline=true, order=3, hidden=GroupingHidden,
+                args={separator={
+                    type="select", name="", width="full", order=1, disabled=GroupingDisabled,
+                    values={__order={0,1}, [0]="ui.floating_text.style.comma", [1]="ui.floating_text.style.dot"},
+                    get=function() local db = DB(); return db and db.incomingSeparator == 1 and 1 or 0 end,
+                    set=function(_, value)
+                        if GroupingDisabled() or GroupingHidden() or (value ~= 0 and value ~= 1) then return end
+                        DB().incomingSeparator = value
+                        RefreshGrouping(false)
+                    end,
+                }},
+            },
+        },
     }
 end

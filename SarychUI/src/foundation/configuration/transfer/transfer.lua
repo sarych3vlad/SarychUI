@@ -103,7 +103,7 @@ Transfer.CATEGORIES = {
 	{
 		key = "chat",
 		label = "Окна чата",
-		desc = "Вкладки чата с типами сообщений, размером шрифта и фоном, а также цвета чата. Подписки на каналы настраиваются в меню Blizzard.",
+		desc = "Положение и размеры окон, порядок вкладок, типы сообщений, шрифты, фон, цвета и оформление чата. Подписки на каналы остаются у персонажа.",
 	},
 	{
 		key = "friends",
@@ -147,7 +147,7 @@ end
 
 -- Normalize bodies for equality checks only (GetMacroInfo may use "||" for "|").
 local function normalizeBody(body)
-	return (strgsub(body or "", "||", "|"))
+	return (strgsub(strgsub(body or "", "\r\n?", "\n"), "||", "|"))
 end
 
 local iconIndex, macroIconCount
@@ -157,22 +157,7 @@ local function iconKey(texture)
     return (key:gsub("%.blp$", ""):gsub("%.tga$", ""))
 end
 
-local function dynamicMacroTooltip(body)
-    for line in (body or ""):gmatch("[^\r\n]+") do
-        local command, args = line:match("^%s*(#%a+)%s*(.-)%s*$")
-        command = command and strlower(command)
-        if command == "#showtooltip" or command == "#show" then
-            return args == "" or args:find("[", 1, true) ~= nil
-        end
-    end
-    return false
-end
-
-local function exportedMacroIconMode(index, texture, body)
-    if not texture or iconKey(texture) == iconKey(QUESTION_MARK) then return "auto" end
-    if not dynamicMacroTooltip(body) then return "fixed" end
-    -- GetMacroInfo can expose the currently resolved icon instead of the saved
-    -- question mark. Never persist that snapshot as a fixed conditional icon.
+local function resolvedMacroIcon(index)
     local resolved
     if GetMacroSpell and GetSpellInfo then
         local name, _, spellID = GetMacroSpell(index)
@@ -182,17 +167,59 @@ local function exportedMacroIconMode(index, texture, body)
         local name, link = GetMacroItem(index)
         if link or name then resolved = GetItemIcon(link or name) end
     end
-    -- Keep a deliberately different custom icon. With no resolved branch,
-    -- retain the automatic behavior explicitly requested by the directive.
-    return resolved and iconKey(texture) ~= iconKey(resolved) and "fixed" or "auto"
+    return resolved
+end
+
+-- Use the client's localized aliases, not arbitrary slash commands or chat text.
+local macroActions = { ["/cast"]=true, ["/spell"]=true, ["/use"]=true,
+    ["/castsequence"]=true, ["/castrandom"]=true, ["/userandom"]=true }
+for _, action in ipairs({"CAST", "USE", "CASTSEQUENCE", "CASTRANDOM", "USERANDOM"}) do
+    local i = 1
+    while _G["SLASH_" .. action .. i] do
+        macroActions[strlower(_G["SLASH_" .. action .. i])] = true
+        i = i + 1
+    end
+end
+
+local function matchesMacroOption(key, args)
+    -- Targets can contain commas. Strip conditions before splitting the options.
+    local choices = args:gsub("%b[]", ""):gsub("reset=%S+%s+", "")
+    for option in choices:gmatch("[^;,]+") do
+        local token = option:match("^%s*(.-)%s*$"):gsub("^!", "")
+        -- A bare number can be an equipment slot, not a spell or item ID.
+        if token ~= "" and not tonumber(token) then
+            local spell = GetSpellInfo and select(3, GetSpellInfo(token))
+            if iconKey(spell) == key then return true end
+            local item = GetItemIcon and GetItemIcon(token)
+            if iconKey(item) == key then return true end
+        end
+    end
+end
+
+-- Prefer '?' for matching artwork even in older explicit fixed records.
+-- Check modifier alternatives too, so pressing Shift during transfer is harmless.
+local function macroIconMode(texture, body, index)
+    local key = iconKey(texture)
+    if not key or key == "" or key == iconKey(QUESTION_MARK) then return "auto" end
+    if index and iconKey(resolvedMacroIcon(index)) == key then return "auto" end
+    local matched = false
+    for line in (body or ""):gmatch("[^\r\n]+") do
+        local command, args = line:match("^%s*([#/]%S+)%s+(.+)$")
+        if command then
+            command = strlower(command)
+            if command:sub(1, 1) == "#" and args:find("%S") then
+                -- An explicit display overrides the spell that will be cast.
+                return matchesMacroOption(key, args) and "auto" or "fixed"
+            elseif not matched and macroActions[command] then
+                matched = matchesMacroOption(key, args)
+            end
+        end
+    end
+    return matched and "auto" or "fixed"
 end
 
 local function iconIndexOf(texture)
-	-- Initialize the native catalogue even when selecting the automatic first icon.
 	if not macroIconCount then macroIconCount = GetNumMacroIcons() end
-	if not texture then
-		return 1
-	end
 	if not iconIndex then
 		iconIndex = {}
 		for i = 1, macroIconCount do
@@ -202,23 +229,30 @@ local function iconIndexOf(texture)
 			end
 		end
 	end
-	return iconIndex[iconKey(texture)] or 1
+	local index = iconIndex[iconKey(texture)]
+	return index or iconIndex[iconKey(QUESTION_MARK)] or 1, index ~= nil
 end
 
 -- Preserve the slot (and all action-bar references), but update its appearance.
 local function updateMacroIcon(slot, item)
     local _, texture = GetMacroInfo(slot)
-    -- A resolved image cannot tell us whether the underlying macro is automatic.
-    -- Reapply '?' for auto imports even if the currently visible images match.
-    if item.iconMode ~= "auto" and iconKey(texture) == iconKey(item.icon or QUESTION_MARK) then return true end
-    if item.iconMode == "auto" and iconKey(texture) == iconKey(QUESTION_MARK) then return true end
-    return pcall(EditMacro, slot, nil, iconIndexOf(item.icon))
+    local target = item.icon
+    -- A matching live slot can resolve an item or spell unavailable by name.
+    if target and iconKey(target) == iconKey(resolvedMacroIcon(slot)) then target = nil end
+    if target and iconKey(texture) == iconKey(target) then return true end
+    local icon, found = iconIndexOf(target)
+    if target and not found then
+        -- A smaller catalogue cannot restore this image. Keep the existing
+        -- icon and let the bar reuse the matching slot instead of clearing it.
+        return true
+    end
+    return pcall(EditMacro, slot, nil, icon)
 end
 
 -- Same as FrostAtomUI ns.TruncateUTF8: limit is characters, not bytes.
 -- Byte-cutting Russian names mid-codepoint makes CreateMacro fail or collide.
 local function truncateName(name, limit)
-	name = type(name) == "string" and strtrim(name) or ""
+	name = type(name) == "string" and name or ""
 	local chars, i, length = 0, 1, #name
 	while i <= length do
 		chars = chars + 1
@@ -256,7 +290,7 @@ local function exportMacroItem(scope, index)
 	if not name then
 		return nil
 	end
-	local mode = exportedMacroIconMode(index, texture, body)
+	local mode = macroIconMode(texture, body, index)
 	return {
 		scope = scope,
 		name = name,
@@ -290,7 +324,7 @@ local function sanitizeMacro(item)
 	if type(item) ~= "table" or type(item.body) ~= "string" then
 		return nil
 	end
-	local name = type(item.name) == "string" and strtrim(item.name) or ""
+	local name = type(item.name) == "string" and item.name or ""
 	local scope = item.scope
 	if scope == "account" then
 		scope = "gameAccount"
@@ -300,13 +334,7 @@ local function sanitizeMacro(item)
 		scope = "gameAccount"
 	end
 	local body = strgsub(item.body, "\r\n?", "\n")
-	local mode = item.iconMode
-	if mode ~= "auto" and mode ~= "fixed" then
-		-- Old snapshots stored the active branch's texture. Repair dynamic
-		-- #show/#showtooltip macros on import without rewriting the saved profile.
-		mode = (not item.icon or iconKey(item.icon) == iconKey(QUESTION_MARK)
-			or dynamicMacroTooltip(body)) and "auto" or "fixed"
-	end
+	local mode = item.iconMode == "auto" and "auto" or macroIconMode(item.icon, body)
 	return {
 		scope = scope,
 		name = truncateName(name, 64),
@@ -314,12 +342,6 @@ local function sanitizeMacro(item)
 		iconMode = mode,
 		body = body,
 	}
-end
-
--- Exact byte/char equality after trim+lower. No prefix matching.
-local function namesEqual(a, b)
-	a, b = strlower(strtrim(a or "")), strlower(strtrim(b or ""))
-	return a ~= "" and a == b
 end
 
 -- Walk account + character slots; only exact name hits count.
@@ -333,29 +355,6 @@ local function findMacroIndexByExactName(name, scope)
 		for i = first, last do
 			local existing = GetMacroInfo(i)
 			if existing and strlower(existing) == want then
-				return i
-			end
-		end
-	end
-	if scope == "gameAccount" then
-		return scan(1, numAccount)
-	elseif scope == "gameChar" then
-		return scan(MAX_ACCOUNT + 1, MAX_ACCOUNT + numCharacter)
-	end
-	return scan(1, numAccount) or scan(MAX_ACCOUNT + 1, MAX_ACCOUNT + numCharacter)
-end
-
-local function findMacroIndexByNameAndBody(name, body, scope)
-	local wantName = strlower(strtrim(name or ""))
-	local wantBody = body or ""
-	if wantName == "" then
-		return
-	end
-	local numAccount, numCharacter = GetNumMacros()
-	local function scan(first, last)
-		for i = first, last do
-			local existing, _, existingBody = GetMacroInfo(i)
-			if existing and strlower(existing) == wantName and normalizeBody(existingBody) == normalizeBody(wantBody) then
 				return i
 			end
 		end
@@ -383,15 +382,23 @@ local function lastMacroIndex(scope)
 end
 
 local function storedMacroName(name)
-	local wanted = truncateName(name ~= "" and name or " ", STUB_NAME_LIMIT)
-	if wanted == "" then
-		wanted = " "
-	end
-	return wanted
+	return truncateName(name, STUB_NAME_LIMIT)
+end
+
+local function macroNameKey(name)
+	local stored = storedMacroName(name)
+	-- Some clients represent an empty label with a space. The body identifies it.
+	return strtrim(stored) == "" and "" or stored
+end
+
+local function matchesMacro(slot, name, body)
+	local existing, _, existingBody = GetMacroInfo(slot)
+	return existing ~= nil and macroNameKey(existing) == macroNameKey(name)
+		and normalizeBody(existingBody) == normalizeBody(body)
 end
 
 local function macroIdentity(scope, name, body)
-	return (scope or "gameAccount") .. "\31" .. strlower(storedMacroName(name)) .. "\31" .. normalizeBody(body)
+	return (scope or "gameAccount") .. "\31" .. macroNameKey(name) .. "\31" .. normalizeBody(body)
 end
 
 local function sortedMacroKeys(keys)
@@ -412,96 +419,46 @@ local function sameMacroKeys(a, b)
 end
 
 -- First unused slot in the same pool with the same name and body.
-local function takeMatchingMacro(item, used)
+local function takeMatchingMacro(item, used, scope)
 	if type(item) ~= "table" or type(item.body) ~= "string" then
 		return
 	end
-	local wantName = strlower(storedMacroName(item.name))
-	local wantBody = normalizeBody(item.body)
 	local numAccount, numCharacter = GetNumMacros()
 	local first, last = 1, numAccount
-	if item.scope == "gameChar" then
+	if (scope or item.scope) == "gameChar" then
 		first, last = MAX_ACCOUNT + 1, MAX_ACCOUNT + numCharacter
 	end
 	for i = first, last do
-		if not used[i] then
-			local existing, _, existingBody = GetMacroInfo(i)
-			if existing and strlower(storedMacroName(existing)) == wantName and normalizeBody(existingBody) == wantBody then
-				used[i] = true
-				return i
-			end
+		if not used[i] and matchesMacro(i, item.name, item.body) then
+			used[i] = true
+			return i
 		end
 	end
-end
-
-local function collectTakenNames(scope)
-	local taken = {}
-	local numAccount, numCharacter = GetNumMacros()
-	local first, last = 1, numAccount
-	if scope == "gameChar" then
-		first, last = MAX_ACCOUNT + 1, MAX_ACCOUNT + numCharacter
-	elseif scope ~= "gameAccount" then
-		for i = 1, numAccount do
-			local existing = GetMacroInfo(i)
-			if existing then
-				taken[strlower(existing)] = true
-			end
-		end
-		for i = MAX_ACCOUNT + 1, MAX_ACCOUNT + numCharacter do
-			local existing = GetMacroInfo(i)
-			if existing then
-				taken[strlower(existing)] = true
-			end
-		end
-		return taken
-	end
-	for i = first, last do
-		local existing = GetMacroInfo(i)
-		if existing then
-			taken[strlower(existing)] = true
-		end
-	end
-	return taken
-end
-
-local function disambiguateName(base, taken)
-	base = truncateName(strtrim(base or ""), STUB_NAME_LIMIT)
-	if base == "" then
-		base = " "
-	end
-	local name, suffix = base, 1
-	while taken[strlower(name)] do
-		suffix = suffix + 1
-		local tail = " " .. suffix
-		name = truncateName(base, STUB_NAME_LIMIT - #tail) .. tail
-	end
-	taken[strlower(name)] = true
-	return name
 end
 
 local function createMacroExact(scope, name, icon, body)
-	if not gameSlotFree(scope) then
-		return
+	if not gameSlotFree(scope) then return end
+	local before = lastMacroIndex(scope) or 0
+	local perCharacter = scope == "gameChar" and 1 or nil
+	local ok, created = pcall(CreateMacro, name, icon, body, perCharacter)
+	local last = lastMacroIndex(scope) or 0
+	if last == before and name == "" then
+		-- Clients rejecting the empty string accept a visually blank label.
+		name = " "
+		ok, created = pcall(CreateMacro, name, icon, body, perCharacter)
+		last = lastMacroIndex(scope) or 0
 	end
-	local ok, created = pcall(CreateMacro, name, icon, body, scope == "gameChar" and 1 or nil)
-	if not ok then
-		return
-	end
-	local index
-	if type(created) == "number" and GetMacroInfo(created) and namesEqual(select(1, GetMacroInfo(created)), name) then
-		index = created
-	else
-		-- Prefer last slot in that scope (append) over any name API.
-		index = lastMacroIndex(scope)
-		if not (index and namesEqual(select(1, GetMacroInfo(index)), name)) then
-			index = findMacroIndexByExactName(name)
-		end
-	end
-	if index then
-		-- Write body again so CreateMacro cannot silently shorten it.
+	if not ok or last <= before then return end
+	local first = perCharacter and MAX_ACCOUNT + 1 or 1
+	local index = type(created) == "number" and created >= first and created <= last and created or last
+	if matchesMacro(index, name, body) then return index end
+	-- A sorted pool can move a new macro. Never repair a neighbour by name alone.
+	local slot = takeMatchingMacro({scope=scope, name=name, body=body}, {})
+	if slot then return slot end
+	if created == index and GetMacroInfo(index) == name then
 		pcall(EditMacro, index, name, icon, body)
+		if matchesMacro(index, name, body) then return index end
 	end
-	return index
 end
 
 local function scopeOfItem(item)
@@ -636,7 +593,6 @@ local function recreateMacroScope(items, indices, entries, scope)
 		end
 	end
 
-	local taken = collectTakenNames(scope)
 	local skipped = iconFailures
 	for i = 1, #pending do
 		if InCombatLockdown() then
@@ -645,8 +601,7 @@ local function recreateMacroScope(items, indices, entries, scope)
 		end
 		local index = pending[i]
 		local item = items[index]
-		local wanted = storedMacroName(item.name)
-		local name = disambiguateName(wanted, taken)
+		local name = storedMacroName(item.name)
 		local slot = createMacroExact(scope, name, iconIndexOf(item.icon), item.body)
 		if slot then
 			if entries then
@@ -675,7 +630,6 @@ local function importMacroScope(items, indices, entries, scope)
 	-- Misses here are the macros we are about to append, not failures.
 	local imported = select(1, assignMatchedMacros(items, indices, entries, {}))
 	local skipped = 0
-	local taken = collectTakenNames(scope)
 	for i = 1, #pending do
 		if InCombatLockdown() then
 			skipped = skipped + (#pending - i + 1)
@@ -683,7 +637,7 @@ local function importMacroScope(items, indices, entries, scope)
 		end
 		local index = pending[i]
 		local item = items[index]
-		local name = disambiguateName(storedMacroName(item.name), taken)
+		local name = storedMacroName(item.name)
 		local slot = createMacroExact(scope, name, iconIndexOf(item.icon), item.body)
 		if slot then
 			if entries then
@@ -715,59 +669,50 @@ local function importMacros(items, entries)
 end
 
 -- Used only when actions need a macro that was not part of the macros wipe/import.
-local function ensureMacroSlot(item)
+local function uniqueNamedSlot(item, defs)
+	local name = storedMacroName(item.name)
+	if strtrim(name) == "" then return end
+	for _, other in pairs(defs) do
+		if other ~= item and storedMacroName(other.name) == name then return end
+	end
+	local account, character = GetNumMacros()
+	local first, last = 1, account
+	if item.scope == "gameChar" then first, last = MAX_ACCOUNT + 1, MAX_ACCOUNT + character end
+	local found
+	for i = first, last do
+		if GetMacroInfo(i) == name then
+			if found then return end
+			found = i
+		end
+	end
+	return found
+end
+
+local function ensureMacroSlot(item, defs)
 	if InCombatLockdown() or type(item) ~= "table" then
 		return
 	end
 	if type(item.body) ~= "string" then
 		return
 	end
-	local body = item.body
-	local name = item.name ~= "" and truncateName(item.name, STUB_NAME_LIMIT) or " "
-	local icon = iconIndexOf(item.icon)
-	-- 1) Exact name + body
-	local slot = findMacroIndexByNameAndBody(name, body) or findMacroIndexByNameAndBody(item.name, body)
-	if slot then
-        if not updateMacroIcon(slot, item) then return end
-		return slot
-	end
-	-- 2) Exact name only → overwrite that one slot (not a prefix neighbour)
-	slot = findMacroIndexByExactName(name) or findMacroIndexByExactName(item.name)
-	if slot and namesEqual(GetMacroInfo(slot), name) then
-		pcall(EditMacro, slot, name, icon, body)
-		return slot
-	end
-	-- 3) Create with the exact imported name
-	slot = createMacroExact(item.scope, name, icon, body)
-	if slot then
-		return slot
-	end
 	local other = item.scope == "gameChar" and "gameAccount" or "gameChar"
-	slot = createMacroExact(other, name, icon, body)
+	local slot = takeMatchingMacro(item, {}) or takeMatchingMacro(item, {}, other)
 	if slot then
-		return slot
+		if updateMacroIcon(slot, item) then return slot end
+		return
 	end
-	-- 4) Last resort: unique suffix if the exact name is somehow blocked
-	local taken = {}
-	local numAccount, numCharacter = GetNumMacros()
-	for i = 1, numAccount do
-		local existing = GetMacroInfo(i)
-		if existing then
-			taken[strlower(existing)] = true
-		end
+	local name, icon = storedMacroName(item.name), iconIndexOf(item.icon)
+	-- A saved bar may restore an edited, uniquely named macro in place.
+	slot = uniqueNamedSlot(item, defs)
+	if slot then
+		local ok = pcall(EditMacro, slot, name, icon, item.body)
+		if ok and matchesMacro(slot, name, item.body) then return slot end
+		return
 	end
-	for i = MAX_ACCOUNT + 1, MAX_ACCOUNT + numCharacter do
-		local existing = GetMacroInfo(i)
-		if existing then
-			taken[strlower(existing)] = true
-		end
-	end
-	local unique = disambiguateName(name, taken)
-	return createMacroExact(item.scope, unique, icon, body)
-		or createMacroExact(other, unique, icon, body)
+	return createMacroExact(item.scope, name, icon, item.body)
+		or createMacroExact(other, name, icon, item.body)
 end
 
--- ClearCursor() while a merchant is open sells the item on the cursor.
 -- Action-bar import picks up items/macros and must never dump them on a vendor.
 local function closeItemSinkFrames()
 	if MerchantFrame and MerchantFrame:IsShown() then
@@ -1079,6 +1024,63 @@ local function exportCVars(_, group)
 	return values
 end
 
+-- Only window presentation belongs to this category. Leave local shortcuts,
+-- spam lists, channel subscriptions and chat wheel messages on the recipient.
+local chatAppearanceKeys = {
+	"chatFont", "chatFontEnabled", "chatGeometryControlsEnabled", "edgeLayoutEnabled",
+	"chatButtonsAppearanceEnabled", "friendsButtonModEnabled", "hideChatFrameButtonEnabled",
+	"chatFrameButtonOnInputEnabled", "hideChatScrollButtonsEnabled", "hideChatBottomButtonEnabled",
+	"tabsStyleEnabled", "enableChatTabFontSizeMenu", "visibleSecondsEnabled", "visibleSeconds",
+	"chatAnimationsEnabled", "chatTabShowDelay", "chatTabHideDelay", "chatFrameFadeTime", "chatFrameFadeOutTime",
+	"tabShowDelayEnabled", "tabShowDelay", "tabHideDelayEnabled", "tabHideDelay",
+	"tabFadeInEnabled", "tabFadeIn", "tabFadeOutEnabled", "tabFadeOut",
+	"dataBarEnabled", "dataBarTooltipStyle", "dataBarFontEnabled", "dataBarFont",
+}
+for _, side in ipairs({ "Left", "Middle", "Right" }) do
+	for _, suffix in ipairs({ "", "Enabled", "Tooltip", "Text", "AltEnabled", "Alt" }) do
+		chatAppearanceKeys[#chatAppearanceKeys + 1] = "dataBar" .. side .. suffix
+	end
+end
+
+local function chatProfile()
+	local profile = SarychUI.db and SarychUI.db.profile
+	return profile and profile.modules and profile.modules.chat
+end
+
+local function copyChatAppearance(from, to)
+	if type(from) ~= "table" or type(to) ~= "table" then return end
+	local defaults = SarychUI.defaults and SarychUI.defaults.profile.modules.chat
+	for _, key in ipairs(chatAppearanceKeys) do
+		local value = from[key]
+		local kind = type(value)
+		if (kind == "boolean" or kind == "number" or kind == "string")
+			and (not defaults or type(defaults[key]) == kind) then
+			to[key] = value
+		end
+	end
+end
+
+local function captureChatGeometry(id, window)
+	local point, x, y = GetChatWindowSavedPosition(id)
+	local width, height = GetChatWindowSavedDimensions(id)
+	local frame = _G["ChatFrame" .. id]
+	-- Follow FCF_SavePositionAndDimensions without writing during export.
+	-- Docked tabs inherit ChatFrame1 but keep their own undocked geometry.
+	if frame and (id == 1 or (window.shown and not window.docked)) and frame.GetLeft and frame.GetBottom then
+		local left, bottom = frame:GetLeft(), frame:GetBottom()
+		local w, h = frame:GetWidth(), frame:GetHeight()
+		local sw, sh = GetScreenWidth(), GetScreenHeight()
+		if left and bottom and w and h and w > 0 and h > 0 and sw > 0 and sh > 0 then
+			local right, top = left + w / 2 > sw / 2, bottom + h / 2 > sh / 2
+			point = (top and "TOP" or "BOTTOM") .. (right and "RIGHT" or "LEFT")
+			x, y = (right and left + w - sw or left) / sw, (top and bottom + h - sh or bottom) / sh
+			width, height = w, h
+		end
+	end
+	if point and x and y then window.position = { point, x, y } end
+	if width and height then window.dimensions = { width, height } end
+end
+
 function exporters.chat()
 	local windows = {}
 	for id = 1, NUM_CHAT_WINDOWS do
@@ -1093,14 +1095,7 @@ function exporters.chat()
 			uninteractable = uninteractable and true or nil,
 			messages = { GetChatWindowMessages(id) },
 		}
-		local point, x, y = GetChatWindowSavedPosition(id)
-		if point then
-			window.position = { point, x, y }
-		end
-		local width, height = GetChatWindowSavedDimensions(id)
-		if width then
-			window.dimensions = { width, height }
-		end
+		captureChatGeometry(id, window)
 		windows[id] = window
 	end
 
@@ -1124,7 +1119,9 @@ function exporters.chat()
 		end
 	end
 
-	return { windows = windows, colors = colors, channelColors = channelColors }
+	local appearance = {}
+	copyChatAppearance(chatProfile(), appearance)
+	return { windows = windows, colors = colors, channelColors = channelColors, appearance = appearance }
 end
 
 function exporters.friends()
@@ -1261,14 +1258,14 @@ end
 
 local function resolveMacro(context, ref)
 	local entry = context.entries[ref]
-	if entry and GetMacroInfo(entry) then
+	local item = context.defs[ref]
+	if entry and item and matchesMacro(entry, item.name, item.body) then
 		return entry
 	end
-	local item = context.defs[ref]
 	if not item then
 		return
 	end
-	local slot = ensureMacroSlot(item)
+	local slot = ensureMacroSlot(item, context.defs)
 	if slot then
 		context.entries[ref] = slot
 	end
@@ -1528,6 +1525,9 @@ local function importCVars(values, _, group)
 	return applied, 0
 end
 
+local chatAnchors = { TOPLEFT=true, TOP=true, TOPRIGHT=true, LEFT=true, CENTER=true,
+	RIGHT=true, BOTTOMLEFT=true, BOTTOM=true, BOTTOMRIGHT=true }
+
 local function applyWindow(id, window)
 	local chatFrame = _G["ChatFrame" .. id]
 	if not chatFrame then
@@ -1539,6 +1539,10 @@ local function applyWindow(id, window)
 	local size = tonumber(window.size)
 	if size and size > 0 then
 		FCF_SetChatWindowFontSize(nil, chatFrame, size)
+		local profile = chatProfile()
+		if profile and type(profile.chatFontSizes) == "table" then
+			profile.chatFontSizes["ChatFrame" .. id] = size
+		end
 	end
 	local color = window.color
 	if validColor(color) then
@@ -1550,15 +1554,22 @@ local function applyWindow(id, window)
 	SetChatWindowShown(id, window.shown and 1 or nil)
 	SetChatWindowDocked(id, tonumber(window.docked))
 	local position, dimensions = window.position, window.dimensions
-	if id ~= 1 and type(position) == "table" and type(position[1]) == "string" then
-		SetChatWindowSavedPosition(id, position[1], tonumber(position[2]) or 0, tonumber(position[3]) or 0)
+	-- FloatingChatFrame_Update restores the primary window as well as floating ones.
+	if type(position) == "table" and chatAnchors[position[1]] then
+		local x, y = tonumber(position[2]), tonumber(position[3])
+		if x and y and abs(x) <= 1 and abs(y) <= 1 then
+			SetChatWindowSavedPosition(id, position[1], x, y)
+		end
 	end
-	if id ~= 1 and type(dimensions) == "table" and tonumber(dimensions[1]) and tonumber(dimensions[2]) then
-		SetChatWindowSavedDimensions(id, dimensions[1], dimensions[2])
+	if type(dimensions) == "table" then
+		local width, height = tonumber(dimensions[1]), tonumber(dimensions[2])
+		if width and height and width > 0 and height > 0 and width < math.huge and height < math.huge then
+			SetChatWindowSavedDimensions(id, width, height)
+		end
 	end
 
-	ChatFrame_RemoveAllMessageGroups(chatFrame)
 	if type(window.messages) == "table" then
+		ChatFrame_RemoveAllMessageGroups(chatFrame)
 		for _, group in ipairs(window.messages) do
 			ChatFrame_AddMessageGroup(chatFrame, group)
 		end
@@ -1582,6 +1593,7 @@ local function applyChannelColors()
 end
 
 function importers.chat(chat)
+	copyChatAppearance(chat.appearance, chatProfile())
 	local windows = type(chat.windows) == "table" and chat.windows or {}
 
 	if type(chat.channelColors) == "table" then
@@ -1596,7 +1608,7 @@ function importers.chat(chat)
 
 	for id = 2, NUM_CHAT_WINDOWS do
 		local frame = _G["ChatFrame" .. id]
-		if frame then
+		if frame and type(windows[id]) == "table" then
 			FCF_UnDockFrame(frame)
 		end
 	end
@@ -1609,13 +1621,22 @@ function importers.chat(chat)
 	end
 	local order = {}
 	for id = 1, NUM_CHAT_WINDOWS do
-		order[id] = id
+		if type(windows[id]) == "table" then order[#order + 1] = id end
 	end
 	sort(order, function(a, b)
 		return dockOrder(a) < dockOrder(b)
 	end)
 	for _, id in ipairs(order) do
 		FloatingChatFrame_Update(id, 1)
+	end
+	-- FCF_DockFrame locks newly docked tabs and can reset the whole dock's
+	-- click-through flag. Restore the requested state after the last dock.
+	for _, id in ipairs(order) do
+		local frame, window = _G["ChatFrame" .. id], windows[id]
+		if frame and frame.isDocked then
+			if FCF_SetLocked then FCF_SetLocked(frame, window.locked and 1 or nil) end
+			if FCF_SetUninteractable then FCF_SetUninteractable(frame, window.uninteractable and 1 or nil) end
+		end
 	end
 
 	if type(chat.colors) == "table" then

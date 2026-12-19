@@ -56,6 +56,8 @@ function module:GetCreatedPanelOptions()
         local alpha=Field("range","ui.transparency_94a43d8b","alpha",2,0,1,.05)
         local hover=Field("toggle","ui.text_f3cc55ce","mouseover",3)
         local alt=Field("toggle","ui.show_while_holding_cffffd700alt_r_59389ba9","showOnAlt",4)
+        alt.suiHelpIcon=SUI.DOTA_ALT_HELP_ICON
+        alt.desc="ui.action_bars.show_panel_on_modifier_desc"
         local fade=Field("range","ui.animation_time_sec_c17fb702","fadeTime",5,0,2,.05)
         for _,field in ipairs({alpha,hover,alt,fade}) do field.hidden=function()return not Config().alphaEnabled end end
         fade.hidden=function()return not Config().alphaEnabled or not Config().mouseover end

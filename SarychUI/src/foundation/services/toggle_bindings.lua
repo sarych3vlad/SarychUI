@@ -65,7 +65,7 @@ function ToggleBindings:Dispatch(key, down)
 
 	local matching = {}
 	for _, action in pairs(State.actions) do
-		if action.key == key and action.onKeyDown == (down and true or false) then
+		if action.key == key and (action.both or action.onKeyDown == (down and true or false)) then
 			matching[#matching + 1] = action
 		end
 	end
@@ -76,7 +76,9 @@ function ToggleBindings:Dispatch(key, down)
 	local sounds = {}
 	local soundOrder = {}
 	for _, action in ipairs(matching) do
-		local ok, sound = pcall(action.callback)
+		local ok, sound
+		if action.both then ok, sound = pcall(action.callback, not not down)
+		else ok, sound = pcall(action.callback) end
 		if not ok then
 			ReportCallbackError(sound)
 		elseif type(sound) == "string" and sound ~= "" and not sounds[sound] then
@@ -247,6 +249,7 @@ function ToggleBindings:SetAction(id, key, callback, onKeyDown)
 	end
 	action.key = key
 	action.callback = callback
+	action.both = onKeyDown == "both"
 	action.onKeyDown = onKeyDown and true or false
 	self:Rebuild()
 	return true

@@ -23,27 +23,44 @@ end
 function Framework:EnablePet(style, frame, native)
     if not frame or InCombatLockdown() then return end
     if style._petState then return end
-    -- PossessBar_Update -> ShowPetActionBar reads grid/mode in the shared
-    -- native vehicle animation. In swap mode leave the stock frame entirely
-    -- to FrameXML. A detached holder still needs its own visibility driver.
-    local swap = self:UsesNativeVehicleSwap()
-    if native and swap then return end
-    if native and (not RegisterStateDriver or not UnregisterStateDriver) then return end
-    style._petState = {frame=frame, native=native, ownsGrid=not swap and PetActionBarFrame ~= nil}
-    if style._petState.ownsGrid then
-        style._petState.grid = PetActionBarFrame.showgrid
-        -- Reserve one grid reference so stock summon/dismiss slides stay inert.
-        PetActionBarFrame.showgrid = (PetActionBarFrame.showgrid or 0) + 1
-        PetActionBarFrame.mode = "none"
-        PetActionBarFrame.slideTimer = nil
-        PetActionBarFrame.completed = 1
+    -- FrameXML reads showgrid on every hole, before the next protected
+    -- button:Show(). Even restoring the old value from Lua taints that read.
+    if native and (self:UsesNativeVehicleSwap() or not RegisterStateDriver or not UnregisterStateDriver) then return end
+    local state = {frame=frame, native=native}
+    style._petState = state
+    if native then
+        -- Keep the BFA row stationary during Blizzard slides, just as the
+        -- stacked layout does. Only change parents/anchors outside combat.
+        local row = style.petHolder or CreateFrame("Frame", nil, MainMenuBar, "SecureHandlerStateTemplate")
+        style.petHolder = row
+        state.frame, state.buttons = row, {}
+        row:SetSize(frame:GetWidth(), frame:GetHeight())
+        row:SetFrameStrata("LOW")
+        row:SetPoint("TOPLEFT", frame, "TOPLEFT")
+        for i = 1, (NUM_PET_ACTION_SLOTS or 10) do
+            local button = _G["PetActionButton" .. i]
+            if button then
+                local point, relative, anchor, x, y = button:GetPoint()
+                state.buttons[button] = {parent=button:GetParent(), point=point, relative=relative, anchor=anchor, x=x, y=y}
+                button:SetParent(row)
+                -- Stock buttons 2..10 are chained to the previous slot.
+                if point and (not relative or relative == frame) then
+                    button:ClearAllPoints()
+                    button:SetPoint(point, row, anchor, x, y)
+                end
+            end
+        end
+        if SlidingActionBarTexture0 then
+            SlidingActionBarTexture0:ClearAllPoints()
+            SlidingActionBarTexture0:SetPoint("TOPLEFT", row, "TOPLEFT")
+        end
     end
-    for i = 1, (NUM_PET_ACTION_SLOTS or 10) do
-        local button = _G["PetActionButton" .. i]
-        if button then button:Show() end
+    if not self:UsesNativeVehicleSwap() and PetActionBarFrame and PetActionBarFrame.IsMouseEnabled and PetActionBarFrame:IsMouseEnabled() then
+        state.restoreMouse = true
+        PetActionBarFrame:EnableMouse(false)
     end
     if RegisterStateDriver and UnregisterStateDriver then
-        RegisterStateDriver(frame, "visibility", PET_VISIBILITY)
+        RegisterStateDriver(state.frame, "visibility", PET_VISIBILITY)
         style.petDriverRegistered = true
     else
         self:RefreshPet(style)
@@ -67,14 +84,20 @@ function Framework:DisablePet(style)
         UnregisterStateDriver(state.frame, "visibility")
         style.petDriverRegistered = false
     end
-    if state.ownsGrid and PetActionBarFrame then PetActionBarFrame.showgrid = state.grid end
-    style._petState = nil
-    if not state.native then
-        state.frame:Hide()
-    else
-        if PetActionBar_Update then PetActionBar_Update(PetActionBarFrame) end
-        if PetHasActionBar and PetHasActionBar() and UnitIsVisible and UnitIsVisible("pet") then
-            if ShowPetActionBar then ShowPetActionBar(true) end
-        elseif HidePetActionBar then HidePetActionBar() end
+    if state.restoreMouse then PetActionBarFrame:EnableMouse(true) end
+    if state.native then
+        for button, original in pairs(state.buttons) do
+            button:SetParent(original.parent)
+            if original.point and (not original.relative or original.relative == PetActionBarFrame) then
+                button:ClearAllPoints()
+                button:SetPoint(original.point, original.relative or original.parent, original.anchor, original.x, original.y)
+            end
+        end
+        if SlidingActionBarTexture0 then
+            SlidingActionBarTexture0:ClearAllPoints()
+            SlidingActionBarTexture0:SetPoint("TOPLEFT", PetActionBarFrame, "TOPLEFT")
+        end
     end
+    style._petState = nil
+    state.frame:Hide()
 end

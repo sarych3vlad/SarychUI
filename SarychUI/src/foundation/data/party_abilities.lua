@@ -133,6 +133,21 @@ Data.PartyAbilities.presets = {
 	},
 }
 
+-- UnitRace file tokens. Additional Wrath variants are lookup metadata only:
+-- adding a racial does not enable every class-specific ID of the same spell.
+-- IDs: AzerothCore database-wotlk, sql/base/playercreateinfo_spell.sql.
+local raceBySpell = {
+	[28880] = "Draenei", [59542] = "Draenei", [59543] = "Draenei",
+	[59544] = "Draenei", [59545] = "Draenei", [59547] = "Draenei", [59548] = "Draenei",
+	[33697] = "Orc", [33702] = "Orc",
+	[25046] = "BloodElf", [50613] = "BloodElf",
+	[20577] = "Scourge", [20578] = "Scourge", [2481] = "Dwarf",
+}
+for _, entry in ipairs(Data.PartyAbilities.presets.OTHER) do
+	if entry[6] then raceBySpell[entry[1]] = entry[6] end
+end
+Data.PartyAbilities.raceBySpell = raceBySpell
+
 -- Trinket spells. Shown only when that item (or a trinket with the same use spell) is equipped.
 Data.PartyAbilities.items = {
 	[42292] = { trinket = true, name = "PvP Trinket", icon = "Interface\\Icons\\INV_Jewelry_TrinketPVP_02" },

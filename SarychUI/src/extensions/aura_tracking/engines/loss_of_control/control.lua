@@ -235,19 +235,7 @@ function owner:Getpw_lossofcontrolOptions()
 						end,
 						set = function(_, value) SetOption("nameFontSize", value) end,
 					},
-					timerFontSize = {
-						type = "range",
-						name = "Таймер",
-						desc = "Размер таймера и подписи секунд, когда показана одна иконка.",
-						order = 2,
-						min = 8,
-						max = 40,
-						step = 1,
-						get = function()
-							return LossOfControlFrame_GetTimerFontSize and LossOfControlFrame_GetTimerFontSize() or 20
-						end,
-						set = function(_, value) SetOption("timerFontSize", value) end,
-					},
+
 				},
 			},
 			filters = {

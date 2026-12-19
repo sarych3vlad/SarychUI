@@ -13,6 +13,11 @@ function module:IsDispelFilterException(id)
         and db.groupDispelExceptions[id] == true or false
 end
 
+function module:OnlyMyTimedBuffs()
+    local db = DB()
+    return db and db.enabled ~= false and db.onlyMyTimedBuffs == true
+end
+
 function module:IsAuraBlacklisted(id, filter)
     local db = DB()
     local auras = SarychUI.modules and SarychUI.modules.auras
@@ -51,6 +56,185 @@ function module:ApplyAuraBlacklist()
     self:RefreshBlacklistAuras()
 end
 
+-- Only normal compact members own a central aura. Pets use the mini layout.
+local function ForEachMember(self, update, ...)
+    if CompactRaidFrameContainer and CompactRaidFrameContainer.frameUpdateList then
+        CompactRaidFrameContainer_ApplyToFrames(CompactRaidFrameContainer, "normal", update, ...)
+    end
+    if self.testCount then
+        for _, frame in pairs(self.testFrames or {}) do
+            if frame:IsShown() then update(frame, ...) end
+        end
+    end
+end
+
+-- Scale from the current row, never from an already scaled button.
+function module.ApplyBuffSize(frame)
+    local size = frame._suiRowSize
+    if not size then return end
+    if module:OnlyMyTimedBuffs() then
+        size = size * (math.max(50, math.min(200, tonumber(DB().myTimedBuffScale) or 100)) / 100)
+    end
+    if frame._suiBuffSize == size then return end
+    frame._suiBuffSize = size
+    for _, button in ipairs(frame.buffFrames) do button:SetSize(size, size) end
+end
+
+function module:RefreshBuffSizes()
+    ForEachMember(self, module.ApplyBuffSize)
+end
+
+local function RefreshMemberAuras(frame, guid)
+    if not guid then module.ApplyBuffSize(frame) end
+    if not guid or (frame.displayedUnit and UnitGUID(frame.displayedUnit) == guid) then
+        CompactUnitFrame_UpdateAuras(frame)
+    end
+end
+
+function module:RefreshCompactAuras(guid)
+    if not DB() or DB().enabled == false or not CompactUnitFrame_UpdateAuras then return end
+    ForEachMember(self, RefreshMemberAuras, guid)
+end
+
+local function NewCenterAura(frame)
+    -- Keep the shade on LOW, below the MEDIUM aura row. Only the icon goes above it.
+    local shade = CreateFrame("Frame", nil, frame.healthBar)
+    shade:EnableMouse(false)
+    shade:SetFrameLevel(frame.overlay:GetFrameLevel() + 1)
+    shade:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
+    shade:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -1, 1)
+    local fill = shade:CreateTexture(nil, "BACKGROUND")
+    fill:SetAllPoints()
+    fill:SetTexture(0, 0, 0, 0.5)
+
+    local view = CreateFrame("Frame", nil, frame.healthBar)
+    view.shade = shade
+    view:EnableMouse(false)
+    view:SetFrameStrata("HIGH")
+    view:SetFrameLevel(shade:GetFrameLevel() + 1)
+    view.texture = view:CreateTexture(nil, "ARTWORK")
+    view.texture:SetAllPoints()
+    view.cooldown = CreateFrame("Cooldown", nil, view, "CooldownFrameTemplate")
+    view.cooldown:SetAllPoints()
+    view.cooldown:EnableMouse(false)
+    view.cooldown:SetReverse(true)
+    if view.cooldown.SetDrawBling then view.cooldown:SetDrawBling(false) end
+    view.cooldown.__sary_controlAura = true
+    frame._suiCenterAura = view
+    return view
+end
+
+-- Constrain a second large CC as well, restoring normal sizes on removal.
+local function SetAuraRow(frame, size, maximum)
+    if frame._suiRowSize == size and frame._suiRowMax == maximum then return end
+    frame._suiRowSize, frame._suiRowMax = size, maximum
+    module.ApplyBuffSize(frame)
+    for _, button in ipairs(frame.debuffFrames) do
+        button.baseSize, button.maxHeight = size, maximum
+    end
+end
+
+function module:ClearCenterAura(frame)
+    if not frame._suiCenterID then return end
+    local view = frame._suiCenterAura
+    frame._suiCenterID = nil
+    view:Hide()
+    view.shade:Hide()
+    SarychUI.CooldownSweep.Release(view.cooldown, "auraTracking")
+    view.expires, view.duration = nil, nil
+    SetAuraRow(frame, frame._suiBaseAuraSize, frame:GetHeight() - frame._suiAuraBottom - CUF_NAME_SECTION_SIZE)
+    CompactUnitFrame_UpdateRaidTargetIcon(frame)
+    if frame._suiTestData then
+        frame.name:Show()
+        SarychUI.Compat.Widgets.SetShown(frame.statusText, DefaultCompactUnitFrameOptions.healthText ~= "none")
+    elseif frame.displayedUnit and UnitExists(frame.displayedUnit) then
+        CompactUnitFrame_UpdateName(frame)
+        CompactUnitFrame_UpdateStatusText(frame)
+    end
+end
+
+-- Only the final slots count: the central effect itself was filtered out.
+function module:PositionCenterAura(frame, hasRow)
+    local view = frame._suiCenterAura
+    local offset = hasRow and view.rowOffset or false
+    if view.offset == offset then return end
+    view.offset = offset
+    view:ClearAllPoints()
+    if offset then
+        view:SetPoint("TOP", frame, "TOP", 0, -offset)
+    else
+        view:SetPoint("CENTER", frame.healthBar, "CENTER", 0, 0)
+    end
+end
+
+function module:UpdateCenterAura(frame)
+    local unit = frame.displayedUnit or frame.unit
+    local sample = frame._suiTestData and (frame._suiTestSlot or frame._suiTestIndex)
+    if self.testCount and frame._suiTestSlot and frame._suiTestSlot > 5 then
+        self:ClearCenterAura(frame)
+        return
+    end
+    local id, texture, duration, expires
+    if frame._suiBaseAuraSize and not frame._suiMiniName and BigDebuffs and BigDebuffs.GetCompactAura
+        and (sample or (unit and (unit == "player" or unit:match("^party%d+$") or unit:match("^raid%d+$"))))
+        and (sample or SarychUI.Compat.IsInRaid() or (CUF_CVar and CUF_CVar:GetCVarBool("useCompactPartyFrames")))
+        and DB() and DB().enabled ~= false then
+        id, texture, duration, expires = BigDebuffs:GetCompactAura(unit, sample)
+    end
+    if not texture or not id then self:ClearCenterAura(frame); return end
+
+    local width = frame:GetWidth()
+    local hpHeight = frame:GetHeight() - frame._suiAuraBottom
+    local available = hpHeight - 3 -- top inset and gap above the bottom row
+    if available < 8 then self:ClearCenterAura(frame); return end
+
+    -- Use the original size as a reference, but allow the icon over the name.
+    local reference = math.max(8, hpHeight - frame.name:GetHeight() - 6)
+    local normal = math.floor(math.min(math.sqrt(width * hpHeight) * 0.40, reference * 0.65) + 0.5)
+    local size = math.min(math.floor(normal * 1.43 + 0.5), width - 4, available - 3)
+    local row = math.min(frame._suiBaseAuraSize, available - size)
+    local offset = math.min((hpHeight - size) / 2, hpHeight - row - size - 1)
+    SetAuraRow(frame, row, math.max(row, hpHeight - offset - size - 1))
+    local view = frame._suiCenterAura or NewCenterAura(frame)
+    view.rowOffset = offset
+    if view.size ~= size then
+        view.size = size
+        view:SetSize(size, size)
+    end
+    local config = BigDebuffs.db.profile.unitFrames
+    if view.icon ~= texture then view.texture:SetTexture(texture); view.icon = texture end
+    if view.crop ~= config.hideBorder then
+        view.crop = config.hideBorder
+        local edge = view.crop and 0.075 or 0
+        view.texture:SetTexCoord(edge, 1 - edge, edge, 1 - edge)
+    end
+    local alpha = frame.buffFrames[1]:GetAlpha() * (config.party.alpha or 1)
+    if view:GetAlpha() ~= alpha then view:SetAlpha(alpha) end
+    if view.edge ~= config.drawEdge then
+        view.edge = config.drawEdge
+        view.cooldown:SetDrawEdge(view.edge and true or false)
+    end
+    if frame._suiCenterID ~= id or view.expires ~= expires or view.duration ~= duration then
+        view.expires, view.duration = expires, duration
+        if duration and duration > 0.2 and expires > 0 then
+            SarychUI.CooldownSweep.Set(view.cooldown, expires - duration, duration, 1, "auraTracking")
+        else
+            SarychUI.CooldownSweep.Clear(view.cooldown, "auraTracking")
+        end
+    end
+    local sweepAlpha = config.hideCDanimation and 0 or 1
+    if view.cooldown:GetAlpha() ~= sweepAlpha then view.cooldown:SetAlpha(sweepAlpha) end
+    if not frame._suiCenterID then
+        frame.name:Hide()
+        frame.statusText:Hide()
+        frame.raidTargetIcon:Hide()
+        view.shade:Show()
+        view:Show()
+    end
+    frame._suiCenterID = id
+    return id
+end
+
 local function Copy(value)
     if type(value) ~= "table" then return value end
     local out = {}
@@ -77,6 +261,71 @@ end
 local function UpdateExistingBars(frame)
     local db = DB()
     if db and db.enabled ~= false then CompactUnitFrame_UpdateHealPrediction(frame) end
+end
+
+local borderParts = {"horizTopBorder", "horizBottomBorder", "vertLeftBorder", "vertRightBorder"}
+local partyTargetLayout = { width = 14, gap = 6, inset = 3 }
+local function PartyTargetBorder(view, frame)
+    local border = view.border
+    if not frame.horizTopBorder:IsShown() then
+        if border then border:Hide() end
+        return
+    end
+    if not border then
+        border = CreateFrame("Frame", nil, view)
+        border:SetAllPoints(view)
+        border:SetFrameLevel(view.healthbar:GetFrameLevel()+3)
+        view.border = border
+    end
+    -- Reuse the compact frame's actual separator textures and insets.
+    for _, key in ipairs(borderParts) do
+        local src = frame[key]
+        local part = border[key] or border:CreateTexture(nil, "OVERLAY")
+        border[key] = part
+        part:SetTexture(src:GetTexture())
+        part:SetTexCoord(src:GetTexCoord())
+        part:SetVertexColor(src:GetVertexColor())
+        if key == "horizTopBorder" or key == "horizBottomBorder" then part:SetHeight(src:GetHeight())
+        else part:SetWidth(src:GetWidth()) end
+        part:ClearAllPoints()
+        for i = 1, src:GetNumPoints() do
+            local point, _, relative, x, y = src:GetPoint(i)
+            part:SetPoint(point, view, relative, x, y)
+        end
+    end
+    border:Show()
+end
+
+local function PartyTarget(frame, forceHide)
+    local db = DB()
+    if not frame or not frame.healthBar then return end
+    local unit = frame.unit
+    local sample = frame._suiTestData and frame._suiTestIndex
+    if forceHide or not db or not db.showPartyTargets or db.enabled == false
+        or not CUF_CVar or not CUF_CVar:GetCVarBool("useCompactPartyFrames")
+        or (sample and (not module.testCount or module.testCount > 5 or sample < 2 or sample > 5))
+        or (not sample and (not unit or not unit:match("^party[1-4]$") or SarychUI.Compat.IsInRaid())) then
+        if frame._suiTargetHealth then SarychUI.UnitFrameLayers:HideTargetHealth(frame) end
+        return
+    end
+    local fill = frame.healthBar:GetStatusBarTexture()
+    if not fill then return end -- CompactPartyFrame assigns a unit before the first setup.
+    local view = SarychUI.UnitFrameLayers:SetTargetHealth(frame, unit, nil, frame:GetHeight(),
+        fill:GetTexture(), partyTargetLayout, sample, DefaultCompactUnitFrameOptions.displayHealPrediction ~= false)
+    PartyTargetBorder(view, frame)
+end
+
+function module:UpdatePartyTarget(frame)
+    PartyTarget(frame)
+end
+
+function module:RefreshPartyTargets(forceHide)
+    if CompactRaidFrameContainer and CompactRaidFrameContainer_ApplyToFrames then
+        CompactRaidFrameContainer_ApplyToFrames(CompactRaidFrameContainer, "normal", PartyTarget, forceHide)
+    end
+    if self.testCount then
+        for _, frame in pairs(self.testFrames or {}) do PartyTarget(frame, forceHide) end
+    end
 end
 
 local function AttachFrameLayers(frame)
@@ -107,6 +356,9 @@ local rangeOptions = {
         end
         Fade(frame.buffFrames)
         Fade(frame.debuffFrames)
+        if frame._suiCenterID then
+            frame._suiCenterAura:SetAlpha(alpha * (BigDebuffs.db.profile.unitFrames.party.alpha or 1))
+        end
     end,
 }
 local function RangeUnit(frame)
@@ -337,19 +589,21 @@ function module:SetRaidStylePartyFrames(enabled)
         CompactRaidFrameManager_UpdateLabel(CompactRaidFrameManager)
         CompactRaidFrameManager_UpdateContainerLockVisibility(CompactRaidFrameManager)
     end
+    self:RefreshPartyTargets()
+    self:RefreshCompactAuras()
     if self.testCount then self:RefreshTest() end
     if SarychUI.UnitFrameLayers and SarychUI.UnitFrameLayers.RefreshPartyOverlays then
         SarychUI.UnitFrameLayers:RefreshPartyOverlays()
     end
 end
 
-local presetFields = { "enabled", "showQuickControls", "snapToPanel", "castbarEnabled", "castbarHidePlayer", "muteFullHealth", "fullHealthDimming", "nameFontSize", "nameFontSizeEnabled",
+local presetFields = { "enabled", "showQuickControls", "snapToPanel", "castbarEnabled", "castbarHidePlayer", "showPartyTargets", "muteFullHealth", "fullHealthDimming", "nameFontSize", "nameFontSizeEnabled",
     "classicCastbarFree", "classicCastbarScale", "classicCastbarPositions", "classicCastbarScaleEnabled",
     "classicFrameSpacingEnabled", "classicFrameSpacing",
     "classicFrameScaleEnabled", "classicFrameScale", "classicTextMode",
     "classicNameSizeEnabled", "classicNameSize", "classicIndicatorSizeEnabled", "classicIndicatorSize", "classicHidePVP",
     "groupVisibility",
-    "auraBlacklistEnabled", "groupBuffBlacklist", "groupDebuffBlacklist", "groupDispelExceptions" }
+    "onlyMyTimedBuffs", "myTimedBuffScale", "auraBlacklistEnabled", "groupBuffBlacklist", "groupDebuffBlacklist", "groupDispelExceptions" }
 local allyFields = { "enabled", "showPlayer", "displayMode", "contexts", "layouts" }
 local function AllySettingsDB()
     local tracker = SarychUI.extensions and SarychUI.extensions.party_abilities
@@ -522,6 +776,7 @@ function module:ApplyPreset(name)
     local wasEnabled = db.enabled ~= false
     -- Upgrade presets created before the complete tab was included.
     if preset.moduleSettings.enabled == nil then preset.moduleSettings.enabled = db.enabled ~= false end
+    if preset.moduleSettings.myTimedBuffScale == nil then preset.moduleSettings.myTimedBuffScale = 100 end
     if preset.moduleSettings.nameFontSize == nil then preset.moduleSettings.nameFontSize = 10 end
     if preset.moduleSettings.nameFontSizeEnabled == nil then preset.moduleSettings.nameFontSizeEnabled = false end
     if preset.allySettings == nil then preset.allySettings = Copy(current.allySettings) end
@@ -660,6 +915,7 @@ function module:Enable()
             local name = frame:GetName()
             if name and (name:match("^CompactRaidFrame") or name:match("^CompactRaidGroup")
                 or name:match("^CompactPartyFrame")) then
+                PartyTarget(frame)
                 if unit then
                     AttachFrameLayers(frame)
                     module:ApplyDistanceToFrame(frame)
@@ -692,6 +948,7 @@ function module:Enable()
     self:ApplySort()
     self:AutoPreset()
     self:ApplyQuickControls()
+    if db.showPartyTargets then self:RefreshPartyTargets() end
     if SarychUI.UnitFrameLayers and SarychUI.UnitFrameLayers.RefreshPartyOverlays then
         SarychUI.UnitFrameLayers:RefreshPartyOverlays()
     end
@@ -700,6 +957,7 @@ end
 function module:Disable()
     if CompactRaidFrameManager_EndEdit then CompactRaidFrameManager_EndEdit() end
     if self.HideMinimalPlayerHealth then self:HideMinimalPlayerHealth() end
+    self:RefreshPartyTargets(true)
     if self.DisableHeaderCastbars then self:DisableHeaderCastbars() end
     self:ApplyAuraBlacklist()
     self:SetRuntimeEvents(false)

@@ -134,16 +134,16 @@ function module:StopDrag(frameId)
 end
 
 -- NamePlateFullBorderTemplate / NamePlateSecondaryBarBorderTemplate from
--- Legion 24920. Each of the three nested outlines receives alpha .8 / 3.
+-- Legion 24920. The midpoint keeps the original .8 / 3 per outline.
 local function MakeBarBorder(bar, secondary)
 	local textures = {}
 	bar.borderTextures = textures
+	bar._suiBorderIntensity = nil
 	for _, thickness in ipairs({ 2, 1.5, 1 }) do
 		local top = secondary and (2 - thickness) or thickness
 		local function Edge()
 			local texture = bar:CreateTexture(nil, "BACKGROUND", nil, -8)
 			texture:SetTexture(BLANK)
-			texture:SetVertexColor(0, 0, 0, 0.8 / 3)
 			textures[#textures + 1] = texture
 			return texture
 		end
@@ -164,6 +164,20 @@ local function MakeBarBorder(bar, secondary)
 			upper:SetPoint("BOTTOMRIGHT", bar, "TOPRIGHT", 0, 0)
 		end
 	end
+end
+
+function module:GetBorderIntensity()
+	return math.max(0, math.min(100, self:Num("plate", "borderIntensity", 50)))
+end
+
+function module:ApplyBarBorder(bar)
+	local intensity = self:GetBorderIntensity()
+	if bar._suiBorderIntensity == intensity then return end
+	local base = 0.8 / 3
+	local alpha = intensity <= 50 and base * (intensity / 50)
+		or base + (1 - base) * ((intensity - 50) / 50)
+	for _, edge in ipairs(bar.borderTextures) do edge:SetVertexColor(0, 0, 0, alpha) end
+	bar._suiBorderIntensity = intensity
 end
 
 function module:GetBarTexture()
@@ -194,6 +208,7 @@ function module:MakeBar(parent, secondary)
 	bg:SetVertexColor(0.2, 0.2, 0.2, 0.85)
 	bar.bg = bg
 	MakeBarBorder(bar, secondary)
+	self:ApplyBarBorder(bar)
 	local text = bar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	text:SetPoint("RIGHT", -2, 0)
 	bar.text = text

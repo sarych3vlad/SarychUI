@@ -55,7 +55,10 @@ function preview:Create(parent)
 	function host:Refresh()
 		local cfg = Profile()
 		if not cfg then return end
-		for _, bar in ipairs({health, power, mana}) do module:ApplyBarTexture(bar) end
+		for _, bar in ipairs({health, power, mana}) do
+			module:ApplyBarTexture(bar)
+			module:ApplyBarBorder(bar)
+		end
 		local width = tonumber(cfg.width) or 130
 		local healthHeight = tonumber(cfg.healthHeight) or 4.8
 		local powerHeight = tonumber(cfg.powerHeight) or 4.8

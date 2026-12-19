@@ -19,14 +19,7 @@ end
 BigDebuffs = LibStub("AceAddon-3.0"):NewAddon("BigDebuffs", "AceEvent-3.0", "AceHook-3.0", "AceTimer-3.0")
 BigDebuffs:SetEnabledState(false)
 local L = LibStub("AceLocale-3.0"):GetLocale("BigDebuffs")
-local timerAppearance = {
-	context = "auraTracking",
-	compactUnits = true,
-	baseColor = {1, 1, 1, 1},
-	minuteSuffix = L["m"],
-	hourSuffix = L["h"],
-}
-local SML = LibStub:GetLibrary("LibSharedMedia-3.0")
+local timerAppearance = { context = "auraTracking" }
 
 --Lua functions
 local _G = _G
@@ -66,14 +59,8 @@ local defaults = {
 			circleCooldown = true,
 			hideCDanimation = false,
 			drawEdge = true,
-			customTimer = true,     -- Изменено на true
 			hideBorder = false,
 			interruptIcon = true,
-			timeThreshold = 5,
-			customTimerSize = 3.3,
-			font = "Friz Quadrata TT",
-			outline = "OUTLINE",
-
 			player = {
 				enabled = true,
 				inArena = false,
@@ -537,6 +524,12 @@ function BigDebuffs:Refresh()
 		self:AttachUnitFrame(unit)
 		self:UNIT_AURA(nil, unit)
 	end
+	self:RefreshCompactAuras()
+end
+
+function BigDebuffs:RefreshCompactAuras(guid)
+	local groups = SarychUI.modules and SarychUI.modules.group_frames
+	if groups and groups.RefreshCompactAuras then groups:RefreshCompactAuras(guid) end
 end
 
 --[[local unitsToUpdate = {}
@@ -802,12 +795,6 @@ function BigDebuffs:AttachUnitFrame(unit, auraOnly)
 	frame.suf = nil
 	frame.xperl = nil
 
-	if config.outline == "" then
-		frame.timer:SetShadowOffset(0.8, -0.8)
-	else
-		frame.timer:SetShadowOffset(0, 0)
-	end
-
 	frame:SetAlpha(configUnit.alpha)
 
 	frame.anchor, frame.parent, frame.noPortrait = anchor, parent, noPortrait
@@ -816,10 +803,6 @@ function BigDebuffs:AttachUnitFrame(unit, auraOnly)
 	frame.suf, frame.xperl = anchorKind == "Shadowed Unit Frames", anchorKind == "XPerl"
 
 	if frame.anchor then
-
-		if frame.anchor:GetHeight() ~= 0 then
-			frame.timer:SetFont(SML:Fetch(SML.MediaType.FONT, config.font), frame.anchor:GetHeight() / config.customTimerSize, config.outline)
-		end
 
 		if frame.blizzard then
 			-- Blizzard Frame
@@ -905,8 +888,6 @@ function BigDebuffs:AttachUnitFrame(unit, auraOnly)
 
 		frame.cooldownContainer:SetFrameLevel(45)
 		frame.cooldownContainer:SetSize(frame:GetWidth(), frame:GetHeight() )
-
-		frame.timer:SetFont(SML:Fetch(SML.MediaType.FONT, config.font), frame:GetHeight() / config.customTimerSize, config.outline)
 
 		if not config[unit] then config[unit] = {} end
 
@@ -995,6 +976,7 @@ function BigDebuffs:OnDisable()
         frame:Hide()
         frame.current = nil
     end
+    self:RefreshCompactAuras()
 end
 
 function BigDebuffs:OnEnable()
@@ -1313,6 +1295,7 @@ function BigDebuffs:UpdateStance(guid, spellid)
 	self.stances[guid].stance = spellid
 	self.stances[guid].timer = self:ScheduleTimer(self.ClearStanceGUID, 180, self, guid)
 
+	self:RefreshCompactAuras(guid)
 	local unit = self:GetUnitFromGUID(guid)
 	if unit then
 		self:UNIT_AURA(nil, unit)
@@ -1363,6 +1346,7 @@ function BigDebuffs:UpdateInterrupt(unit, guid, spellid, duration, InterruptedIc
 	end
 
 	if changed then
+		self:RefreshCompactAuras(guid)
 		for i = 1, #units do
 			local token = units[i]
 			-- Player dispatch already refreshes playerFAKE. All other aliases
@@ -1435,6 +1419,80 @@ function BigDebuffs:GetInterruptFor(unit)
 	end
 end
 
+-- Compact frames already have a complete LibCUFAuras snapshot. Use the same
+-- spell rules, interrupt observations and tie-break as portrait overlays.
+function BigDebuffs:SelectUnitAura(unit, snapshot)
+	local settingsUnit = snapshot and "party" or unit
+	local now, priority, left = GetTime(), 0, 0
+	local selected, icon, duration, expires
+	for pass = 1, snapshot and 1 or 2 do
+		local read = pass == 1 and (self.test and UnitDebuffTest or UnitDebuff) or UnitBuff
+		for i = 1, snapshot and #snapshot or 40 do
+			local name, texture, d, e, id, helpful
+			if snapshot then
+				local aura = snapshot[i]
+				-- RAID is a second view of a debuff already in HARMFUL.
+				if aura.filterType ~= "HARMFUL|RAID" then
+					name, texture, d, e, id = aura.name, aura.texture, aura.duration, aura.expirationTime, aura.spellID
+					helpful = aura.filterType == "HELPFUL"
+				end
+			else
+				local _
+				name, _, texture, _, _, d, e, _, _, _, id = read(unit, i)
+				if not id then break end
+				helpful = pass == 2
+			end
+			if id and not (helpful and id == 605) and (not d or d <= 0 or not e or e <= 0 or e > now) then
+				local p = self:GetAuraPriority(name, id, settingsUnit)
+				local remaining = (e or 0) - now
+				if p and (p > priority or p == priority and remaining > left) then
+					priority, left = p, remaining
+					selected, icon, duration, expires = id, texture, d or 0, e or 0
+				end
+			end
+		end
+	end
+
+	local n, id, ico, d, e = self:GetInterruptFor(unit)
+	if n then
+		local p = self:GetAuraPriority(n, id, settingsUnit)
+		if p and (p > priority or p == priority and e - now > left) then
+			priority = p
+			selected, icon, duration, expires = id, ico, d, e
+		end
+	end
+
+	local stance = self.stances and self.stances[UnitGUID(unit)]
+	local stanceId = stance and stance.stance
+	if stanceId and self.Spells[stanceId] then
+		local name, _, texture = GetSpellInfo(stanceId)
+		local p = self:GetAuraPriority(name, stanceId, settingsUnit)
+		if p and p >= priority then return stanceId, texture, 0, 0 end
+	end
+	return selected, icon, duration, expires
+end
+
+local emptySnapshot = {}
+function BigDebuffs:GetCompactAura(unit, sample)
+	if not IsEnabled() or not self:IsEnabled() or not self.db then return end
+	local config = self.db.profile.unitFrames
+	-- Compact group and raid icons share the party categories. The arena
+	-- restriction applies to the party portrait only.
+	if not config.enabled or not config.party.enabled or config.party.alpha == 0 then return end
+	if sample then
+		local id = sample == 2 and 118 or sample == 4 and 8643
+		if id then
+			local name, _, texture = GetSpellInfo(id)
+			if self:GetAuraPriority(name, id, "party") then return id, texture, 12, GetTime() + 12 end
+		end
+		return
+	end
+	local guid = unit and UnitGUID(unit)
+	if not guid or UnitIsDeadOrGhost(unit) or not UnitIsConnected(unit) then return end
+	local lib = LibStub("LibCUFAuras-1.0")
+	return self:SelectUnitAura(unit, lib.CASHE[guid] or emptySnapshot)
+end
+
 function BigDebuffs:UNIT_AURA(event, unit)
 	if not IsEnabled() then
 		return;
@@ -1461,117 +1519,8 @@ function BigDebuffs:UNIT_AURA(event, unit)
 		unit = gsub(unit, "%u", "")
 	end
 
-	local UnitDebuff = BigDebuffs.test and UnitDebuffTest or UnitDebuff
-
-	local now = GetTime()
-	local left, priority, duration, expires, icon, isAura, interrupt = 0, 0
-
-	for i = 1, 40 do
-		-- Check debuffs
-		local n,_, ico, _,_, d, e, caster, _,_, id = UnitDebuff(unit, i)
-		if id then
-			--if id == 605 and unit == "pet" then return end -- дебафф от МК на питомце не нужен
-
-			if AuraTracking:ResolveSpell(self.Spells, id) and (not d or d <= 0 or not e or e <= 0 or e > now) then
-				local p = self:GetAuraPriority(n, id, unit)
-
-				-- if unit == 'player'
-				-- and self.db.profile.unitFrames[unit:gsub("%d", "")].reduceSnare
-				-- and self.db.profile.unitFrames[unit:gsub("%d", "")].anchor == "manual" then
-
-				-- 	if self.Spells[id].type == 'snare'
-				-- 	or self.Spells[id].parent ~= nil
-				-- 	and self.Spells[self.Spells[id].parent].type == 'snare' then
-
-				-- 		-- if spellType == 'Magic' then
-				-- 		-- 	print('Magic')
-				-- 		-- elseif spellType == 'Disease' then
-				-- 		-- 	print('Disease')
-				-- 		-- elseif not spellType then
-				-- 		-- 	print('Physic')
-				-- 		-- end
-
-				-- 		local frame_size = self.db.profile.unitFrames[unit:gsub("%d", "")].size / 1.466
-				-- 		local frame = self.UnitFrames[unit]
-				-- 		frame:SetSize(frame_size, frame_size)
-				-- 		frame.cooldownContainer:SetSize(frame_size, frame_size)
-				-- 	else
-				-- 		local frame_size = self.db.profile.unitFrames[unit:gsub("%d", "")].size
-				-- 		local frame = self.UnitFrames[unit]
-				-- 		frame:SetSize(frame_size, frame_size)
-				-- 		frame.cooldownContainer:SetSize(frame_size, frame_size)
-				-- 	end
-				-- end
-
-				if p and p > priority or p == priority and e - now > left then
-					left = e - now
-					duration = d
-					isAura = true
-					priority = p
-					expires = e
-					icon = ico
-				end
-			end
-		else
-			break
-		end
-	end
-
-	for i = 1, 40 do
-		-- Check buffs
-		local n,_, ico, _,_, d, e, _,_,_, id = UnitBuff(unit, i)
-		if id then
-			-- Ignore the Mind Control buff without skipping old-overlay cleanup.
-			if id ~= 605 and AuraTracking:ResolveSpell(self.Spells, id) and (not d or d <= 0 or not e or e <= 0 or e > now) then
-				local p = self:GetAuraPriority(n, id, unit)
-				if p and p >= priority then
-					if p and p > priority or p == priority and e - now > left then
-						left = e - now
-						duration = d
-						isAura = true
-						priority = p
-						expires = e
-						icon = ico
-					end
-				end
-			end
-		else
-			break
-		end
-	end
-
-	local n, id, ico, d, e = self:GetInterruptFor(unit)
-	if n then
-		local p = self:GetAuraPriority(n, id, unit)
-		if p and p > priority or p == priority and e - now > left then
-			left = e - now
-			duration = d
-			isAura = true
-			priority = p
-			expires = e
-			icon = ico
-		end
-	end
-
-	-- need to always look for a stance (if we only look for it once a player
-	-- changes stance we will never get back to it again once other auras fade)
 	local guid = UnitGUID(unit)
-	if self.stances[guid] then
-		local stanceId = self.stances[guid].stance
-		if stanceId and self.Spells[stanceId] then
-			n, _, ico = GetSpellInfo(stanceId)
-			local p = self:GetAuraPriority(n, stanceId, unit)
-			if p and p >= priority then
-				left = 0
-				duration = 0
-				isAura = true
-				priority = p
-				expires = 0
-				icon = ico
-			end
-		end
-	end
-
+	local isAura, icon, duration, expires = self:SelectUnitAura(unit)
 	if isAura then
 		local config = self.db.profile.unitFrames
 		local square = IsGladiusArenaUnit(unit)
@@ -1582,11 +1531,11 @@ function BigDebuffs:UNIT_AURA(event, unit)
 			and visual.guid == guid
 			and visual.duration == duration and visual.expires == expires
 			and visual.circle == circle and visual.hidden == config.hideCDanimation
-			and visual.timer == config.customTimer and visual.square == square then return end
+			and visual.square == square then return end
 		visual = visual or {}; frame._suiAuraVisual = visual
 		visual.guid = guid
 		visual.duration, visual.expires, visual.circle = duration, expires, circle
-		visual.hidden, visual.timer = config.hideCDanimation, config.customTimer
+		visual.hidden = config.hideCDanimation
 		visual.square = square
 
 		--if frame.current ~= icon then
@@ -1621,21 +1570,12 @@ function BigDebuffs:UNIT_AURA(event, unit)
 				frame.CircleCooldown:Hide()
 			end
 
-			-- Скрываем анимацию кд, что бы альфа применилась сетаем её после сеткулдаун
-			if self.db.profile.unitFrames.hideCDanimation then
-				frame.cooldown:SetAlpha(0)
-				frame.CircleCooldown:SetAlpha(0)
-			else
-				frame.cooldown:SetAlpha(0.85)
-				frame.CircleCooldown:SetAlpha(1)
-			end
+			-- SetCooldown resets animation state. Keep both renderers in sync on reuse.
+			local alpha = self.db.profile.unitFrames.hideCDanimation and 0 or 1
+			frame.cooldown:SetAlpha(alpha)
+			frame.CircleCooldown:SetAlpha(alpha)
 
-			if self.db.profile.unitFrames.customTimer then
-				frame.timeEnd = (expires - duration) + duration
-			else
-				frame.timeEnd = GetTime()
-			end
-
+			frame.timeEnd = expires
 			frame.cooldownContainer:Show()
 		else
 			frame.timeEnd = GetTime()
@@ -1682,8 +1622,13 @@ function BigDebuffs:OnUpdate()
 			if not self:IsShown() then return end
 		end
 	end
-	timerAppearance.decimalThreshold = BigDebuffs.db.profile.unitFrames.timeThreshold or 5
-	SarychUI.modules.cc:UpdateNativeTimerText(self.timer, (self.timeEnd or 0) - now, timerAppearance)
+	local cc = SarychUI.modules and SarychUI.modules.cc
+	if cc and cc.UpdateTimerText then
+		local visual = self._suiAuraVisual
+		cc:UpdateTimerText(self.timer, (self.timeEnd or 0) - now, visual and visual.duration or 0, self, false, timerAppearance)
+	else
+		self.timer:Hide()
+	end
 end
 
 function BigDebuffs:PLAYER_FOCUS_CHANGED()

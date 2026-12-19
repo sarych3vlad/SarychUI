@@ -1,5 +1,6 @@
 -- SarychUI Cooldowns and Timers extension options
 local moduleName = "cc"
+local DEFAULT_TEXT_COLOR = {1, 1, 1, 1}
 local module = SarychUI:GetModule(moduleName)
 
 -- Localization
@@ -43,6 +44,11 @@ end
 
 local function SetAndPreview(key, value)
     SetAndApply(key, value)
+    if key == "fontSizeSmall" or key == "fontSizeMedium" or key == "fontSizeLarge" then
+        local tracker = SarychUI.extensions and SarychUI.extensions.party_abilities
+        local view = tracker and tracker.Standalone
+        if view and view._layoutStyle == "Aesa" then view._layoutValid = false end
+    end
     if SarychUI.CooldownTextPreview and SarychUI.CooldownTextPreview.SetLiveValue then
         SarychUI.CooldownTextPreview:SetLiveValue(key, value)
     end
@@ -77,9 +83,15 @@ local function GCDField(key, name, order, min, max, step, default, percent)
     }
 end
 
-local function timerToggleGet(key)
+local function SoundDisabled()
+    local flash = SarychUI_FlashWindowRuntime
+    return not (isEnabled() and flash and flash.HasCS2 and flash:HasCS2())
+end
+
+local function timerToggleGet(key, default)
     return function()
-        return GetSetting(key, 1) == 1 or GetSetting(key, 1) == true
+        local value = GetSetting(key, default or 1)
+        return value == 1 or value == true
     end
 end
 
@@ -87,6 +99,8 @@ local function timerToggleSet(key, applyFn)
     return function(_, val)
         local db = SarychUI:GetModuleProfile(moduleName)
         if not db then return end
+        if key == "inviteSoundCS2" and SoundDisabled() then return end
+        if key == "enableInviteCountdown" and not isEnabled() then return end
         db[key] = val and 1 or 0
         local tools = SarychUI and SarychUI.modules and SarychUI.modules.cc
         if tools and applyFn and tools[applyFn] then
@@ -95,7 +109,9 @@ local function timerToggleSet(key, applyFn)
         if key == "enableInviteCountdown" and SarychUI.CountdownTimerPreview and SarychUI.CountdownTimerPreview.RefreshAll then
             SarychUI.CountdownTimerPreview:RefreshAll()
         end
-        -- Rebuild options UI so dependent disabled states update immediately.
+        -- The two invite toggles do not change the page structure.
+        if key ~= "enableArenaCountdown" then return end
+        -- Arena settings also control the visibility of the offset slider.
         if SarychUI.NotifySarychUIOptionsChange then
             SarychUI:NotifySarychUIOptionsChange()
         elseif SarychUI.RefreshConfig then
@@ -107,7 +123,7 @@ end
 function module:GetArenaCountdownOptions()
     return {
         type = "group", inline = true, name = "ui.until_doors_open_8746f383",
-        order = 2, suiHeaderToggleKey = "enableArenaCountdown", suiBorderless = true,
+        order = 2, suiHeaderToggleKey = "enableArenaCountdown",
         disabled = function() return not isEnabled() end,
         args = {
             enableArenaCountdown = {
@@ -292,6 +308,7 @@ function module:GetOptions()
                                 set = function(_, v) SetAndPreview("fontSizeLarge", v) end,
                             },
                             defaultColor = {
+                                suiResetColor = DEFAULT_TEXT_COLOR,
                                 type = "color",
                                 name = L and (L["Default_Color"] or SarychUI:T("ui.options_a4ea8f8010")) or SarychUI:T("ui.options_a4ea8f8010"),
                                 hasAlpha = true,
@@ -299,7 +316,7 @@ function module:GetOptions()
                                 width = "full",
                                 suiFullRow = true,
                                 get = function()
-                                    local c = GetSetting("defaultColor", {1,1,1,1})
+                                    local c = GetSetting("defaultColor", DEFAULT_TEXT_COLOR)
                                     return c[1], c[2], c[3], c[4]
                                 end,
                                 set = function(_, r, g, b, a)
@@ -317,7 +334,18 @@ function module:GetOptions()
                                 type = "toggle", name = "ui.cc.last_five_red",
                                 order = 7, width = "full", suiFullRow = true,
                                 get = function() return GetSetting("lastFiveSecondsRed", false) end,
-                                set = function(_, value) SetAndApply("lastFiveSecondsRed", value) end,
+                                set = function(_, value)
+                                    SetAndApply("lastFiveSecondsRed", value)
+                                    if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+                                end,
+                            },
+                            redThreshold = {
+                                type = "range", name = "ui.cc.red_threshold",
+                                order = 7.5, min = 1, max = 30, step = 1,
+                                width = "full", suiFullRow = true,
+                                hidden = function() return not GetSetting("lastFiveSecondsRed", false) end,
+                                get = function() return GetSetting("redThreshold", 5) end,
+                                set = function(_, value) SetAndApply("redThreshold", value) end,
                             },
                             showTenths = {
                                 type = "toggle", name = "ui.cc.show_tenths",
@@ -415,6 +443,20 @@ function module:GetOptions()
                                         get = function() return GetSetting("personalResourcesExempt", true) and true or false end,
                                         set = function(_, v) SetAndApply("personalResourcesExempt", v and true or false) end,
                                     },
+                                    nameplateAurasExempt = {
+                                        type = "toggle", name = "ui.cc.nameplate_auras_exempt",
+                                        desc = "ui.cc.nameplate_auras_exempt_desc",
+                                        order = 5, width = "full", suiFullRow = true,
+                                        get = function() return GetSetting("nameplateAurasExempt", true) and true or false end,
+                                        set = function(_, v) SetAndApply("nameplateAurasExempt", v and true or false) end,
+                                    },
+                                    auraTrackingExempt = {
+                                        type = "toggle", name = "ui.cc.aura_tracking_exempt",
+                                        desc = "ui.cc.aura_tracking_exempt_desc",
+                                        order = 6, width = "full", suiFullRow = true,
+                                        get = function() return GetSetting("auraTrackingExempt", true) and true or false end,
+                                        set = function(_, v) SetAndApply("auraTrackingExempt", v and true or false) end,
+                                    },
                                 },
                             },
                             timerLimitEnabled = {
@@ -492,11 +534,18 @@ function module:GetOptions()
             timers = {
                 type = "group",
                 name = "ui.timers_46d928b9",
+                suiClientModeNote = true, suiClientModeFeature = "ui.cc.invite_sound_cs2",
                 order = 3,
                 disabled = function() return not isEnabled() end,
                 args = {
                     countdownBox = {
                         type = "group",
+                        suiHeaderAction = {
+                            type = "execute", name = "ui.options_ec1868c5a7",
+                            suiTestActive = function() return SarychUI_FlashWindowRuntime and SarychUI_FlashWindowRuntime.test ~= nil end,
+                            func = function() if not SoundDisabled() then SarychUI_FlashWindowRuntime:ToggleTest() end end,
+                            disabled = SoundDisabled,
+                        },
                         name = "ui.countdown_1f080ebd",
                         desc = "ui.shows_a_countdown_on_party_raid_invite_and_dunge_ea691b2e",
                         order = 1,
@@ -509,7 +558,16 @@ function module:GetOptions()
                                 width = "full",
                                 suiPreview = "CountdownTimerPreview",
                             },
+                            inviteSoundCS2 = {
+                                disabled = SoundDisabled, suiFadeDisabledRow = true, suiRowHighlight = true,
+                                type = "toggle", order = 2, width = "full",
+                                name = "ui.cc.invite_sound_cs2", desc = "ui.cc.invite_sound_cs2_desc",
+                                suiSoundIcon = true,
+                                get = timerToggleGet("inviteSoundCS2", 0),
+                                set = timerToggleSet("inviteSoundCS2"),
+                            },
                             enableInviteCountdown = {
+                                disabled = function() return not isEnabled() end,
                                 type = "toggle",
                                 name = "ui.on_invites_7cf9b0df",
                                 desc = "ui.shows_a_countdown_on_party_raid_invite_and_dunge_ea691b2e",

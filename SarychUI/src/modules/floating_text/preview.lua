@@ -324,16 +324,24 @@ end
 
 local COMBAT_SAMPLES = {
     plus = { "+1256", "+482", "+2100" },
-    minus = { "-891", "-340", "-1520" },
+    minus = { "-1520", "-340", "-891" },
     less = { "ui.options_5ee724029c", "ui.options_e683954705", "ui.options_81772be4d8" },
 }
 local COMBAT_KINDS = {
-    { "plus", "healShiftPlus", "healPlusX", "healPlusY", -467, -45, 0.1, 1, 0.1 },
-    { "minus", "healShiftMinus", "healMinusX", "healMinusY", 0, -50, 1, 0.1, 0.1 },
-    { "less", "healShiftLess", "healLessX", "healLessY", -250, -30, 1, 0.82, 0 },
+    { "plus", "healShiftPlus", "healPlusX", "healPlusY", -467, -45, 0.1, 1, 0.1, "healPlusScale" },
+    { "minus", "healShiftMinus", "healMinusX", "healMinusY", 0, -50, 1, 0.1, 0.1, "healMinusScale" },
+    { "less", "healShiftLess", "healLessX", "healLessY", -250, -30, 1, 0.82, 0, "healLessScale" },
 }
 
--- Compact, stationary examples use the same font size as notification previews.
+-- Keep the preview baseline relative to the options theme. Do not rewrite
+-- fonts on every sample or change the decorative artwork outside the page.
+local function SizeSample(text, key, active)
+    local scale = active and CombatFlag(key .. "Enabled") and CombatLive(key, 1) or 1
+    local size = SarychUI.OptionsTheme.sizes.fontSize * scale
+    local path, current, flags = text:GetFont()
+    if current ~= size then text:SetFont(path, size, flags) end
+end
+
 -- Reuse the combat-preview lease so navigation does not retain a second pool.
 local function CreateEventPreview(parent)
     local host, stage = SarychUI.OptionsPreviews:CreateHost(parent, 96)
@@ -354,6 +362,12 @@ local function CreateEventPreview(parent)
         host:SetHeight(showInterrupt and 120 or 96)
         for index, text in ipairs(lines) do
             text:ClearAllPoints()
+            if index <= 3 then
+                local keys = module.combatEventScaleKeys
+                local key = index == 1 and keys.plus or index == 3 and keys.minus
+                    or (db.combatEventsDefensive ~= false and keys.defensive or keys.dispel)
+                SizeSample(text, key, db.combatEventsEnabled and visible[index])
+            end
             text:SetPoint("CENTER", stage, "CENTER", 0, ((showInterrupt and 2.5 or 2) - index) * 24)
             text:SetWidth(max(40, host:GetWidth() - 2 * (host._contentPad or 8) - 12))
             if index == 4 then
@@ -415,7 +429,6 @@ function CombatPreview:Create(parent, variant, decoration)
         local kind = spec[1]
         if not variant or variant == kind or (variant == "incoming" and kind ~= "less") then
             local fs = SarychUI.OptionsPreviews:CreateText(stage, spec[7], spec[8], spec[9])
-            fs:SetText(Tr(COMBAT_SAMPLES[kind][1]))
             host["_" .. kind] = fs
             lines[#lines + 1] = { text = fs, spec = spec, x = 0, y = 0, shown = true }
         end
@@ -428,6 +441,7 @@ function CombatPreview:Create(parent, variant, decoration)
     end
     local function Layout()
         local master = CombatFlag("enableHealCombatTextAdjust", true)
+        local db = CombatDb()
         -- Use one resolved rectangle for both scaling and edge clamping, even
         -- before the stage catches up with its parent's first layout/resize.
         local inset = 2 * (host._contentPad or 0)
@@ -435,8 +449,16 @@ function CombatPreview:Create(parent, variant, decoration)
         local height = max(40, host:GetHeight() - inset)
         for index, line in ipairs(lines) do
             local spec = line.spec
+            local text = Tr(COMBAT_SAMPLES[spec[1]][sample])
+            if master and db.incomingGrouping == true and spec[1] ~= "less" then
+                text = SarychUI.modules.floating_text:FormatIncomingAmount(text, db.incomingSeparator)
+            end
+            if line.text:GetText() ~= text then line.text:SetText(text) end
             local shifted = master and CombatFlag(spec[2], true)
             line.shown = not (spec[1] == "less" and master and CombatFlag("healHideLess", true))
+            if not decoration then
+                SizeSample(line.text, spec[10], master and (spec[1] ~= "less" or (shifted and line.shown)))
+            end
             line.x = 0
             line.y = variant == "incoming" and (1.5 - index) * 28 or (variant and 0 or (2 - index) * 18)
             if shifted then
@@ -458,9 +480,6 @@ function CombatPreview:Create(parent, variant, decoration)
         if phase >= 1.4 then
             phase = phase % 1.4
             sample = sample % 3 + 1
-            for _, line in ipairs(lines) do
-                line.text:SetText(Tr(COMBAT_SAMPLES[line.spec[1]][sample]))
-            end
             Layout()
         end
         local bob = sin(phase * 2.2) * 3

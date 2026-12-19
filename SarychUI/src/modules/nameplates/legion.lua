@@ -81,8 +81,6 @@ function module:AnchorLegionAuras(plate,container,slot,x,y,previewStack)
     if not container or not anchor then return false end
     container._suiLegionAuraX,container._suiLegionAuraY=x,y
     local layout=SUI.PlatesAurasElvUI
-    if slot=="center" and layout and layout.AnchorCenterToCombo
-        and layout.AnchorCenterToCombo(container,plate) then return true end
     container:ClearAllPoints()
     if slot=="center" then
         -- Solve the stack from the player's bottom, rather than adding the old
@@ -100,7 +98,9 @@ function module:AnchorLegionAuras(plate,container,slot,x,y,previewStack)
         local clearance=3*nameScale
         if player and occupied then clearance=clearance+(player:GetHeight()-offset)*player:GetEffectiveScale() end
         local baseY=previewStack and previewStack.centerY or _G.CentrY or 47
-        container:SetPoint("BOTTOM",anchor,"TOP",x or 0,clearance/centerScale+baseY-47)
+        local offset = clearance/centerScale+baseY-47
+        if layout and layout.AboveComboY then offset=layout.AboveComboY(container,plate,anchor,"BOTTOM","TOP",offset) end
+        container:SetPoint("BOTTOM",anchor,"TOP",x or 0,offset)
     else
         container:SetPoint("LEFT",anchor,"RIGHT",x or 0,(y or -10)+10)
     end

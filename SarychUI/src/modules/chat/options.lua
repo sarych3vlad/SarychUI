@@ -25,6 +25,10 @@ local function GetSetting(key, default)
     return default
 end
 
+local function HideFastScrollOptions()
+    return GetSetting("fastScrollEnabled", 1) ~= 1 or not isEnabled()
+end
+
 local function DataBarRegionOptions(position, label, default, order)
     local key = "dataBar" .. position:gsub("^%l", string.upper)
     local enabledKey = key .. "Enabled"
@@ -679,7 +683,7 @@ function module:GetOptions()
                                     },
                                     chatBarOnAlt = {
                                         type = "toggle",
-                                        name = L and (L["Show_Chat_Bar_On_Alt"] or SarychUI:T("ui.options_b78415f4ae")) or SarychUI:T("ui.options_519bfe33ef"),
+                                        name = "ui.options_b78415f4ae",
                                         desc = "ui.show_the_chat_panel_only_while_holding_alt_666ebf06",
                                         order = 2,
                                         width = "full",
@@ -1200,8 +1204,15 @@ function module:GetOptions()
                                                 SarychUI.modules[moduleName]:ApplyFastScrollSettings()
                                             end
                                         end,
-                                        hidden = function()
-                                            return GetSetting("fastScrollEnabled", 1) ~= 1 or not isEnabled()
+                                        hidden = HideFastScrollOptions,
+                                    },
+                                    ctrlScrollToEdge = {
+                                        type = "toggle", order = 3, width = "full",
+                                        name = "ui.chat.ctrl_scroll_edge",
+                                        hidden = HideFastScrollOptions,
+                                        get = function() return GetSetting("ctrlScrollToEdge", 0) == 1 end,
+                                        set = function(_, value)
+                                            SarychUI.db.profile.modules[moduleName].ctrlScrollToEdge = value and 1 or 0
                                         end,
                                     },
                                 },
@@ -1408,8 +1419,8 @@ function module:GetOptions()
                                             },
                                             altDefault = {
                                                 type = "toggle",
-                                                name = L and (L["Chat_Menu_Button_Alt_Default"] or SarychUI:T("ui.options_44ede853de")) or SarychUI:T("ui.options_44ede853de"),
-                                                desc = L and (L["Chat_Menu_Button_Alt_Default_Desc"] or SarychUI:T("ui.options_b76c9ee681")) or SarychUI:T("ui.options_b76c9ee681"),
+                                                name = function() return L and L["Chat_Menu_Button_Alt_Default"] or "ui.options_44ede853de" end,
+                                                desc = function() return L and L["Chat_Menu_Button_Alt_Default_Desc"] or "ui.options_b76c9ee681" end,
                                                 order = 2,
                                                 width = "full",
                                                 suiHelpIcon = SarychUI.DOTA_ALT_HELP_ICON,
@@ -1875,6 +1886,73 @@ function module:GetOptions()
     }
 
     local channelArgs = baseOptions.args.functionality.args.shortening.args.channelsBox.args
+    local function HideChannelMode()
+        return GetSetting("channelShorteningEnabled", 1) ~= 1 or not isEnabled()
+    end
+    local function HideManualChannels()
+        return HideChannelMode() or GetSetting("channelShorteningMode", "manual") == "auto"
+    end
+    -- Use Blizzard's format strings verbatim, including the trailing space.
+    local timestamps = InterfaceOptionsSocialPanelTimestamps
+    if timestamps and timestamps.SetValue and hooksecurefunc and not module.timestampHooked then
+        hooksecurefunc(timestamps, "SetValue", function()
+            local options = SarychUI.OptionsCore
+            if options and options.ScheduleSmartRefresh then options:ScheduleSmartRefresh() end
+        end)
+        module.timestampHooked = true
+    end
+    channelArgs.chatTimestamps = {
+        type = "select", order = 1.5, width = "full", hidden = HideChannelMode,
+        name = (TIMESTAMPS_LABEL or "Chat Timestamps"):gsub("|T.-|t", ""),
+        values = function()
+            local values = { none = TIMESTAMP_FORMAT_NONE, __order = { "none" } }
+            local example = time({ year = 2010, month = 12, day = 15, hour = 15, min = 27, sec = 32 })
+            for _, fmt in ipairs({ TIMESTAMP_FORMAT_HHMM, TIMESTAMP_FORMAT_HHMMSS,
+                TIMESTAMP_FORMAT_HHMM_AMPM, TIMESTAMP_FORMAT_HHMMSS_AMPM,
+                TIMESTAMP_FORMAT_HHMM_24HR, TIMESTAMP_FORMAT_HHMMSS_24HR }) do
+                values.__order[#values.__order + 1] = fmt
+                values[fmt] = BetterDate(fmt, example)
+            end
+            return values
+        end,
+        get = function() return GetCVar("showTimestamps") or "none" end,
+        set = function(_, value)
+            local native = InterfaceOptionsSocialPanelTimestamps
+            if native and native.SetValue then
+                native:SetValue(value)
+                if not (InterfaceOptionsFrame and InterfaceOptionsFrame:IsShown()) then
+                    native.oldValue = value
+                end
+            else
+                SetCVar("showTimestamps", value)
+                CHAT_TIMESTAMP_FORMAT = value ~= "none" and value or nil
+            end
+        end,
+    }
+    channelArgs.channelShorteningMode = {
+        type = "select", order = 2, width = "full", name = "ui.chat.shorten_mode",
+        desc = "ui.chat.shorten_auto_help",
+        values = { manual = SarychUI:T("ui.options_5ec7b0f52b"), auto = SarychUI:T("ui.chat.shorten_auto"),
+            __order = { "manual", "auto" } },
+        get = function() return GetSetting("channelShorteningMode", "manual") end,
+        set = function(_, value)
+            SarychUI:GetModuleProfile(moduleName).channelShorteningMode = value
+            module:ApplyChannelShorteningSettings()
+            RefreshChatOptionsPanel(true)
+        end,
+        hidden = HideChannelMode,
+    }
+    channelArgs.channelSquareBrackets = {
+        type = "toggle", order = 2.5, width = "full", name = "ui.chat.square_brackets",
+        hidden = function()
+            return HideChannelMode() or GetSetting("channelShorteningMode", "manual") ~= "auto"
+        end,
+        get = function() return GetSetting("channelSquareBrackets", false) == true end,
+        set = function(_, value)
+            SarychUI:GetModuleProfile(moduleName).channelSquareBrackets = not not value
+            module:ApplyChannelShorteningSettings()
+        end,
+    }
     local prefixHelp = SarychUI:T("ui.chat.prefix_help")
     for key, option in pairs(channelArgs) do
         if option.type == "input" then channelArgs[key] = nil end
@@ -1894,7 +1972,7 @@ function module:GetOptions()
                     SarychUI:GetModuleProfile(moduleName)[key] = tostring(value or ""):match("^%s*(.-)%s*$")
                     module:ApplyChannelShorteningSettings()
                 end,
-                hidden = function() return GetSetting("channelShorteningEnabled", 1) ~= 1 or not isEnabled() end,
+                hidden = HideManualChannels,
             }
         end
     end
@@ -1915,7 +1993,7 @@ function module:GetOptions()
                 db.channelAbbreviations[module:GetChannelStorageKey(channelName)] = tostring(value or ""):match("^%s*(.-)%s*$")
                 module:ApplyChannelShorteningSettings()
             end,
-            hidden = function() return GetSetting("channelShorteningEnabled", 1) ~= 1 or not isEnabled() end,
+            hidden = HideManualChannels,
         }
     end
 
@@ -2143,18 +2221,7 @@ function module:GetOptions()
             args = basicOptions,
         },
     }
-    local generalEnabled = {
-        type = "toggle", name = "ui.enable_a54eaf37", order = 0,
-        get = function() return GetSetting("generalToolsEnabled", 1) == 1 end,
-        set = function(_, value)
-            SarychUI:GetModuleProfile(moduleName).generalToolsEnabled = value and 1 or 0
-            module:ApplyAllSettings()
-            RefreshChatOptionsPanel(true)
-        end,
-    }
-    general.args.enabled = generalEnabled
     general.suiDetailTitleDivider = true
-    general.suiBodyDisabled = function() return not generalEnabled.get() end
     general.icon = "Interface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates"
     general.suiListIconTexCoord = { 0, 38 / 256, 45 / 128, 81 / 128 }
     general.suiListIconOnly = true
@@ -2186,12 +2253,81 @@ function module:GetOptions()
     end
     MoveIntoGeneral("copyBox", 1)
     MoveIntoGeneral("classMentionsBox", 3)
+    -- Native sender colors are independent of highlighting names in message text.
+    local function AlwaysClassColor() return GetSetting("alwaysClassColor", false) == true end
+    local function ClassColorOff() return not AlwaysClassColor() end
+    generalContent.args.classMentionsBox.args.alwaysClassBox = {
+        type = "group", inline = true, order = 4, name = "ui.chat.always_show",
+        args = {
+            alwaysClassColor = {
+                type = "toggle", order = 1, width = "full",
+                name = "ui.chat.always_class_color", desc = "ui.chat.always_class_color_desc",
+                get = AlwaysClassColor, suiMuted = ClassColorOff,
+                set = function(_, value)
+                    SarychUI:GetModuleProfile(moduleName).alwaysClassColor = value and true or false
+                    module:ApplyAlwaysClassColor(isEnabled() and value)
+                    RefreshChatOptionsPanel()
+                end,
+            },
+            alwaysClassColorNote = {
+                type = "description", order = 2, width = "full",
+                name = "ui.chat.always_class_color_note", disabled = ClassColorOff,
+                suiInformationNote = true, suiNoteColor = "accent",
+            },
+        },
+    }
     MoveIntoGeneral("hotkeysBox", 4)
     MoveIntoGeneral("messaging", 5)
     MoveIntoGeneral("scrollBox", 6)
+    functionality._panelTree = { generalBox = true }
+    local function HistoryEnabled() return GetSetting("historyLimitEnabled", false) == true end
+    local function HideHistoryControls() return not HistoryEnabled() end
+    local function SetHistoryLimit(_, value)
+        SarychUI:GetModuleProfile(moduleName).historyLimit = value
+        module:ApplyChatHistoryLimit()
+    end
+    generalContent.args.historyBox = {
+        type = "group", inline = true, order = 7, name = "ui.chat.history_title",
+        suiTwoCol = true, suiDetailFooter = "ui.chat.history_help",
+        suiHeaderToggleKey = "enabled", suiHideEmptyPanel = true,
+        args = {
+            enabled = {
+                type = "toggle", order = 0, name = "ui.enable_a54eaf37",
+                get = HistoryEnabled,
+                set = function(_, value)
+                    SarychUI:GetModuleProfile(moduleName).historyLimitEnabled = value and true or false
+                    module:ApplyChatHistoryLimit()
+                    RefreshChatOptionsPanel(true)
+                end,
+            },
+            limit = {
+                type = "range", order = 1, name = "ui.chat.history_count",
+                min = 128, max = 2500, step = 1, suiLiveApply = false,
+                hidden = HideHistoryControls,
+                get = function() return GetSetting("historyLimit", 128) end,
+                set = SetHistoryLimit,
+            },
+            reset = {
+                type = "execute", order = 2, name = "ui.options_469631cb16",
+                suiTrailingFit = true, hidden = HideHistoryControls,
+                func = function()
+                    SetHistoryLimit(nil, 128)
+                    RefreshChatOptionsPanel()
+                end,
+            },
+        },
+    }
     -- Render the individual blocks directly, without a border around all of them.
     general.args = generalContent.args
-    general.args.enabled = generalEnabled
+    -- Navigation and title only. An inactive branch must still accept clicks.
+    general._panelActive = function(panelKey)
+        if (not panelKey or panelKey == "classMentionsBox") and AlwaysClassColor() then return true end
+        if panelKey then return general.args[panelKey].args.enabled.get() end
+        for _, panel in pairs(general.args) do
+            if panel.args and panel.args.enabled and panel.args.enabled.get() then return true end
+        end
+        return false
+    end
 
     local infoEnabled = dataBar.args.dataBarEnabled
     infoEnabled.name = "ui.enable_a54eaf37"

@@ -212,6 +212,10 @@ local function PaintHealthPercent(text, unit, canvasScale, db)
 		font, flags = path or font, outline or flags
 		if live then size = height or size end
 	end
+	if not live then
+		local module = SarychUI.modules.frame
+		if module and module.GetHealthPercentFontSize then size = module:GetHealthPercentFontSize() end
+	end
 	if not live and db.percentFont and SarychUI.Media then
 		font = SarychUI.Media:GetFont(db.percentFont) or font
 	end
@@ -312,8 +316,9 @@ function TextPreview:Create(parent)
 		local module = SarychUI.modules and SarychUI.modules.frame
 		local active = db.enabled ~= false
 		local mode = active and db.textIndicatorMode == "bfa" and "bfa" or "show"
-		local alt = IsAltKeyDown and IsAltKeyDown()
-		if alt == nil and SarychUI.AltMode then alt = SarychUI.AltMode:IsAltPressed() end
+		local alt
+		if SarychUI.AltMode then alt = SarychUI.AltMode:IsAltPressed()
+		elseif IsAltKeyDown then alt = IsAltKeyDown() end
 		local combat = UnitAffectingCombat and UnitAffectingCombat("player")
 		local function Section(key)
 			return active and module and module.IsTextSectionEnabled and module:IsTextSectionEnabled(key)

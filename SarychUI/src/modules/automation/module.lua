@@ -155,12 +155,7 @@ local function InstallMerchantStackBuyer()
     _G.MerchantItemButton_OnModifiedClick = function(button, mouseButton, ...)
         local db = DB()
         local key = db and db.merchantStackBuyKey or "ALT"
-        local altDown
-        if SarychUI and SarychUI.AltMode and SarychUI.AltMode.IsAltPressed then
-            altDown = SarychUI.AltMode:IsAltPressed()
-        else
-            altDown = IsAltKeyDown()
-        end
+        local altDown = IsAltKeyDown()
         local keyDown = (key == "CTRL" and IsControlKeyDown())
             or (key ~= "CTRL" and altDown)
         if not (IsModuleEnabled() and db.enableMerchantStackBuy == 1 and keyDown)
@@ -227,23 +222,7 @@ function module:Enable()
             
             -- Auto-sell grey items
             if CanAutoSellGrey() then
-                local greyTotal = 0
-                for bag = 0, NUM_BAG_SLOTS do
-                    for slot = 1, GetContainerNumSlots(bag) do
-                        local link = GetContainerItemLink(bag, slot)
-                        if link then
-                            local _, _, quality, _, _, _, _, _, _, _, sellPrice = GetItemInfo(link)
-                            if quality == 0 then
-                                local _, itemCount = GetContainerItemInfo(bag, slot)
-                                greyTotal = greyTotal + ((sellPrice or 0) * (itemCount or 1))
-                                UseContainerItem(bag, slot)
-                            end
-                        end
-                    end
-                end
-                if greyTotal > 0 and SarychUI and SarychUI.PrintGrayItemsSold then
-                    SarychUI:PrintGrayItemsSold(greyTotal)
-                end
+                SarychUI.GrayItems.Sell()
             end
             
             -- Auto-repair gear

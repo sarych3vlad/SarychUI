@@ -6,8 +6,6 @@ local AceDialog
 local select, pairs = select, pairs
 local GetSpellInfo = GetSpellInfo
 
-local SML
-
 local order = {
 	immunities = 1,
 	cc = 2,
@@ -128,23 +126,6 @@ end
 
 function BigDebuffs:SetupOptions()
 
-	SML = SML or LibStub:GetLibrary("LibSharedMedia-3.0")
-	local MediaList = {}
-
-	local function getMediaData(info)
-		local mediaType = info[#(info)]
-
-		MediaList[mediaType] = MediaList[mediaType] or {}
-
-		for k in pairs(MediaList[mediaType]) do	MediaList[mediaType][k] = nil end
-
-		for _, name in pairs(SML:List(mediaType)) do
-			MediaList[mediaType][name] = name
-		end
-
-		return MediaList[mediaType]
-	end
-
 	self.options = {
 		name = "BigDebuffs",
 		descStyle = "inline",
@@ -215,13 +196,6 @@ function BigDebuffs:SetupOptions()
 								desc = L["Show Draw Edge texture on the icons"],
 								order = 4,
 							},
-							customTimer = {
-								type = "toggle",
-								width = "normal",
-								name = L["Custom Timer"],
-								desc = L["Show custom timer text on the icons"],
-								order = 6,
-							},
 							hideBorder = {
 								type = "toggle",
 								width = "normal",
@@ -235,46 +209,6 @@ function BigDebuffs:SetupOptions()
 								name = L["Interrupt Icon"],
 								desc = L["Show interrupted spell icon instead of interrupt spell icon"],
 								order = 8,
-							},
-							timeThreshold = {
-								type = "range",
-								name = L["Time Threshold"],
-								desc = L["Time Threshold for displaying tenths of seconds"],
-								min = 0,
-								max = 60,
-								step = 1,
-								order = 9,
-							},
-							customTimerSize = {
-								type = "range",
-								name = L["Custom Timer Size"] .. " (%)",
-								desc = L["Modifies the size of the cooldown spiral"],
-								min = 10,
-								max = 100,
-								step = 1,
-								-- Keep the saved divisor for existing profiles; expose a
-								-- direct percentage so increasing the slider grows text.
-								get = function() return 100 / (self.db.profile.unitFrames.customTimerSize or 3.3) end,
-								set = function(_, value)
-									self.db.profile.unitFrames.customTimerSize = 100 / value
-									self:Refresh()
-								end,
-								order = 10,
-							},
-							font = {
-								type = "select",
-								name = L["Font"],
-								desc = L["Choose font for the custom timer"],
-								dialogControl = "LSM30_Font",
-								values = getMediaData,
-								order = 11,
-							},
-							outline = {
-								type = "select",
-								name = L["Outline"],
-								desc = L["Choose font outline for the custom timer"],
-								values = {["OUTLINE"] = L["Thin outline"], ["THICKOUTLINE"] = L["Thick outline"], [""] = L["Shadow"]},
-								order = 12,
 							},
 						},
 					},

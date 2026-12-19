@@ -55,7 +55,7 @@ local function ApplyNamePlateLayout(namePlate, layout)
 	local alpha, scale = GetDisplayAlphaScale()
 
 	if namePlate.centerContainer then
-		namePlate.centerContainer:SetSize(layout.ICON_SIZE_CONTROL + layout.ICON_SIZE_CAST + 4, math.max(layout.ICON_SIZE_CONTROL, layout.ICON_SIZE_CAST))
+		SarychUI.PlateAuraCenter.Resize(namePlate, layout.ICON_SIZE_CONTROL, layout.ICON_SIZE_CAST)
 		namePlate.centerContainer:SetAlpha(alpha)
 		-- Scale applied below via UpdatePlateResponsiveScale (ElvUI) or fallback SetScale.
 	end
@@ -233,58 +233,8 @@ local function CreateAuraIcon(frame, size, width, height, noBorder)
     return icon
 end
 
--- Функция для обновления текста кулдауна (упрощенная версия)
-local function UpdateTestCooldownText(frame, expirationTime, duration, stackCount)
-    local mod = SarychUI:GetModule("plates_auras", true)
-    local profile = mod and mod:GetActiveDisplayProfile()
-    local display = profile and profile.display
-    if SarychUI.TextureCooldown then
-        SarychUI.TextureCooldown.Set(frame, frame.auraIcon or frame.icon, expirationTime, duration,
-            display and display.cooldownEnabled)
-    end
-    if not frame.cooldownText then return end
-    
-    -- Обновляем стаки
-    if frame.stackText then
-        if stackCount and stackCount > 1 then
-            frame.stackText:SetText(tostring(stackCount))
-        else
-            frame.stackText:SetText("")
-        end
-    end
-    
-    if not expirationTime or expirationTime == 0 or duration == 0 then
-        frame.cooldownText:SetText("")
-        frame:SetScript("OnUpdate", nil)
-        return
-    end
-    
-    local function OnUpdate(self, elapsed)
-        if not frame.auraIcon or not frame.auraIcon:IsShown() then
-            frame.cooldownText:SetText("")
-            frame:SetScript("OnUpdate", nil)
-            return
-        end
-        
-        local remaining = expirationTime - GetTime()
-        if remaining <= 0 then
-            frame.cooldownText:SetText("")
-            frame:SetScript("OnUpdate", nil)
-            return
-        end
-        
-        local compact = SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(remaining)
-        if compact then
-            frame.cooldownText:SetText(compact)
-        elseif remaining < 60 then
-            frame.cooldownText:SetText(string.format("%.1f", remaining))
-        else
-            frame.cooldownText:SetText(string.format("%.0f", remaining))
-        end
-    end
-    
-    frame:SetScript("OnUpdate", OnUpdate)
-end
+local UpdateTestCooldownText = SarychUI.PlateAuraCooldown.Update
+local HideTestCategory = SarychUI.PlateAuraCooldown.Reset
 
 -- Функция для обновления позиций центральных фреймов
 function TestMod.UpdateCenterFramesPosition(namePlate)
@@ -292,13 +242,6 @@ function TestMod.UpdateCenterFramesPosition(namePlate)
 
     local layout = GetLayoutSettings()
     ApplyNamePlateLayout(namePlate, layout)
-    
-    local hasControlAura = namePlate.controlFrame and namePlate.controlFrame.auraIcon and namePlate.controlFrame.auraIcon:IsShown()
-    local hasCastAura = namePlate.castFrame and namePlate.castFrame.auraIcon and namePlate.castFrame.auraIcon:IsShown()
-    
-    local activeCenterFrames = 0
-    if hasControlAura then activeCenterFrames = activeCenterFrames + 1 end
-    if hasCastAura then activeCenterFrames = activeCenterFrames + 1 end
     
     local hasVisibleIcons = false
     if not layout.PLAYER_ALT_RIGHT and namePlate.playerFrame and namePlate.playerFrame.auraIcons then
@@ -326,39 +269,8 @@ function TestMod.UpdateCenterFramesPosition(namePlate)
         end
     end
     
-    -- Позиционируем фреймы внутри контейнера - центрируем как раньше
-    if activeCenterFrames == 0 then
-        -- Нет активных фреймов - оба в центре контейнера
-        if namePlate.controlFrame then
-            namePlate.controlFrame:ClearAllPoints()
-            namePlate.controlFrame:SetPoint("CENTER", namePlate.centerContainer, "CENTER", 0, 0)
-        end
-        if namePlate.castFrame then
-            namePlate.castFrame:ClearAllPoints()
-            namePlate.castFrame:SetPoint("CENTER", namePlate.centerContainer, "CENTER", 0, 0)
-        end
-    elseif activeCenterFrames == 1 then
-        -- Один активный фрейм - по центру контейнера
-        if hasControlAura then
-            namePlate.controlFrame:ClearAllPoints()
-            namePlate.controlFrame:SetPoint("CENTER", namePlate.centerContainer, "CENTER", 0, 0)
-        end
-        if hasCastAura then
-            namePlate.castFrame:ClearAllPoints()
-            namePlate.castFrame:SetPoint("CENTER", namePlate.centerContainer, "CENTER", 0, 0)
-        end
-    else
-        -- Два активных фрейма - по краям контейнера
-        if namePlate.controlFrame then
-            namePlate.controlFrame:ClearAllPoints()
-            namePlate.controlFrame:SetPoint("LEFT", namePlate.centerContainer, "LEFT", 0, 0)
-        end
-        if namePlate.castFrame then
-            namePlate.castFrame:ClearAllPoints()
-            namePlate.castFrame:SetPoint("RIGHT", namePlate.centerContainer, "RIGHT", 0, 0)
-        end
-    end
-    
+    SarychUI.PlateAuraCenter.Place(namePlate)
+
     -- Обновляем позиции mobility фреймов
     TestMod.UpdateMobilityFramesPosition(namePlate)
 end
@@ -514,35 +426,54 @@ function TestMod.DisplayTestAuras(namePlate)
     end
     
     -- ControlFrame
-    if namePlate.controlFrame and namePlate.controlFrame.auraIcon and auras.control then
+    if namePlate.controlFrame and namePlate.controlFrame.auraIcon and auras.control and SarychUI.IsPlateAuraGroupEnabled("control") then
         local aura = auras.control
         local icon = namePlate.controlFrame.auraIcon
         
         icon:SetTexture(aura.icon)
-        icon:Show()
+        icon._sarTexturePath = nil
+        namePlate.controlFrame:Show()
+        SarychUI.PlateAuraCooldown.ShowIcon(namePlate.controlFrame)
         
         -- Показываем текст кулдауна
         if aura.duration and aura.duration > 0 then
             UpdateTestCooldownText(namePlate.controlFrame, aura.expirationTime, aura.duration, aura.stackCount)
         end
     elseif namePlate.controlFrame and namePlate.controlFrame.auraIcon then
-        namePlate.controlFrame.auraIcon:Hide()
+        HideTestCategory(namePlate.controlFrame)
     end
     
+    local mod = SarychUI:GetModule("plates_auras", true)
+    local profile = mod and mod:GetActiveDisplayProfile()
+    if profile and profile.display and profile.display.secondControl and auras.control
+        and SarychUI.IsPlateAuraGroupEnabled("control") then
+        local extra = SarychUI.PlateAuraCenter.EnsureSecond(namePlate, layout.ICON_SIZE_CONTROL)
+        local sample = TEST_ICONS[auras.control.spellId == 118 and 3 or 1]
+        auras.secondControl = auras.secondControl or CreateTestAura(sample, 8, 70)
+        local aura = auras.secondControl
+        extra:Show()
+        extra.auraIcon:SetTexture(aura.icon)
+        extra.auraIcon._sarTexturePath = nil
+        SarychUI.PlateAuraCooldown.ShowIcon(extra)
+        UpdateTestCooldownText(extra, aura.expirationTime, aura.duration, aura.stackCount)
+    elseif namePlate.secondControlFrame then
+        HideTestCategory(namePlate.secondControlFrame)
+    end
+
     -- CastFrame
-    if namePlate.castFrame and namePlate.castFrame.auraIcon and auras.cast then
+    if namePlate.castFrame and namePlate.castFrame.auraIcon and auras.cast and SarychUI.IsPlateAuraGroupEnabled("cast") then
         local aura = auras.cast
         local icon = namePlate.castFrame.auraIcon
         
         icon:SetTexture(aura.icon)
-        icon:Show()
+        SarychUI.PlateAuraCooldown.ShowIcon(namePlate.castFrame)
         
         -- Показываем текст кулдауна
         if aura.duration and aura.duration > 0 then
             UpdateTestCooldownText(namePlate.castFrame, aura.expirationTime, aura.duration, aura.stackCount)
         end
     elseif namePlate.castFrame and namePlate.castFrame.auraIcon then
-        namePlate.castFrame.auraIcon:Hide()
+        HideTestCategory(namePlate.castFrame)
     end
     
     -- Создаем mobilityFrame если его нет
@@ -562,35 +493,35 @@ function TestMod.DisplayTestAuras(namePlate)
     end
     
     -- MobilityFrame
-    if namePlate.mobilityFrame and namePlate.mobilityFrame.auraIcon and auras.mobility then
+    if namePlate.mobilityFrame and namePlate.mobilityFrame.auraIcon and auras.mobility and SarychUI.IsPlateAuraGroupEnabled("mobility") then
         local aura = auras.mobility
         local icon = namePlate.mobilityFrame.auraIcon
         
         icon:SetTexture(aura.icon)
-        icon:Show()
+        SarychUI.PlateAuraCooldown.ShowIcon(namePlate.mobilityFrame)
         
         -- Показываем текст кулдауна
         if aura.duration and aura.duration > 0 then
             UpdateTestCooldownText(namePlate.mobilityFrame, aura.expirationTime, aura.duration, aura.stackCount)
         end
     elseif namePlate.mobilityFrame and namePlate.mobilityFrame.auraIcon then
-        namePlate.mobilityFrame.auraIcon:Hide()
+        HideTestCategory(namePlate.mobilityFrame)
     end
     
     -- OtherFrame
-    if namePlate.otherFrame and namePlate.otherFrame.auraIcon and auras.other then
+    if namePlate.otherFrame and namePlate.otherFrame.auraIcon and auras.other and SarychUI.IsPlateAuraGroupEnabled("other") then
         local aura = auras.other
         local icon = namePlate.otherFrame.auraIcon
         
         icon:SetTexture(aura.icon)
-        icon:Show()
+        SarychUI.PlateAuraCooldown.ShowIcon(namePlate.otherFrame)
         
         -- Показываем текст кулдауна
         if aura.duration and aura.duration > 0 then
             UpdateTestCooldownText(namePlate.otherFrame, aura.expirationTime, aura.duration, aura.stackCount)
         end
     elseif namePlate.otherFrame and namePlate.otherFrame.auraIcon then
-        namePlate.otherFrame.auraIcon:Hide()
+        HideTestCategory(namePlate.otherFrame)
     end
     
     -- Создаем playerFrame если его нет
@@ -633,21 +564,10 @@ function TestMod.DisplayTestAuras(namePlate)
             namePlate.playerFrame:SetPoint("TOP", namePlate.centerContainer, "BOTTOM", 0, layout.PlayerOffsetY)
         end
         
-        -- Скрываем все иконки сначала
-        for i = 1, layout.MAX_PLAYER_AURAS do
-            local auraFrame = namePlate.playerFrame.auraIcons[i]
-            if auraFrame and auraFrame.icon then
-                auraFrame.icon:Hide()
-                if auraFrame.cooldownText then
-                    auraFrame.cooldownText:SetText("")
-                end
-                if auraFrame.stackText then
-                    auraFrame.stackText:SetText("")
-                end
-                auraFrame:SetScript("OnUpdate", nil)
-            end
+        for i = activeAuraCount + 1, #namePlate.playerFrame.auraIcons do
+            HideTestCategory(namePlate.playerFrame.auraIcons[i])
         end
-        
+
         if activeAuraCount > 0 then
             local playerSpacing = layout.PLAYER_ICON_SPACING or 2
             local totalWidth = (activeAuraCount - 1) * (layout.ICON_SIZE_PLAYER + playerSpacing)
@@ -670,8 +590,9 @@ function TestMod.DisplayTestAuras(namePlate)
                             startX + (i - 1) * (layout.ICON_SIZE_PLAYER + playerSpacing), 0)
                     end
                     
+                    auraFrame:Show()
                     auraFrame.icon:SetTexture(aura.icon)
-                    auraFrame.icon:Show()
+                    SarychUI.PlateAuraCooldown.ShowIcon(auraFrame)
                     
                     -- Показываем текст кулдауна
                     if aura.duration and aura.duration > 0 then
@@ -689,83 +610,14 @@ end
 -- Функция для очистки тестовых аур
 function TestMod.ClearTestAuras(namePlate)
     if not namePlate then return end
-    if SarychUI.TextureCooldown then
-        for _, key in ipairs({ "controlFrame", "castFrame", "mobilityFrame", "otherFrame" }) do
-            SarychUI.TextureCooldown.Clear(namePlate[key])
-        end
-        for _, auraFrame in ipairs(namePlate.playerFrame and namePlate.playerFrame.auraIcons or {}) do
-            SarychUI.TextureCooldown.Clear(auraFrame)
-        end
+    HideTestCategory(namePlate.controlFrame)
+    HideTestCategory(namePlate.secondControlFrame)
+    HideTestCategory(namePlate.castFrame)
+    HideTestCategory(namePlate.mobilityFrame)
+    HideTestCategory(namePlate.otherFrame)
+    for _, frame in ipairs(namePlate.playerFrame and namePlate.playerFrame.auraIcons or {}) do
+        HideTestCategory(frame)
     end
-    
-    -- Очищаем ControlFrame
-    if namePlate.controlFrame and namePlate.controlFrame.auraIcon then
-        local icon = namePlate.controlFrame.auraIcon
-        icon:Hide()
-        if namePlate.controlFrame.cooldownText then
-            namePlate.controlFrame.cooldownText:SetText("")
-        end
-        if namePlate.controlFrame.stackText then
-            namePlate.controlFrame.stackText:SetText("")
-        end
-        namePlate.controlFrame:SetScript("OnUpdate", nil)
-    end
-    
-    -- Очищаем CastFrame
-    if namePlate.castFrame and namePlate.castFrame.auraIcon then
-        local icon = namePlate.castFrame.auraIcon
-        icon:Hide()
-        if namePlate.castFrame.cooldownText then
-            namePlate.castFrame.cooldownText:SetText("")
-        end
-        if namePlate.castFrame.stackText then
-            namePlate.castFrame.stackText:SetText("")
-        end
-        namePlate.castFrame:SetScript("OnUpdate", nil)
-    end
-    
-    -- Очищаем MobilityFrame
-    if namePlate.mobilityFrame and namePlate.mobilityFrame.auraIcon then
-        local icon = namePlate.mobilityFrame.auraIcon
-        icon:Hide()
-        if namePlate.mobilityFrame.cooldownText then
-            namePlate.mobilityFrame.cooldownText:SetText("")
-        end
-        if namePlate.mobilityFrame.stackText then
-            namePlate.mobilityFrame.stackText:SetText("")
-        end
-        namePlate.mobilityFrame:SetScript("OnUpdate", nil)
-    end
-    
-    -- Очищаем OtherFrame
-    if namePlate.otherFrame and namePlate.otherFrame.auraIcon then
-        local icon = namePlate.otherFrame.auraIcon
-        icon:Hide()
-        if namePlate.otherFrame.cooldownText then
-            namePlate.otherFrame.cooldownText:SetText("")
-        end
-        if namePlate.otherFrame.stackText then
-            namePlate.otherFrame.stackText:SetText("")
-        end
-        namePlate.otherFrame:SetScript("OnUpdate", nil)
-    end
-    
-    -- Очищаем PlayerFrame
-    if namePlate.playerFrame and namePlate.playerFrame.auraIcons then
-        for _, auraFrame in ipairs(namePlate.playerFrame.auraIcons) do
-            if auraFrame.icon then
-                auraFrame.icon:Hide()
-            end
-            if auraFrame.cooldownText then
-                auraFrame.cooldownText:SetText("")
-            end
-            if auraFrame.stackText then
-                auraFrame.stackText:SetText("")
-            end
-            auraFrame:SetScript("OnUpdate", nil)
-        end
-    end
-    
     namePlate.testAuras = nil
     
     -- Обновляем позиции центральных фреймов после очистки

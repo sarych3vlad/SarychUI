@@ -59,6 +59,7 @@ local function CompactUnitFrame_OnHide(frame)
     if frame._suiRosterUpdatePending then frame._suiRosterRefreshOnShow = true; end
     CancelRosterUpdate(frame);
     frame._suiRosterVisible = false;
+    if frame._suiCenterID then SarychUI.modules.group_frames:ClearCenterAura(frame); end
 end
 
 local function CompactUnitFrame_OnShow(frame)
@@ -281,6 +282,7 @@ function CompactUnitFrame_SetUnit(frame, unit)
     if ( unit ~= frame.unit or frame.hideCastbar ~= frame.optionTable.hideCastbar ) then
         CancelRosterUpdate(frame);
         frame._suiRosterRefreshOnShow = nil;
+        if frame._suiCenterID then groupModule:ClearCenterAura(frame); end
         frame.unit = unit;
         frame.displayedUnit = unit; --May differ from unit if unit is in a vehicle.
         frame.inVehicle = false;
@@ -452,6 +454,7 @@ end
 function CompactUnitFrame_UpdateRaidTargetIcon(frame)
     local icon = frame.raidTargetIcon;
     if not icon then return end
+    if frame._suiCenterID then icon:Hide(); return end
     local index;
     if frame._suiTestData and frame._suiTestIndex and frame._suiTestIndex > 1 then
         if frame._suiTestIndex == 2 then index = 1;
@@ -735,7 +738,7 @@ function CompactUnitFrame_UpdateName(frame)
     if frame.UpdateNameOverride and frame:UpdateNameOverride() then
         return;
     end
-    if ( not ShouldShowName(frame) ) then
+    if frame._suiCenterID or not ShouldShowName(frame) then
         frame.overlay.name:Hide();
     else
         local name = GetUnitName(frame.unit, true);
@@ -848,7 +851,11 @@ function CompactUnitFrame_UpdateStatusText(frame)
     if ( not frame.statusText ) then
         return;
     end
-    if ( not frame.optionTable.displayStatusText ) then
+    if frame._suiCenterID and (not UnitIsConnected(frame.unit) or UnitIsDeadOrGhost(frame.displayedUnit)) then
+        SarychUI.modules.group_frames:ClearCenterAura(frame)
+        return
+    end
+    if frame._suiCenterID or not frame.optionTable.displayStatusText then
         frame.statusText:Hide();
         return;
     end
@@ -1257,6 +1264,8 @@ do
 
     -- Keep the normal buff and debuff display, without the separate dispel icons.
     local function CompactUnitFrame_UpdateAurasInternal(frame)
+        local owner = SarychUI.modules and SarychUI.modules.group_frames
+        local centerID = owner and owner.UpdateCenterAura and owner:UpdateCenterAura(frame)
         local doneWithBuffs = not frame.buffFrames or not frame.optionTable.displayBuffs or frame.maxBuffs == 0;
         local doneWithDebuffs = not frame.debuffFrames or not frame.optionTable.displayDebuffs or frame.maxDebuffs == 0;
         local numUsedBuffs = 0;
@@ -1271,8 +1280,8 @@ do
 
         if not doneWithDebuffs then
             SarychUI.Compat.AuraUtil.ForEachAura(frame.displayedUnit, "HARMFUL", batchCount, function(...)
-                local owner = SarychUI.modules and SarychUI.modules.group_frames
-                if owner and owner:IsAuraBlacklisted(select(10, ...), "HARMFUL") then return false end
+                local id = select(10, ...)
+                if (centerID and centerID == id) or (owner and owner:IsAuraBlacklisted(id, "HARMFUL")) then return false end
                 if CompactUnitFrame_Util_IsBossAura(...) then
                     AppendAura(scratch, bossDebuffs, ...);
                     numUsedDebuffs = numUsedDebuffs + 1;
@@ -1293,10 +1302,11 @@ do
         end
         if not doneWithBuffs or not doneWithDebuffs then
             index = 1;
+            local onlyMine = not doneWithBuffs and owner and owner:OnlyMyTimedBuffs()
             batchCount = math.max(frame.maxDebuffs, frame.maxBuffs);
             SarychUI.Compat.AuraUtil.ForEachAura(frame.displayedUnit, "HELPFUL", batchCount, function(...)
-                local owner = SarychUI.modules and SarychUI.modules.group_frames
-                if owner and owner:IsAuraBlacklisted(select(10, ...), "HELPFUL") then return false end
+                local id = select(10, ...)
+                if (centerID and centerID == id) or (owner and owner:IsAuraBlacklisted(id, "HELPFUL")) then return false end
                 if CompactUnitFrame_Util_IsBossAura(...) then
                     -- Boss Auras are considered Debuffs for our purposes.
                     if not doneWithDebuffs then
@@ -1306,14 +1316,19 @@ do
                             doneWithDebuffs = true;
                         end
                     end
-                elseif CompactUnitFrame_UtilShouldDisplayBuff(...) then
-                    if not doneWithBuffs then
-                        numUsedBuffs = numUsedBuffs + 1;
-                        local buffFrame = frame.buffFrames[numUsedBuffs];
-                        CompactUnitFrame_UtilSetBuff(buffFrame, select(13, ...), ...);
-                        if numUsedBuffs == frame.maxBuffs then
-                            doneWithBuffs = true;
-                        end
+                elseif not doneWithBuffs then
+                    -- In personal mode include timed spells outside the class visibility list.
+                    if onlyMine then
+                        local duration, _, caster = select(5, ...)
+                        if not duration or duration <= 0 or not SarychUI.AuraTracking:IsPlayerSource(caster) then return false end
+                    elseif not CompactUnitFrame_UtilShouldDisplayBuff(...) then
+                        return false
+                    end
+                    numUsedBuffs = numUsedBuffs + 1;
+                    local buffFrame = frame.buffFrames[numUsedBuffs];
+                    CompactUnitFrame_UtilSetBuff(buffFrame, select(13, ...), ...);
+                    if numUsedBuffs == frame.maxBuffs then
+                        doneWithBuffs = true;
                     end
                 end
                 index = index + 1;
@@ -1330,8 +1345,8 @@ do
             batchCount = frame.maxDebuffs;
             index = 1;
             SarychUI.Compat.AuraUtil.ForEachAura(frame.displayedUnit, "HARMFUL|RAID", batchCount, function(...)
-                local owner = SarychUI.modules and SarychUI.modules.group_frames
-                if owner and owner:IsAuraBlacklisted(select(10, ...), "HARMFUL|RAID") then return false end
+                local id = select(10, ...)
+                if (centerID and centerID == id) or (owner and owner:IsAuraBlacklisted(id, "HARMFUL|RAID")) then return false end
                 if not doneWithDebuffs and displayOnlyDispellableDebuffs then
                     if CompactUnitFrame_Util_ShouldDisplayDebuff(...) and not CompactUnitFrame_Util_IsBossAura(...)
                         and (not CompactUnitFrame_Util_IsPriorityDebuff(...)
@@ -1393,6 +1408,9 @@ do
         numUsedDebuffs = frameNum - 1;
         CompactUnitFrame_HideAllBuffs(frame, numUsedBuffs + 1);
         CompactUnitFrame_HideAllDebuffs(frame, numUsedDebuffs + 1);
+        if centerID then
+            owner:PositionCenterAura(frame, numUsedBuffs > 0 or numUsedDebuffs > 0)
+        end
     end
 
     function CompactUnitFrame_UpdateAuras(frame)
@@ -1455,8 +1473,7 @@ function CompactUnitFrame_UtilSetBuff(buffFrame, index, ...)
     local enabled = expirationTime and expirationTime ~= 0;
     if enabled then
         local startTime = expirationTime - duration;
-        CooldownFrame_SetTimer(buffFrame.cooldown, startTime, duration, 1);
-        if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(buffFrame.cooldown, startTime, duration, 1, "groupAuras") end
+        SarychUI.CooldownSweep.Set(buffFrame.cooldown, startTime, duration, 1, "groupAuras")
     else
         SarychUI.Compat.CooldownFrame_Clear(buffFrame.cooldown);
     end
@@ -1531,8 +1548,7 @@ function CompactUnitFrame_UtilSetDebuff(debuffFrame, unit, index, filter, isBoss
     local enabled = expirationTime and expirationTime ~= 0;
     if enabled then
         local startTime = expirationTime - duration;
-        CooldownFrame_SetTimer(debuffFrame.cooldown, startTime, duration, 1);
-        if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(debuffFrame.cooldown, startTime, duration, 1, "groupAuras") end
+        SarychUI.CooldownSweep.Set(debuffFrame.cooldown, startTime, duration, 1, "groupAuras")
     else
         SarychUI.Compat.CooldownFrame_Clear(debuffFrame.cooldown);
     end
@@ -1774,6 +1790,9 @@ function DefaultCompactUnitFrameSetup(frame)
     frame.ignoreParentAlpha.readyCheckIcon:SetSize(readyCheckSize, readyCheckSize);
 
     local buffSize = 11 * componentScale;
+    frame._suiBaseAuraSize = buffSize;
+    frame._suiAuraBottom = CUF_AURA_BOTTOM_OFFSET + powerBarUsedHeight;
+    frame._suiRowSize, frame._suiRowMax = buffSize, options.height - frame._suiAuraBottom - CUF_NAME_SECTION_SIZE;
 
     CompactUnitFrame_SetMaxBuffs(frame, 3);
     CompactUnitFrame_SetMaxDebuffs(frame, 3);
@@ -1787,9 +1806,9 @@ function DefaultCompactUnitFrameSetup(frame)
             frame.buffFrames[i]:ClearAllPoints();
             frame.buffFrames[i]:SetPoint(buffPos, frame.buffFrames[i - 1], buffRelativePoint, 0, 0);
         end
-        frame.buffFrames[i]:SetSize(buffSize, buffSize);
         frame.buffFrames[i]:SetParent(frame.healthBar);
     end
+    groupFrames.ApplyBuffSize(frame);
 
     local debuffPos, debuffRelativePoint, debuffOffset = "BOTTOMLEFT", "BOTTOMRIGHT", CUF_AURA_BOTTOM_OFFSET + powerBarUsedHeight;
     frame.debuffFrames[1]:ClearAllPoints();
@@ -1869,6 +1888,8 @@ function DefaultCompactUnitFrameSetup(frame)
         CompactUnitFrame_UpdatePowerColor(frame)
     end
     QueueCompactUnitFrameColors(frame)
+    local group = SarychUI.modules.group_frames
+    if group and group.UpdatePartyTarget then group:UpdatePartyTarget(frame) end
 end
 
 DefaultCompactMiniFrameOptions = {

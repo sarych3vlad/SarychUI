@@ -434,7 +434,7 @@ function module:GetOptions()
 		enabled.get = function() return get({ settingKey }) end
 		enabled.set = function(_, value)
 			set({ settingKey }, value)
-			if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+			if page.suiHideBodyWhenDisabled and SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
 		end
 		enabled.name, enabled.order = "ui.enable_a54eaf37", 0
 		page.args[settingKey] = nil
@@ -442,6 +442,7 @@ function module:GetOptions()
 		page.name = SarychUI:T(page.name):gsub("|T.-|t%s*", "")
 		page.inline = nil
 		page.disabled = function() local db = DB(); return not (db and db.enabled) end
+		page.suiLiveBodyDisabled = true
 		page.suiBodyDisabled = function() return not enabled.get() end
 		page.args = { enabled = enabled }
 		if next(settings) then

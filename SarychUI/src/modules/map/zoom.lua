@@ -156,7 +156,7 @@ function zoom:SetDetailScale(value)
 
 	local inverse = 1 / value
 	WorldMapPOIFrame:SetScale(1 / WORLDMAP_SETTINGS.size)
-	WorldMapBlobFrame:SetScale(value)
+	Maps.worldmap:SetBlobScale(value)
 
 	if playerArrow then playerArrow:SetScale(inverse) end
 	if WorldMapDeathRelease then WorldMapDeathRelease:SetScale(inverse) end
@@ -191,9 +191,10 @@ function zoom:SetDetailScale(value)
 	end
 end
 
-function zoom:RedrawSelectedQuest()
-	if WORLDMAP_SETTINGS.selectedQuestId then
-		WorldMapFrame_SelectQuestById(WORLDMAP_SETTINGS.selectedQuestId)
+function zoom:RedrawSelectedQuest(questId)
+	questId = questId or WORLDMAP_SETTINGS.selectedQuestId
+	if questId then
+		WorldMapFrame_SelectQuestById(questId)
 	elseif WorldMapFrame_SelectQuestFrame then
 		WorldMapFrame_SelectQuestFrame(_G["WorldMapQuestFrame1"])
 	end
@@ -259,9 +260,6 @@ function zoom:Setup()
 	WorldMapButton:SetAllPoints(WorldMapDetailFrame)
 
 	WorldMapPOIFrame:SetParent(WorldMapDetailFrame)
-	WorldMapBlobFrame:SetParent(WorldMapDetailFrame)
-	WorldMapBlobFrame:ClearAllPoints()
-	WorldMapBlobFrame:SetAllPoints(WorldMapDetailFrame)
 
 	if playerArrow then
 		playerArrow:SetParent(WorldMapDetailFrame)
@@ -530,17 +528,17 @@ local function updateGroup()
 		for i = 1, MAX_RAID_MEMBERS do
 			local unit = "raid" .. i
 			local x, y = GetPlayerMapPosition(unit)
-			local frame = _G["WorldMapRaid" .. (shown + 1)]
-			if not frame then break end
-			if (x == 0 and y == 0) or UnitIsUnit(unit, "player") then
-				frame:Hide()
-			else
+			-- A skipped unit owns no slot. The BG/tail pass hides unused frames.
+			if (x ~= 0 or y ~= 0) and not UnitIsUnit(unit, "player") then
+				local frame = _G["WorldMapRaid" .. (shown + 1)]
+				if not frame then break end
 				local offsetX, offsetY = canvasOffsets(x, y)
 				frame:SetPoint("CENTER", WorldMapDetailFrame, "TOPLEFT", offsetX, offsetY)
 				frame.name = nil
 				frame.unit = unit
-				if Maps.groupicons then Maps.groupicons:UpdateUnit(frame, unit) end
+				-- Blizzard OnShow resets the tint, so apply the class color last.
 				frame:Show()
+				if Maps.groupicons then Maps.groupicons:UpdateUnit(frame, unit) end
 				shown = shown + 1
 			end
 		end
@@ -556,8 +554,8 @@ local function updateGroup()
 					local offsetX, offsetY = canvasOffsets(x, y)
 					frame:SetPoint("CENTER", WorldMapDetailFrame, "TOPLEFT", offsetX, offsetY)
 					frame.unit = unit
-					if Maps.groupicons then Maps.groupicons:UpdateUnit(frame, unit) end
 					frame:Show()
+					if Maps.groupicons then Maps.groupicons:UpdateUnit(frame, unit) end
 				end
 			end
 		end
@@ -691,6 +689,8 @@ function zoom:Enable()
 	createPlayerArrow()
 
 	WorldMapDetailFrame:SetParent(scrollFrame)
+	Maps.worldmap:InstallQuestDisplay()
+	Maps.worldmap:AttachBlobs()
 
 	-- The 3D ping model is not clipped by the scroll frame and sits in the
 	-- wrong place once the canvas is scaled, so it is disabled while we own the map.

@@ -477,7 +477,7 @@ local function FillTabBar(bar, buttons, tabs, activeKey, onSelect, isSub, rightR
 	end
 	local rows = row + 1
 	bar:SetHeight(rows * h + math.max(0, rows - 1) * T.sizes.tabRowGap)
-	return #tabs, rows
+	return #tabs, rows, x
 end
 
 function OW:RefreshTabStates()
@@ -572,14 +572,14 @@ local function NormalizeTabBarExtras(optOrList)
 	-- Array of toggles: suiTabBarExtras = { enable, testMode, ... }
 	if optOrList[1] and type(optOrList[1]) == "table" then
 		for _, item in ipairs(optOrList) do
-			if type(item) == "table" and (item.type == "toggle" or item.type == "execute") then
+			if type(item) == "table" and (item.type == "toggle" or item.type == "execute" or item.type == "input") then
 				tinsert(list, item)
 			end
 		end
 		return list
 	end
 	-- Single toggle (legacy suiTabBarExtra) or a table with .type
-	if optOrList.type == "toggle" or optOrList.type == "execute" then
+	if optOrList.type == "toggle" or optOrList.type == "execute" or optOrList.type == "input" then
 		tinsert(list, optOrList)
 	elseif type(optOrList.suiTabBarExtras) == "table" then
 		return NormalizeTabBarExtras(optOrList.suiTabBarExtras)
@@ -664,7 +664,12 @@ function OW:SetTabBarExtra(optOrList)
 			end
 		end
 		local widget
-		if opt.type == "execute" and type(opt.suiTestActive) == "function" then
+		if opt.type == "input" then
+			widget = W:TabFilter(self.tabBar, name, get, function(text)
+				set(nil, text)
+				if opt._refresh then opt._refresh() end
+			end)
+		elseif opt.type == "execute" and type(opt.suiTestActive) == "function" then
 			widget = W:TestControls(self.tabBar, name, opt.suiTestActive, opt.func, function()
 				self:SetTabBarExtra(optOrList)
 			end)
@@ -698,13 +703,13 @@ function OW:SetTabBarExtra(optOrList)
 			needW = math.max(70, widget.label:GetStringWidth() + 2 * (opt.suiTabBarTextPad or T.sizes.tabTextPad))
 		end
 		local style = opt.type == "execute" and opt.suiButtonStyle
-		if (opt.suiModuleEnable and opt.type == "toggle") or opt.suiTestActive
+		if opt.type == "input" or (opt.suiModuleEnable and opt.type == "toggle") or opt.suiTestActive
 			or (style and (style.fitText or style.fitTextWidth)) then
 			needW = widget:GetWidth()
 		end
 		widget:ClearAllPoints()
 		widget:SetWidth(needW)
-		if not (opt.suiModuleEnable and opt.type == "toggle") and not opt.suiTestActive
+		if opt.type ~= "input" and not (opt.suiModuleEnable and opt.type == "toggle") and not opt.suiTestActive
 			and not (style and (style.compact or style.fitText)) then
 			widget:SetHeight(opt.suiTabBarHeight or T.sizes.tabH or 22)
 		end
@@ -1088,7 +1093,7 @@ end
 
 -- Subtabs rendered inside the scroll content (below a header block), not under the main tab bar.
 -- Returns the used height so the caller can place content below.
-function OW:RenderInlineSubTabs(parent, y, tabs, activeKey, onSelect)
+function OW:RenderInlineSubTabs(parent, y, tabs, activeKey, onSelect, filter)
 	if not parent or not tabs or #tabs == 0 then
 		return 0
 	end
@@ -1127,7 +1132,31 @@ function OW:RenderInlineSubTabs(parent, y, tabs, activeKey, onSelect)
 			end)
 		end
 	end
-	local _, rows = FillTabBar(bar, buttons, tabs, activeKey, wrappedSelect, true, 0)
+	-- The edit box outlives each filtered tab bar. Reserve its slot from the
+	-- unfiltered layout once per width, including any wrapped rows.
+	local width = bar:GetWidth()
+	local full = filter and filter._fullTabs
+	local measure = full and filter._layoutWidth ~= width
+	local _, rows, x = FillTabBar(bar, buttons, measure and full or tabs, activeKey, wrappedSelect, true, 0)
+	if measure then
+		filter._layoutWidth, filter._layoutRows, filter._layoutX = width, rows, x
+		if #full ~= #tabs then
+			FillTabBar(bar, buttons, tabs, activeKey, wrappedSelect, true, 0)
+		end
+	end
+	if filter then
+		local h = T.sizes.tabH or 24
+		local gap = T.sizes.tabRowGap
+		rows = filter._layoutRows or rows
+		x = (filter._layoutX or x) - T.sizes.tabButtonGap + T.sizes.tabExtraGap
+		-- Leave room for the search icon, placeholder and clear button.
+		if width - x < 120 then x, rows = 0, rows + 1 end
+		bar:SetHeight(rows * h + (rows - 1) * gap)
+		filter:ClearAllPoints()
+		filter:SetWidth(width - x)
+		filter:SetPoint("LEFT", bar, "TOPLEFT", x, -(rows - 1) * (h + gap) - h / 2)
+		filter:SetFrameLevel(bar:GetFrameLevel() + 1)
+	end
 	bar.SetActiveKey = function(_, key)
 		activeKey = key
 		for _, button in ipairs(buttons) do

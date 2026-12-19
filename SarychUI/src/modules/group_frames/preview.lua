@@ -6,7 +6,7 @@ if not module then return end
 local samples = {
     { SarychUI:T("ui.options_4c5f0585f4"), "WARRIOR", "RAGE" }, { SarychUI:T("ui.options_3aece036e2"), "DRUID", "MANA" },
     { SarychUI:T("ui.options_b9a2d8a9c3"), "MAGE", "MANA" }, { SarychUI:T("ui.options_ddbc81acaf"), "PALADIN", "MANA" },
-    { SarychUI:T("ui.options_047fc6fcde"), "ROGUE", "ENERGY" }, { SarychUI:T("ui.options_a7c3a865fc"), "SHAMAN", "MANA" },
+    { SarychUI:T("ui.options_047fc6fcde"), "ROGUE", "ENERGY" }, { SarychUI:T("ui.options_a7c3a865fc"), "SHAMAN", "MANA", "Draenei" },
     { SarychUI:T("ui.options_c690f9f1ef"), "HUNTER", "MANA" }, { SarychUI:T("ui.options_a0ec787cf6"), "WARLOCK", "MANA" },
     { SarychUI:T("ui.options_41ef8737e1"), "DEATHKNIGHT", "RUNIC_POWER" },
     { SarychUI:T("ui.options_73b4a59c4e"), "PRIEST", "MANA", "NightElf" },
@@ -338,7 +338,7 @@ local function SetTestHealth(frame, health)
     elseif mode == "health" then frame.statusText:SetText(rounded .. " / 100")
     elseif mode == "losthealth" then frame.statusText:SetText("-" .. (100 - rounded))
     else frame.statusText:SetText("") end
-    SarychUI.Compat.Widgets.SetShown(frame.statusText, mode ~= "none")
+    SarychUI.Compat.Widgets.SetShown(frame.statusText, not frame._suiCenterID and mode ~= "none")
 end
 
 local function UpdateTestLoss(frame, now)
@@ -451,7 +451,11 @@ end
 
 function module:PaintTestAuras(frame)
     if not frame or not frame._suiTestData then return end
-    if not frame._suiTestIndex or frame._suiTestIndex == 5 then
+    local showSampleAuras = frame._suiTestIndex and frame._suiTestIndex ~= 5
+    if self:UpdateCenterAura(frame) then
+        self:PositionCenterAura(frame, showSampleAuras and (frame.optionTable.displayBuffs or frame.optionTable.displayDebuffs))
+    end
+    if not showSampleAuras then
         CompactUnitFrame_HideAllBuffs(frame)
         CompactUnitFrame_HideAllDebuffs(frame)
         return
@@ -513,7 +517,7 @@ local function PaintSample(frame, index)
     SarychUI.UnitFrameLayers:SetBarColor(frame, frame.healthBar, color and color.r or 0, color and color.g or 0.8,
         color and color.b or 0)
     if module.SetNameText then module:SetNameText(frame, sample[1]) else frame.name:SetText(sample[1]) end
-    frame.name:Show()
+    if not frame._suiCenterID then frame.name:Show() end
     if frame.powerBar and DefaultCompactUnitFrameSetupOptions.displayPowerBar then
         local power = 25 + (index * 13) % 70
         frame.powerBar:SetMinMaxValues(0, 100)
@@ -539,6 +543,7 @@ local function DeactivateTestFrame(frame)
         return
     end
     frame._suiTestData = nil
+    frame._suiTestSlot = nil
     frame._suiTestLayersDirty = nil
     frame._suiTestPredictionWidth = nil
     frame._suiTestLayersEnabled = nil
@@ -681,6 +686,7 @@ function module:LayoutTestFrames(container)
         elseif frame and i <= count then
             local entry = ordered[i]
             frame._suiTestIndex = entry.sourceIndex
+            frame._suiTestSlot = i
             if frame._suiTestSourceIndex ~= entry.sourceIndex then
                 frame._suiAuraVariant = ((math.random(1, #sampleBuffs) + entry.sourceIndex - 2)
                     % #sampleBuffs) + 1

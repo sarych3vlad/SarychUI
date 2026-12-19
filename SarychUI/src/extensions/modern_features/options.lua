@@ -39,7 +39,6 @@ function modern:GetOptions()
                 if SarychUI.modules.modern_features.ApplyQuestTrackerStyle then
                     SarychUI.modules.modern_features:ApplyQuestTrackerStyle()
                 end
-                if SUI.OptionsCore then SUI.OptionsCore:ScheduleSmartRefresh(true) end
             end,
         },
     }
@@ -55,11 +54,6 @@ function modern:GetOptions()
             local source = modern["Get" .. key .. "Options"](modern).args
             local enabled = source.enabled
             enabled.width, enabled.desc = "normal", nil
-            local originalSet = enabled.set
-            enabled.set = function(info, value)
-                originalSet(info, value)
-                if SUI.OptionsCore then SUI.OptionsCore:ScheduleSmartRefresh(true) end
-            end
             local controls = { enabled = enabled }
             if key == "BNetToast" then
                 TrackTestFrame(key, BNToastFrame)
@@ -109,6 +103,8 @@ function modern:GetOptions()
             elseif key == "Cheese" then
                 controls.showSpellAlerts = source.showSpellAlerts
                 controls.spellAlertOpacity = source.spellAlertOpacity
+                controls.glowType = source.glowType
+                controls.glowStartAnim = source.glowStartAnim
                 enabled.suiFullRow = true
             end
             args[key] = { type = "group", name = title, order = order,
@@ -128,7 +124,7 @@ function modern:GetOptions()
     args.questTracker = SarychUI.modules.modern_features:GetQuestTrackerOptions()
     args.questTracker.order = #entries + 1
     return { type = "group", name = "ui.text_16bc7fbe", args = args,
-        suiBodyDisabled = function() return not IsEnabled() end }
+        suiLiveBodyDisabled = true, suiBodyDisabled = function() return not IsEnabled() end }
 end
 
 function modern:RefreshConfig()

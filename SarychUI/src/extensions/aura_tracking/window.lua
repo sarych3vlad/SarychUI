@@ -49,8 +49,17 @@ local function Body(node)
 end
 function Core:GetTabGroups() return {} end
 function Core:IsOpen() return self.window and self.window:IsShown() or false end
+function Core:StopTests()
+    local test = self.options and self.options.args and self.options.args.test
+    local engine = test and test.handler
+    if engine and engine.test then engine:Test() end
+    if LossOfControlFrame_IsTestActive and LossOfControlFrame_IsTestActive() then
+        LossOfControlFrame_SetTestMode(false)
+    end
+end
 function Core:Close()
     refresh:SetScript("OnUpdate", nil)
+    if self:IsOpen() then self:StopTests() end
     if self.window then self.window:Hide() end
     if SUI._activeOptionsCore == self then
         SUI._activeOptionsCore, SUI._activeOptionsWindow, SUI._activeAceOptionsRoot = nil, nil, nil
@@ -106,11 +115,8 @@ function Core:Render()
                 local test = body.args.test
                 local testPath = Append(path, "test")
                 local header = W:Header(host, Value(body, "name", path))
-                local button = W:Button(header, Value(test, "name", testPath), function()
-                    test.func()
-                    self:OnSettingChanged()
-                end, function() return Value(test, "desc", testPath) end)
-                button:SetWidth(math.max(140, button.label:GetStringWidth() + 24))
+                local button = W:TestControls(header, SUI:T("ui.options_ec1868c5a7"),
+                    LossOfControlFrame_IsTestActive, test.func, function() self:OnSettingChanged() end)
                 button:SetPoint("RIGHT", header, "RIGHT", 0, 0)
                 button:SetDisabled(Value(test, "disabled", testPath))
                 header:SetHeight(math.max(header:GetHeight(), button:GetHeight()))
@@ -206,6 +212,7 @@ function Core:Open(options)
         window.content:SetPoint("BOTTOMRIGHT", window.root, "BOTTOMRIGHT", -1, SUI.OptionsTheme.sizes.footerH + 1)
         window.root:HookScript("OnHide", function()
             refresh:SetScript("OnUpdate", nil)
+            Core:StopTests()
             if SUI._activeOptionsCore == Core then
                 SUI._activeOptionsCore, SUI._activeOptionsWindow, SUI._activeAceOptionsRoot = nil, nil, nil
             end

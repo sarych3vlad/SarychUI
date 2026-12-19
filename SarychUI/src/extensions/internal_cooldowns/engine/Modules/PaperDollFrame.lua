@@ -41,12 +41,29 @@ end
 BuildSlotNameMap()
 
 local equippedItems = {};
+local refreshHooked, active
+
+-- Blizzard may repaint the slot between procs. Only redraw the two trinket
+-- sweeps after its update, without changing slot or flyout button fields.
+local function RefreshTrinket(button)
+    if not active or not button or (button ~= CharacterTrinket0Slot and button ~= CharacterTrinket1Slot) then return end
+    local slot = button:GetID()
+    local start, duration, enable = lib:GetInventoryItemCooldown("player", slot)
+    if duration and duration > 0 and enable == 1 then
+        mod:SetPaperDollSlotCooldown(slot, start, duration, enable)
+    end
+end
 
 function mod:OnEnable()
     if not IsEnabled() then
         return
     end
     
+    active = true
+    if not refreshHooked and hooksecurefunc and PaperDollItemSlotButton_Update then
+        hooksecurefunc("PaperDollItemSlotButton_Update", RefreshTrinket)
+        refreshHooked = true
+    end
     self:RegisterEvent("UNIT_INVENTORY_CHANGED")
     self:UNIT_INVENTORY_CHANGED("UNIT_INVENTORY_CHANGED", "player")
     lib.RegisterCallback(mod, "InternalCooldowns_Proc")
@@ -54,6 +71,7 @@ function mod:OnEnable()
 end;
 
 function mod:OnDisable()
+    active = false
     self:UnregisterEvent("UNIT_INVENTORY_CHANGED")
     lib.UnregisterCallback(mod, "InternalCooldowns_Proc")
     self:UnregisterEvent("PLAYER_EQUIPMENT_CHANGED")
@@ -67,7 +85,7 @@ function mod:UNIT_INVENTORY_CHANGED(event, unit)
             if link then
                 equippedItems[tonumber(link:match("item:(%d+)") or 0)] = i
                 if i == 13 or i == 14 then
-                    local start, duration, enable = GetInventoryItemCooldown(unit, i)
+                    local start, duration, enable = lib:GetInventoryItemCooldown(unit, i)
                     self:SetPaperDollSlotCooldown(i, start, duration, enable)
                 end
             end
@@ -92,7 +110,7 @@ function mod:PLAYER_EQUIPMENT_CHANGED(event, slotId)
     local tr0 = select(1, GetInventorySlotInfo("Trinket0Slot")) or 13
     local tr1 = select(1, GetInventorySlotInfo("Trinket1Slot")) or 14
     if slotId ~= tr0 and slotId ~= tr1 then return end
-    local start, duration, enable = GetInventoryItemCooldown("player", slotId)
+    local start, duration, enable = lib:GetInventoryItemCooldown("player", slotId)
     if start and duration and enable then
         self:SetPaperDollSlotCooldown(slotId, start, duration, enable)
     end
@@ -107,10 +125,8 @@ function mod:SetPaperDollSlotCooldown(slotId, start, duration, enable)
     if not cooldown then return end
     -- Включаем спираль
     if start and duration and duration > 0 and enable and enable ~= 0 then
-        CooldownFrame_SetTimer(cooldown, start, duration, 1)
-        if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(cooldown, start, duration, 1, "internalCooldowns") end
+        SarychUI.CooldownSweep.Set(cooldown, start, duration, 1, "internalCooldowns")
     else
-        CooldownFrame_SetTimer(cooldown, 0, 0, 0)
-        if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(cooldown, 0, 0, 0, "internalCooldowns") end
+        SarychUI.CooldownSweep.Clear(cooldown, "internalCooldowns")
     end
 end;

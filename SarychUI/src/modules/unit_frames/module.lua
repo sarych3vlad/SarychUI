@@ -120,6 +120,12 @@ function module:IsCombatSectionEnabled(section)
     return flags[section] ~= false and flags[section] ~= 0
 end
 
+-- Missing entries keep the original all-frames timer behaviour.
+function module:IsCombatTimerSelected(unit)
+    local flags = GetSetting("combatIndicatorTimerUnits")
+    return not flags or (flags[unit] ~= false and flags[unit] ~= 0)
+end
+
 function module:IsTextSectionEnabled(section)
     local flags = GetSetting("textIndicatorSections", {})
     if section == "visibility" and flags[section] == nil then
@@ -946,6 +952,8 @@ function module:SyncBarAltFlags(pressed)
 end
 
 function module:OnAltStateChanged(pressed)
+    local preview = SarychUI.FrameTextPreview
+    if preview and next(preview._instances) then preview:RefreshAll() end
     self:SyncBarAltFlags(pressed)
     self:UpdateTextIndicators()
     self:HidePVPTimer()
@@ -1286,6 +1294,13 @@ function module:ApplyFramePositions()
     if self.ApplySecondaryFramePositions then self:ApplySecondaryFramePositions() end
     if InCombatLockdown and InCombatLockdown() then
         self._pendingFramePositions = true
+        -- A reload recreates the native roots. Submit the saved guide once.
+        -- Control alone can recognize its last applied layout for this player.
+        -- All protected Lua placement and subsequent edits still wait for regen.
+        if not self._playerPlacementStarted and self.IsNativePlayerVehicleMode
+            and self:IsNativePlayerVehicleMode() and self:IsFramePositionEnabled("playerFrame") then
+            self:ApplyNativePlayerVehiclePosition(GetSetting("playerFrameX", -514), GetSetting("playerFrameY", 200))
+        end
         return
     end
     self._pendingFramePositions = false
@@ -1299,9 +1314,7 @@ function module:ApplyFramePositions()
     local function ApplyOne(frame, frameId, xKey, yKey, defX, defY)
         if not frame or not self:IsFramePositionEnabled(frameId) or IsDragBusy(frameId) then return end
         local x, y = GetSetting(xKey, defX), GetSetting(yKey, defY)
-        local point, relativeTo, relativePoint, oldX, oldY = frame:GetPoint(1)
-        if frame:GetNumPoints() == 1 and point == "CENTER" and relativeTo == UIParent
-            and relativePoint == "CENTER" and oldX == x and oldY == y then return end
+        if self:MatchesFramePosition(frame, x, y) then return end
         -- Prefer raw SetPoint: DragMode may intercept and re-apply getPoint().
         local data = SarychUI.DragMode and SarychUI.DragMode:GetFrameData(frameId)
         if data and data.frame == frame and data.ApplyAnchor then
@@ -1326,6 +1339,15 @@ function module:ApplyFramePositions()
         self:InitializePetPosition()
         ApplyOne(PetFrame, "petFrame", "petFrameX", "petFrameY", -514, 100)
     end
+end
+
+-- GetPoint returns client floats, while the profile holds Lua doubles.
+-- Ignore sub-pixel round trips on login and world entry for both layout paths.
+function module:MatchesFramePosition(frame, x, y)
+    if frame:GetNumPoints() ~= 1 then return false end
+    local point, parent, relative, oldX, oldY = frame:GetPoint(1)
+    return point == "CENTER" and parent == UIParent and relative == "CENTER"
+        and math.abs(oldX - x) < .001 and math.abs(oldY - y) < .001
 end
 
 function module:ResetFramePositions()
@@ -1519,17 +1541,6 @@ function module:CreateTargetFrameTexts()
             TargetFrameHealthBarPercent:SetPoint("RIGHT", TargetFrame.healthbar, "LEFT", targetPercentOffsetX, targetPercentOffsetY)
             TargetFrameHealthBarPercent:SetJustifyH("RIGHT")
         end
-        if TargetFrameHealthBarPercent then
-            -- Use LibSharedMedia if available, otherwise use default font
-            local fontPath = defaultFontPath
-            if LSM and SarychUI.Media then
-                local customFont = GetSetting('percentFont', nil)
-                if customFont then
-                    fontPath = SarychUI.Media:GetFont(customFont) or defaultFontPath
-                end
-            end
-            TargetFrameHealthBarPercent:SetFont(fontPath, percentFontSize, defaultFontFlags)
-        end
     end
 end
 
@@ -1550,17 +1561,6 @@ function module:CreateFocusFrameTexts()
             FocusFrameHealthBarPercent:SetPoint("RIGHT", FocusFrame.healthbar, "LEFT", focusPercentOffsetX, focusPercentOffsetY)
             FocusFrameHealthBarPercent:SetJustifyH("RIGHT")
         end
-        if FocusFrameHealthBarPercent then
-            -- Use LibSharedMedia if available, otherwise use default font
-            local fontPath = defaultFontPath
-            if LSM and SarychUI.Media then
-                local customFont = GetSetting('percentFont', nil)
-                if customFont then
-                    fontPath = SarychUI.Media:GetFont(customFont) or defaultFontPath
-                end
-            end
-            FocusFrameHealthBarPercent:SetFont(fontPath, percentFontSize, defaultFontFlags)
-        end
     end
 end
 
@@ -1580,24 +1580,21 @@ function module:ApplyTextIndicators()
     self:UpdateCombatState()
 end
 
--- Update text indicator fonts using LibSharedMedia
+function module:GetHealthPercentFontSize()
+    if not SettingOn("healthPercentScaleEnabled", false) then return percentFontSize end
+    local scale = tonumber(GetSetting("healthPercentScale", 1)) or 1
+    return percentFontSize * math.max(0.5, math.min(2, scale))
+end
+
 function module:UpdateTextIndicatorFonts()
-    if not LSM or not SarychUI.Media then return end
-    
-    local customFont = GetSetting('percentFont', nil)
-    local fontPath = defaultFontPath
-    if customFont then
-        fontPath = SarychUI.Media:GetFont(customFont) or defaultFontPath
-    end
-    
-    -- Update target frame percent font
+    local customFont = GetSetting("percentFont")
+    local fontPath = customFont and LSM and SarychUI.Media and SarychUI.Media:GetFont(customFont) or defaultFontPath
+    local size = self:GetHealthPercentFontSize()
     if TargetFrameHealthBarPercent then
-        TargetFrameHealthBarPercent:SetFont(fontPath, percentFontSize, defaultFontFlags)
+        TargetFrameHealthBarPercent:SetFont(fontPath, size, defaultFontFlags)
     end
-    
-    -- Update focus frame percent font
     if FocusFrameHealthBarPercent then
-        FocusFrameHealthBarPercent:SetFont(fontPath, percentFontSize, defaultFontFlags)
+        FocusFrameHealthBarPercent:SetFont(fontPath, size, defaultFontFlags)
     end
 end
 
@@ -1755,7 +1752,8 @@ end
 -- status border and only the resting regions; PlayerAttackIcon,
 -- PlayerAttackGlow and PlayerAttackBackground are managed separately by the combat indicator.
 function module:ApplyPlayerRestState()
-    if not SettingOn("hidePlayerRestState", 0) then
+    local waitingForAnchor = self._playerPlacementPending and IsResting()
+    if not waitingForAnchor and not SettingOn("hidePlayerRestState", 0) then
         if self._playerRestStateSuppressed then
             self._playerRestStateSuppressed = false
             if _G.PlayerFrame_UpdateStatus and not self._restStateRestoring then
@@ -2411,7 +2409,7 @@ local function CreatePulsingFrame(parentFrame, point, relativeTo, relativePoint,
 
     frame:SetScript("OnShow", function(self)
         if self.t then self.t:Show() end
-        if self.pulseGroup then
+        if self.pulseGroup and not self.combatIconStyle and not self.combatPseudo then
             self.pulseGroup:Play()
         end
     end)
@@ -2573,6 +2571,16 @@ end
 -- per-frame handler and resolved the enable setting separately, which cost three
 -- DB walks every frame; here the setting is read once per tick and the unit checks
 -- are skipped entirely while the feature is off.
+local function UpdateOpponentIndicator(frame, unit, enabled)
+    if not frame then return end
+    local active = enabled and module:IsCombatSectionEnabled(unit)
+    if module.CombatTimer then
+        SetIndicatorShown(frame, module.CombatTimer:UpdateOpponent(frame, unit, active, module.db))
+    else
+        SetIndicatorShown(frame, active and UnitAffectingCombat(unit))
+    end
+end
+
 local COMBAT_INDICATOR_INTERVAL = 0.05
 
 local playerCombatIconSuppressed = false
@@ -2608,12 +2616,8 @@ local function UpdateCombatIndicators(self, dt)
 
     local enabled = GetSetting('enableCombatIndicator', 0) == 1
 
-    if CTT then
-        SetIndicatorShown(CTT, enabled and module:IsCombatSectionEnabled("target") and UnitAffectingCombat("target") and true or false)
-    end
-    if CFT then
-        SetIndicatorShown(CFT, enabled and module:IsCombatSectionEnabled("focus") and UnitAffectingCombat("focus") and true or false)
-    end
+    UpdateOpponentIndicator(CTT, "target", enabled)
+    UpdateOpponentIndicator(CFT, "focus", enabled)
     local ignoreResting = GetSetting('combatIndicatorPlayerRespectResting', 1) == 0
     local playerEnabled = enabled and module:IsCombatSectionEnabled("player")
     local inVehicle = (UnitHasVehicleUI and UnitHasVehicleUI("player"))
@@ -2624,6 +2628,7 @@ local function UpdateCombatIndicators(self, dt)
     -- Blizzard hides its swords in vehicles. On exit its cached inCombat flag
     -- can also lag behind the real state; keep our indicator until it catches up.
     local needsPlayerIndicator = ignoreResting or IsResting() or inVehicle
+        or (module.CombatTimer and module.CombatTimer.custom)
         or (playerInCombat and not (PlayerFrame and PlayerFrame.inCombat))
     -- FrameXML's inCombat flag tracks autoattack, not the player's combat
     -- state. Do not hand stale native swords/glow back after combat ends.
@@ -2632,6 +2637,12 @@ local function UpdateCombatIndicators(self, dt)
     if CTP then
         if playerEnabled then UpdateIconPosition(CTP, "player") end
         SetIndicatorShown(CTP, playerInCombat and needsPlayerIndicator and true or false)
+    end
+    local timer = module.CombatTimer
+    if timer then
+        timer:Update(CTP, "player", GetSetting)
+        timer:Update(CTT, "target", GetSetting)
+        timer:Update(CFT, "focus", GetSetting)
     end
 end
 
@@ -2645,11 +2656,13 @@ function module:StartCombatIndicatorDriver()
         hooksecurefunc("PlayerFrame_UpdateStatus", HideDefaultPlayerCombatIcon)
         self._playerCombatStatusHooked = true
     end
+    if self.CombatTimer then self.CombatTimer:Configure(combatIndicatorDriver, GetSetting) end
     combatIndicatorDriver:SetScript("OnUpdate", UpdateCombatIndicators)
     combatIndicatorDriver:Show()
 end
 
 function module:HideCombatIndicator()
+    if self.CombatTimer then self.CombatTimer:Stop(combatIndicatorDriver) end
     SetDefaultPlayerCombatIconSuppressed(false)
     combatIndicatorDriver:SetScript("OnUpdate", nil)
     combatIndicatorDriver.elapsed = 0

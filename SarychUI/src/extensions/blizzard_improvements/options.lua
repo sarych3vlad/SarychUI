@@ -43,11 +43,10 @@ function extension:GetOptions()
             modules.blizzard_improvements = modules.blizzard_improvements or {}
             modules.blizzard_improvements.enabled = value and true or false
             if value then extension:Enable() else extension:Disable() end
-            if SUI.OptionsCore then SUI.OptionsCore:ScheduleSmartRefresh(true) end
         end,
     }
     return { type = "group", name = "ui.blizzard_7ad4bb99", args = args,
-        suiBodyDisabled = function() return not SUI:IsBlizzardImprovementsEnabled() end }
+        suiLiveBodyDisabled = true, suiBodyDisabled = function() return not SUI:IsBlizzardImprovementsEnabled() end }
 end
 
 function extension:RefreshConfig()

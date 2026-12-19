@@ -2,6 +2,7 @@
 -- Layouts match Blizzard 3.3.5 FrameXML (CastingBarFrame / TargetSpellBar / LFDDungeonReadyDialog)
 -- and SarychUI timer offsets from src/modules/tools/module.lua.
 
+local _, private = ...
 local CreateFrame = SarychUI.OptionsPool and SarychUI.OptionsPool.CreateFrame or CreateFrame
 local pairs = pairs
 local ipairs = ipairs
@@ -173,21 +174,6 @@ function CdPreview:ClearStickyHosts()
 	ClearBucket(self)
 end
 
-local function StartPreviewCooldown(btn, remain)
-	if not btn or not btn._cooldown then return end
-	remain = tonumber(remain) or 0
-	if remain <= 0 then
-		btn._cooldown:Hide()
-		return
-	end
-	-- Mid-swipe look: duration a bit longer than remain so the circle is partially filled.
-	local duration = remain * 1.35
-	local start = GetTime() - (duration - remain)
-	btn._cooldown:Show()
-	btn._cooldown:SetCooldown(start, duration)
-	btn._cdEnds = start + duration
-end
-
 local function MakeActionButton(parent)
 	local btn = CreateFrame("Frame", nil, parent, nil, "cc.previews:1")
 	btn:SetSize(44, 44)
@@ -266,7 +252,7 @@ function CdPreview:Create(parent)
 		for _, btn in ipairs(buttons) do
 			-- Restart swipe when it finishes so the preview stays "on CD".
 			if not btn._cdEnds or now >= (btn._cdEnds - 0.05) then
-				StartPreviewCooldown(btn, btn._remain)
+				btn._cdEnds = SarychUI.CooldownSweep.Preview(btn._cooldown, now, btn._remain)
 			end
 		end
 	end
@@ -316,7 +302,6 @@ function CdPreview:Create(parent)
 	host:SetScript("OnShow", function()
 		for _, btn in ipairs(buttons) do
 			btn._cdEnds = nil
-			StartPreviewCooldown(btn, btn._remain)
 		end
 		Layout()
 	end)
@@ -403,12 +388,7 @@ function GcdPreview:Create(parent)
 	local function RestartGcd()
 		if IsOptionsSliderDragging() then return end
 		local now = GetTime()
-		btn._gcdStart = now
-		btn._gcdEnds = now + GCD_PREVIEW_DURATION
-		StartPreviewCooldown(btn, GCD_PREVIEW_DURATION)
-		-- Full swipe from the start (not mid-cycle like the static samples).
-		btn._cooldown:SetCooldown(now, GCD_PREVIEW_DURATION)
-		btn._cdEnds = now + GCD_PREVIEW_DURATION
+		btn._gcdEnds = SarychUI.CooldownSweep.Preview(btn._cooldown, now, GCD_PREVIEW_DURATION, GCD_PREVIEW_DURATION)
 	end
 
 	local function ApplyTextStyle()
@@ -441,20 +421,19 @@ function GcdPreview:Create(parent)
 
 	local function Layout()
 		ApplyStyle()
-		if not btn._gcdStart then RestartGcd() end
+		if not btn._gcdEnds then RestartGcd() end
 	end
 
 	host.RefreshStyle = ApplyStyle
 	host.Refresh = Layout
 	host:EnableMouse(false)
 	host:SetScript("OnShow", function()
-		btn._gcdStart = nil
-		btn._cdEnds = nil
+		btn._gcdEnds = nil
 		Layout()
 	end)
 	BindAnim(host, function(self, elapsed)
 		local now = GetTime()
-		if not btn._gcdStart or not btn._gcdEnds or now >= btn._gcdEnds then
+		if not btn._gcdEnds or now >= btn._gcdEnds then
 			RestartGcd()
 			now = GetTime()
 		end
@@ -469,9 +448,9 @@ function GcdPreview:Create(parent)
 	return host
 end
 
-local function IsCcFlagOn(key)
-    local v=GetSetting(key,1)
-    return v==1 or v==true
+local function ShowInvitePreview()
+    local value = GetSetting("enableInviteCountdown", 1)
+    return (value == 1 or value == true) and GetSetting("enabled", true)
 end
 
 --------------------------------------------------------------------
@@ -584,53 +563,26 @@ function CdwnPreview:Create(parent)
 
 	host._enterBtn = enterBtn
 	host._enterBase = enterBase
-	host._cdSec = 24
-	host._cdAcc = 0
-
-	local function SetEnterLabel(sec)
-		if IsCcFlagOn("enableInviteCountdown") then
-			enterBtn._label:SetText(enterBase .. " (" .. tostring(sec) .. ")")
-		else
-			enterBtn._label:SetText(enterBase)
-		end
+	local seconds, ticker = 24
+	local function StopPreview()
+		if ticker then ticker:Cancel(); ticker = nil end
 	end
-
-	local function TickCountdown(self, elapsed)
-		if not IsCcFlagOn("enableInviteCountdown") then
-			SetEnterLabel(24)
-			self._suiPreviewAnim = nil
-			self:SetScript("OnUpdate", nil)
-			return
-		end
-		self._cdAcc = (self._cdAcc or 0) + elapsed
-		if self._cdAcc < 1 then return end
-		self._cdAcc = 0
-		self._cdSec = (self._cdSec or 24) - 1
-		if self._cdSec < 20 then
-			self._cdSec = 24
-		end
-		SetEnterLabel(self._cdSec)
-	end
-
 	local function Layout()
-		if IsCcFlagOn("enableInviteCountdown") then
-			host._cdSec = host._cdSec or 24
-			SetEnterLabel(host._cdSec)
-			BindAnim(host, TickCountdown)
-		else
-			host._suiPreviewAnim = nil
-			host:SetScript("OnUpdate", nil)
-			SetEnterLabel(24)
+		local enabled = ShowInvitePreview()
+		enterBtn._label:SetText(enabled and (enterBase .. " (" .. seconds .. ")") or enterBase)
+		if not enabled or not host:IsVisible() then StopPreview(); return end
+		if not ticker then
+			ticker = private.Compat.Timer.NewTicker(1, function()
+				seconds = seconds > 20 and seconds - 1 or 24
+				Layout()
+			end)
 		end
 	end
 
 	host.Refresh = Layout
 	host:EnableMouse(false)
 	host:SetScript("OnShow", Layout)
-	host:SetScript("OnHide", function(self)
-		self._suiPreviewAnim = nil
-		self:SetScript("OnUpdate", nil)
-	end)
+	host:SetScript("OnHide", StopPreview)
 	TrackInstance(self, host)
 	Layout()
 	return host

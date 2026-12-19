@@ -70,17 +70,21 @@ function API.Import(text, checkpoint)
 	if not serialized then return nil, "ui.profiles.invalid" end
 	local envelope = Codec.Deserialize(serialized, checkpoint)
 	if type(envelope) ~= "table" or not valid(envelope, 1, { n = 0 }) then return nil, "ui.profiles.invalid" end
-	if envelope.version ~= 1 or envelope.baseline ~= SarychUI.ProfileBaselineVersion then return nil, "ui.profiles.version" end
+	local baseline = SarychUI.ProfileBaselines[envelope.baseline]
+    if envelope.version ~= 1 or not baseline then return nil, "ui.profiles.version" end
 	local name = envelope.name
 	if type(name) ~= "string" or #name > 128 or name:find("[%c|]") then return nil, "ui.profiles.invalid" end
 	name = name:match("^%s*(.-)%s*$")
 	if name == "" then return nil, "ui.profiles.invalid" end
-	local ok, profile = pcall(Data.Patch, SarychUI.ProfileBaseline, envelope.delta)
+	local ok, profile = pcall(Data.Patch, baseline, envelope.delta)
 	if not ok or type(profile) ~= "table" or type(profile.modules) ~= "table"
 		or type(profile.addons) ~= "table" or not valid(profile, 1, { n = 0 })
 		or not validShape(profile, SarychUI.defaults.profile)
-		or not validShape(profile, SarychUI.ProfileBaseline) then return nil, "ui.profiles.invalid" end
-	local profiles = SarychUI.db.profiles
+		or not validShape(profile, baseline) then return nil, "ui.profiles.invalid" end
+	if envelope.baseline == 1 then Data.Fill(profile, SarychUI.ProfileV1Inherited) end
+    Data.Fill(profile, SarychUI.defaults.profile)
+    SarychUI:FilterProfileCapabilities(profile)
+    local profiles = SarychUI.db.profiles
 	local requested, suffix = name, 1
 	while profiles[name] or SarychUI:IsBuiltinProfile(name) do
 		suffix = suffix + 1

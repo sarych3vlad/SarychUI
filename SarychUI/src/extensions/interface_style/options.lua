@@ -30,6 +30,10 @@ end
 function style:GetOptions()
 	local menu = SUI.modules and SUI.modules.mainmenubar
 	local function HideDarkSettings() return style:GetAppearance() ~= "dark" end
+	local function HideNameplateBorderColor()
+		local mode = SUI.GetNameplateMode and SUI:GetNameplateMode() or "classic"
+		return HideDarkSettings() or mode ~= "classic"
+	end
 	local options = {
 		type = "group",
 		name = "ui.text_afb43adf",
@@ -42,38 +46,6 @@ function style:GetOptions()
 				local db = style:GetDB()
 				return not (db and db.enabled)
 			end),
-			background = {
-				type = "group", name = "ui.interface_style.background", order = 5, inline = true,
-				hidden = HideDarkSettings,
-				args = {
-					color = {
-						type = "color", name = "ui.interface_style.background_color", order = 1,
-						hasAlpha = false,
-						get = function() return style:GetBackgroundColor() end,
-						set = function(_, r, g, b)
-							local db = style:GetDB()
-							if not db then return end
-							local _, _, _, a = style:GetBackgroundColor()
-							db.backgroundColor = { r = r, g = g, b = b, a = a }
-							style:RefreshBackgrounds()
-							SUI:NotifySarychUIOptionsChange()
-						end,
-					},
-					alpha = {
-						type = "range", name = "ui.transparency_94a43d8b", order = 2,
-						min = 0, max = 1, step = 0.05, width = "full",
-						get = function() local _, _, _, a = style:GetBackgroundColor(); return a end,
-						set = function(_, a)
-							local db = style:GetDB()
-							if not db then return end
-							local r, g, b = style:GetBackgroundColor()
-							db.backgroundColor = { r = r, g = g, b = b, a = a }
-							style:RefreshBackgrounds()
-							SUI:NotifySarychUIOptionsChange()
-						end,
-					},
-				},
-			},
 			enabled = {
 				type = "toggle", name = "ui.enable_a54eaf37", order = 1,
 				get = function()
@@ -135,20 +107,38 @@ function style:GetOptions()
 							SUI:NotifySarychUIOptionsChange()
 						end,
 					},
-					glossBrightness = {
-						type = "range", name = "ui.gloss_40047f21", order = 2,
-						width = "full", min = 0, max = 1, step = 0.05,
+					nameplateBorderColor = {
+						type = "color", name = "ui.interface_style.nameplate_border_color", order = 2,
+						hidden = HideNameplateBorderColor,
+						hasAlpha = true,
 						disabled = function()
 							local db = style:GetDB()
 							return not (db and db.enabled)
 						end,
-						get = function() return style:GetGlossBrightness() end,
+						get = function() return style.GetNameplateBorderColor() end,
+						set = function(_, r, g, b, a)
+							local db = style:GetDB()
+							if not db or HideNameplateBorderColor() then return end
+							db.nameplateBorderColor = { r = r, g = g, b = b, a = a or 1 }
+							style:RefreshNameplateBorders()
+							SUI:NotifySarychUIOptionsChange()
+						end,
+					},
+					nameplateAuraBorders = {
+						type = "toggle", name = "ui.interface_style.nameplate_aura_borders", order = 3, width = "full",
+						disabled = function()
+							local db = style:GetDB()
+							return not (db and db.enabled)
+						end,
+						get = function()
+							local db = style:GetDB()
+							return db and db.nameplateAuraBorders == true or false
+						end,
 						set = function(_, value)
 							local db = style:GetDB()
 							if not db then return end
-							db.glossBrightness = math.max(0, math.min(1, tonumber(value) or 1))
-							style:RefreshGloss()
-							RefreshStylePreviews()
+							db.nameplateAuraBorders = value == true
+							style:RefreshPlateAuraBorders()
 							SUI:NotifySarychUIOptionsChange()
 						end,
 					},
@@ -158,19 +148,6 @@ function style:GetOptions()
 				type = "group", name = "ui.icons_f52d3f2f", order = 3.5, inline = true,
 				hidden = HideDarkSettings,
 				args = {
-					cropIcons = {
-						type = "toggle", name = "ui.interface_style.crop_icons", order = 1,
-						desc = "ui.interface_style.crop_icons_desc", width = "full",
-						get = function() return style:GetCropIcons() end,
-						set = function(_, value)
-							local db = style:GetDB()
-							if not db then return end
-							db.cropIcons = value == true
-							style:RefreshGloss()
-							RefreshStylePreviews()
-							SUI:NotifySarychUIOptionsChange()
-						end,
-					},
 					debuffOriginalColor = {
 						type = "toggle", name = "ui.text_5ce3cbc6", order = 2,
 						disabled = function()
@@ -211,7 +188,6 @@ function style:GetOptions()
 			db[key] = value
 			if not style:ApplySystemMedia() then db[key] = previous end
 			SUI:NotifySarychUIOptionsChange()
-			RefreshDisabledBody()
 		end
 		local dragon = "|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates:20:20:0:0:256:128:0:38:45:81|t "
 		local function Heading() return dragon .. SUI:T(name) end
@@ -254,7 +230,8 @@ function style:GetOptions()
 			end,
 		}
 		return {type = "group", name = Heading, order = order,
-			suiTwoPane = true, suiSingleDetail = true, suiMuted = Unavailable, args = {settings = page}}
+			suiTwoPane = true, suiSingleDetail = true, suiFitDetailHeight = true,
+			suiMuted = Unavailable, args = {settings = page}}
 	end
 	options.args.systemFont = MediaGroup("ui.interface_style.system_font", 6,
 		"systemFontEnabled", "systemFont", "Expressway", function()

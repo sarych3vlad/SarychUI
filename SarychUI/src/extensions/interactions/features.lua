@@ -598,25 +598,44 @@ local function UpdateCompactParty()
     end
 end
 
-S.arenaRightClickFocusInitialized, S.arenaRightClickFocusEventFrame = false, nil
+-- Both native status bars forward clicks to their SecureUnitButton parent.
+-- Configure unmodified RMB before combat so SecureTemplates dispatches its
+-- built-in focus action without running the ArenaUI Lua callback.
+local arenaFocusBindings = {}
 
-local function SetArenaRightClickFocus(frame)
-    if not frame or not frame.SetAttribute or IsBlizzardArenaEnemyFrame(frame) then return end
-    if InCombatLockdown() then return end
-
-    frame:SetAttribute("type2", "focus")
-    frame:SetAttribute("unit", frame.unit or frame:GetAttribute("unit"))
-
-    if frame.RegisterForClicks then
-        frame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+local function SyncArenaFocus(enabled)
+    for i = 1, 5 do
+        local frame = _G["ArenaEnemyFrame"..i]
+        local saved = arenaFocusBindings[i]
+        if saved and (not enabled or saved.frame ~= frame) then
+            local old = saved.frame
+            if old:GetAttribute("type2") == "focus" then
+                old:SetAttribute("type2", saved.action)
+            end
+            if saved.unit and old:GetAttribute("unit2") == saved.unit then
+                old:SetAttribute("unit2", nil)
+            end
+            arenaFocusBindings[i], saved = nil, nil
+        end
+        if enabled and frame and not saved and frame.GetAttribute and frame.SetAttribute then
+            local token = "arena"..i
+            local unit = frame:GetAttribute("", "unit", "2")
+            local action = frame:GetAttribute("", "type", "2")
+            -- Respect explicit macro/spell bindings and other unit assignments.
+            if (unit == token or (not unit and frame.unit == token))
+                and type(action) == "string" and action ~= "focus"
+                and (type(rawget(frame, action)) == "function"
+                    or type(frame:GetAttribute("", "_"..action, "2")) == "function") then
+                saved = { frame=frame, action=frame:GetAttribute("type2") }
+                arenaFocusBindings[i] = saved
+                if not unit then
+                    saved.unit = token
+                    frame:SetAttribute("unit2", token)
+                end
+                frame:SetAttribute("type2", "focus")
+            end
+        end
     end
-end
-
-local function ClearArenaRightClickFocus(frame)
-    if not frame or not frame.SetAttribute or IsBlizzardArenaEnemyFrame(frame) then return end
-    if InCombatLockdown() then return end
-
-    frame:SetAttribute("type2", nil)
 end
 
 function SarychUI.modules.focus_assignment:ApplyFocuserModifier()
@@ -677,14 +696,6 @@ function SarychUI.modules.focus_assignment:EnableFocuser()
         SetFocusHotkey(frame)
     end
 
-    -- Также применяем правый клик на арена фреймах, если он включен
-    if db.enableArenaRightClickFocus == 1 then
-        for i = 1, 5 do
-            local frame = _G["ArenaEnemyFrame"..i]
-            if frame then SetArenaRightClickFocus(frame) end
-        end
-    end
-
     -- Update compact frames
     UpdateCompactParty()
 end
@@ -712,98 +723,48 @@ function SarychUI.modules.focus_assignment:DisableFocuser()
     end
 end
 
-function SarychUI.modules.focus_assignment:ApplyArenaRightClickFocus()
+local function UpdateArenaFocus(event, addon)
+    if event == "ADDON_LOADED" and addon ~= "Blizzard_ArenaUI" then return end
     local db = DB()
-    if not db or not SarychUI:IsFocusAssignmentEnabled() then return end
-
-    if db.enableArenaRightClickFocus == 1 then
-        SarychUI.modules.focus_assignment:EnableArenaRightClickFocus()
-    else
-        SarychUI.modules.focus_assignment:DisableArenaRightClickFocus()
+    local enabled = not S.arenaFocusDisabled and db and SarychUI:IsFocusAssignmentEnabled()
+        and (db.enableArenaRightClickFocus == 1 or db.enableArenaRightClickFocus == true)
+    local watcher = S.arenaRightClickFocusEventFrame
+    if not watcher then
+        if not enabled then return end
+        watcher = CreateFrame("Frame")
+        S.arenaRightClickFocusEventFrame = watcher
+        watcher:SetScript("OnEvent", function(_, ...) UpdateArenaFocus(...) end)
     end
+    if InCombatLockdown() then
+        watcher:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    watcher:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    if enabled then
+        watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
+        if _G.ArenaEnemyFrame1 then
+            watcher:UnregisterEvent("ADDON_LOADED")
+        else
+            watcher:RegisterEvent("ADDON_LOADED")
+        end
+    else
+        watcher:UnregisterAllEvents()
+    end
+    SyncArenaFocus(enabled)
+end
+
+function SarychUI.modules.focus_assignment:ApplyArenaRightClickFocus()
+    S.arenaFocusDisabled = nil
+    UpdateArenaFocus()
 end
 
 function SarychUI.modules.focus_assignment:EnableArenaRightClickFocus()
-    local db = DB()
-    if not db or not SarychUI:IsFocusAssignmentEnabled() then return end
-    if InCombatLockdown() then
-        -- Schedule for after combat
-        SuiTimer.After(0.5, function() SarychUI.modules.focus_assignment:EnableArenaRightClickFocus() end)
-        return
-    end
-
-    -- Do not LoadAddOn("Blizzard_ArenaUI").  Loading it from addon code runs
-    -- ArenaEnemyFrame OnLoad tainted, and combat Show/Hide is then blocked.
-    -- Frames are wired when the client has already loaded them.
-
-    -- Set up right-click focus on arena enemy frames
-    local arenaFrames = {
-        "ArenaEnemyFrame1", "ArenaEnemyFrame2", "ArenaEnemyFrame3", "ArenaEnemyFrame4", "ArenaEnemyFrame5",
-    }
-
-    for _, frameName in ipairs(arenaFrames) do
-        local frame = _G[frameName]
-        if frame then
-            SetArenaRightClickFocus(frame)
-            -- Также применяем focuser (модификатор+ЛКМ), если он включен
-            if SarychUI:IsFocusAssignmentEnabled() and db.enableFocuser == 1 then
-                SetFocusHotkey(frame)
-            end
-        end
-    end
-
-    -- Create event frame to hook into arena frame creation/updates
-    if not S.arenaRightClickFocusEventFrame then
-        S.arenaRightClickFocusEventFrame = CreateFrame("Frame")
-        S.arenaRightClickFocusEventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-        S.arenaRightClickFocusEventFrame:RegisterEvent("ARENA_OPPONENT_UPDATE")
-        S.arenaRightClickFocusEventFrame:SetScript("OnEvent", function(self, event)
-            if InCombatLockdown() then return end
-
-            local db = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName]
-            if not db or not SarychUI:IsFocusAssignmentEnabled() then return end
-
-            -- Re-apply right-click focus if enabled
-            if db.enableArenaRightClickFocus == 1 then
-                for i = 1, 5 do
-                    local frame = _G["ArenaEnemyFrame"..i]
-                    if frame then SetArenaRightClickFocus(frame) end
-                end
-            end
-
-            -- Re-apply focuser if enabled (модификатор+ЛКМ)
-            if SarychUI:IsFocusAssignmentEnabled() and db.enableFocuser == 1 then
-                for i = 1, 5 do
-                    local frame = _G["ArenaEnemyFrame"..i]
-                    if frame then SetFocusHotkey(frame) end
-                end
-            end
-        end)
-    end
-
-    S.arenaRightClickFocusInitialized = true
+    self:ApplyArenaRightClickFocus()
 end
 
 function SarychUI.modules.focus_assignment:DisableArenaRightClickFocus()
-    if InCombatLockdown() then
-        SuiTimer.After(0.5, function() SarychUI.modules.focus_assignment:DisableArenaRightClickFocus() end)
-        return
-    end
-
-    -- Remove right-click focus from arena enemy frames
-    for i = 1, 5 do
-        local frame = _G["ArenaEnemyFrame"..i]
-        if frame then ClearArenaRightClickFocus(frame) end
-    end
-
-    -- Unregister events
-    if S.arenaRightClickFocusEventFrame then
-        S.arenaRightClickFocusEventFrame:UnregisterAllEvents()
-        S.arenaRightClickFocusEventFrame:SetScript("OnEvent", nil)
-        S.arenaRightClickFocusEventFrame = nil
-    end
-
-    S.arenaRightClickFocusInitialized = false
+    S.arenaFocusDisabled = true
+    UpdateArenaFocus()
 end
 
 local AltCD = {}
@@ -1823,7 +1784,7 @@ local function SyncResourceHitLayer(hit, owner)
 end
 
 local function SyncResourceHits()
-    local show = AltCD.IsUnitBarActive() and SarychUI.AltMode:IsAltPressed()
+    local show = AltCD.IsUnitBarActive() and IsAltKeyDown()
     if not show and S.resourceHitWatcher then S.resourceHitWatcher:Hide() end
     local hits = S.resourceHits
     if not hits then
@@ -1861,7 +1822,7 @@ end
 
 local function RefreshResourceHitWatcher()
     if not S.resourceHitWatcher then return end
-    if AltCD.IsUnitBarActive() and SarychUI.AltMode:IsAltPressed() then
+    if AltCD.IsUnitBarActive() and IsAltKeyDown() then
         S.resourceHitWatcher:Show()
     else
         S.resourceHitWatcher:Hide()
@@ -1877,7 +1838,15 @@ local function EnsureResourceHitWatcher()
     watcher:Hide()
     watcher:SetScript("OnUpdate", SyncResourceHits)
     S.resourceHitWatcher = watcher
-    SarychUI.AltMode:RegisterCallback("announcements_resources", RefreshResourceHitWatcher)
+    -- Reporting is always Alt + click, independent of the visibility key.
+    watcher:RegisterEvent("MODIFIER_STATE_CHANGED")
+    watcher:RegisterEvent("PLAYER_ENTERING_WORLD")
+    watcher:SetScript("OnEvent", function(_, event, key)
+        if event == "PLAYER_ENTERING_WORLD" or key == "LALT" or key == "RALT" then
+            RefreshResourceHitWatcher()
+        end
+    end)
+    RefreshResourceHitWatcher()
 end
 
 local function AnnounceResourceOnPress(text, unit, resourceType, fallbackName, button)

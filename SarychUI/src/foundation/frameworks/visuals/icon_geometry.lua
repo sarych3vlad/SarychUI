@@ -27,16 +27,18 @@ function SarychUI.Frameworks.SetRegionInset(region, parent, inset)
 end
 
 -- Geometry changes once, or when another owner actually resets it.
-function SarychUI.Frameworks.ApplyButtonIconCrop(icon, button, inset)
+function SarychUI.Frameworks.ApplyButtonIconCrop(icon, button, inset, crop)
 	if button then SarychUI.Frameworks.SetRegionInset(icon, button, inset or 2) end
-	if not SarychUI.Frameworks.TextureCoordsMatch(icon, 0.1, 0.9, 0.1, 0.9) then
-		icon:SetTexCoord(0.1, 0.9, 0.1, 0.9)
+	crop = crop or 0.1
+	local edge = 1 - crop
+	if not SarychUI.Frameworks.TextureCoordsMatch(icon, crop, edge, crop, edge) then
+		icon:SetTexCoord(crop, edge, crop, edge)
 	end
 end
 
 -- The owner retains the snapshot; no second cache or update driver is needed.
 -- Restore only geometry, never an old spell/item texture, color or visibility.
-function SarychUI.Frameworks.SetIconCrop(icon, saved, enabled, button, inset)
+function SarychUI.Frameworks.SetIconCrop(icon, saved, enabled, button, inset, crop)
 	if not enabled then
 		if saved then
 			local region = saved.icon
@@ -57,7 +59,7 @@ function SarychUI.Frameworks.SetIconCrop(icon, saved, enabled, button, inset)
 			for i = 1, icon:GetNumPoints() do saved.points[i] = { icon:GetPoint(i) } end
 		end
 	end
-	SarychUI.Frameworks.ApplyButtonIconCrop(icon, button, inset)
+	SarychUI.Frameworks.ApplyButtonIconCrop(icon, button, inset, crop)
 	return saved
 end
 
@@ -113,4 +115,16 @@ function SarychUI.Frameworks.ApplyDebuffTypeBorder(frame, icon, enabled, isDebuf
     end
     border:SetVertexColor(color.r, color.g, color.b)
     border:Show()
+end
+
+-- The rim follows the caller's visible artwork, independent of glow and timer state.
+function SarychUI.Frameworks.PaintAbilityRim(frame, anchor, rim, style, layer, sublevel)
+	if not rim then
+		rim = frame:CreateTexture(nil, layer, nil, sublevel)
+		rim:SetAllPoints(anchor)
+		rim:SetTexture(style.normalTexture)
+	end
+	rim:SetVertexColor(style:GetButtonBorderColor())
+	rim:Show()
+	return rim
 end

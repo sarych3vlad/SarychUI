@@ -253,6 +253,13 @@ function module:RefreshPlayerPanelVisibility()
 	ShowIfWanted()
 end
 
+function module:RefreshPlateBorders()
+	if not plate then return end
+	self:ApplyBarBorder(health)
+	self:ApplyBarBorder(power)
+	self:ApplyBarBorder(mana)
+end
+
 function module:RefreshPlateTextures()
 	if not plate then return end
 	for _, bar in ipairs({health, power, mana}) do self:ApplyBarTexture(bar) end
@@ -261,6 +268,7 @@ end
 function module:RefreshPlate()
 	Ensure()
 	self:RefreshPlateTextures()
+	self:RefreshPlateBorders()
 	if self.AttachPlatePrediction then
 		self:AttachPlatePrediction(plate, health, power)
 	end

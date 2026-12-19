@@ -104,28 +104,65 @@ function module:SubmitPlayerVehicleGuide()
     end
 end
 
+-- EditMode accepts the request now, but consumes it before painting, once
+-- UIParent and PlayerFrame have resolved rectangles. FrameXML can already
+-- show the resting art during PLAYER_ENTERING_WORLD at the stock anchor.
+local function BeginInitialPlacement(self, guide, state)
+    if self._playerPlacementStarted then return end
+    self._playerPlacementStarted = true
+    if state.active or not state.pending or not state.desiredEnabled then return end
+
+    self._playerPlacementPending = true
+    local waited = 0
+    guide:SetScript("OnUpdate", function(frame, elapsed)
+        -- End on the acknowledgement. Bound only a stalled provider, independently
+        -- of FPS, and never wait for combat to end.
+        if state.pending and state.desiredEnabled and not state.active
+            and state.status ~= "combat-pending" and waited < 2 then
+            waited = waited + elapsed
+            return
+        end
+        frame:SetScript("OnUpdate", nil)
+        self._playerPlacementPending = nil
+        self:ApplyPlayerRestState()
+    end)
+end
+
 function module:ApplyNativePlayerVehiclePosition(x, y)
     if not self:IsNativePlayerVehicleMode() then return false end
     local enabled = self.db and self.db.enabled and self:IsFramePositionEnabled("playerFrame")
     self._nativeVehiclePositionSuspended = not enabled
     if not enabled then Submit(false, 0, 0); return true end
+    local api = Backend()
+    if not api then return false end
     local guide = self:GetPlayerPositionFrame()
-    guide:SetSize(PlayerFrame:GetWidth(), PlayerFrame:GetHeight())
-    guide:SetScale(PlayerFrame:GetScale())
+    local width, height, scale = PlayerFrame:GetWidth(), PlayerFrame:GetHeight(), PlayerFrame:GetScale()
+    if guide:GetWidth() ~= width or guide:GetHeight() ~= height then guide:SetSize(width, height) end
+    if guide:GetScale() ~= scale then guide:SetScale(scale) end
     local panel = SUI.PositionDragPanel
     if panel and panel.IsOpen and panel:IsOpen() and panel:GetFrameId() == "playerFrame" and panel.GetDraft then
         local dx, dy = panel:GetDraft()
         if dx ~= nil and dy ~= nil then x, y = dx, dy end
     end
-    guide:ClearAllPoints()
-    guide:SetPoint("CENTER", UIParent, "CENTER", x, y)
-    Submit(true, x, y)
+    local state = api.PlayerFrame
+    if not self:MatchesFramePosition(guide, x, y) then
+        guide:ClearAllPoints()
+        -- The guide's SetPoint hook already submits this position.
+        guide:SetPoint("CENTER", UIParent, "CENTER", x, y)
+    elseif not state.desiredEnabled or state.status == "anchor-conflict" then
+        Submit(true, x, y)
+    end
+    BeginInitialPlacement(self, guide, state)
     return true
 end
 
 function module:DisableNativePlayerVehiclePosition()
     if self:IsNativePlayerVehicleMode() then
         self._nativeVehiclePositionSuspended = true
+        if self._playerPlacementPending then
+            self._nativePlayerGuide:SetScript("OnUpdate", nil)
+            self._playerPlacementPending = nil
+        end
         Submit(false, 0, 0)
     end
 end

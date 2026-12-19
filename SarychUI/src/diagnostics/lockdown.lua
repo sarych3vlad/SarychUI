@@ -159,6 +159,35 @@ local function PrintSecuritySnapshot(func, stack)
         end
     end
 
+    if type(func) == "string" and func:match("^PickupInventoryItem") then
+        local slot = PaperDollFrameItemFlyout and PaperDollFrameItemFlyout.button
+        Chat(PREFIX .. " экипировка | слот=" .. Text(slot and Call(slot.GetID, slot))
+            .. " | предмет на курсоре=" .. Flag(Call(CursorHasItem)))
+        for _, name in ipairs({ "GetInventoryItemCooldown", "GetInventoryItemID", "GetInventoryItemTexture",
+                "GetContainerItemCooldown", "EquipmentManager_RunAction", "PaperDollFrameItemFlyoutButton_OnClick" }) do
+            Check(_G, name, name)
+        end
+        Check(PaperDollFrameItemFlyout, "button", "PaperDollFrameItemFlyout.button")
+        Check(slot, "hasItem", "equipmentSlot.hasItem")
+        Check(slot, "ignored", "equipmentSlot.ignored")
+        Check(focus, "id", "mouseFocus.id")
+        Check(focus, "location", "mouseFocus.location")
+    end
+    local petSlot = type(func) == "string" and func:match("^PetActionButton(%d+)[:%.]")
+    if petSlot or (type(stack) == "string" and stack:find("PetActionBar_Update", 1, true)) then
+        -- The previous slot can taint execution before the reported Show.
+        Check(PetActionBarFrame, "showgrid", "PetActionBarFrame.showgrid")
+        for _, name in ipairs({"PetActionBar_Update", "GetPetActionInfo", "AutoCastShine_AutoCastStart",
+                "AutoCastShine_AutoCastStop", "AUTOCAST_SHINES", "SetDesaturation"}) do
+            Check(_G, name, name)
+        end
+        for i = 1, math.min(tonumber(petSlot) or 10, 10) do
+            local name = "PetActionButton" .. i
+            Check(_G, name, name)
+            Check(_G[name], "SetNormalTexture", name .. ".SetNormalTexture")
+            Check(_G, name .. "Shine", name .. "Shine")
+        end
+    end
     if IsVehicleReport(func, stack) then
         -- These inputs precede the blocked Show/SetPoint in the native vehicle
         -- transition. Inspect them before unrelated buttons exhaust the budget.

@@ -43,6 +43,7 @@ local platesAurasDisplayDefaults = {
 		alpha = 1,
 		scale = 1,
 		cooldownEnabled = true,
+		secondControl = false,
 		nativeDebuffColors = false,
 	},
 	layout = {
@@ -162,6 +163,7 @@ SarychUI.defaults = {
 			group_frames = {
                 nameFontSizeEnabled = false,
                 nameFontSize = 10,
+                showPartyTargets = false,
                 muteFullHealth = false,
                 fullHealthDimming = 0,
                 castbarEnabled = false,
@@ -175,6 +177,8 @@ SarychUI.defaults = {
                 classicCastbarScale = 1,
                 classicCastbarPositions = {},
                 auraBlacklistEnabled = false,
+                onlyMyTimedBuffs = false,
+                myTimedBuffScale = 100,
                 groupBuffBlacklist = {},
                 groupDebuffBlacklist = {},
 				enabled = true,
@@ -184,10 +188,10 @@ SarychUI.defaults = {
 				presets = {},
 				activePreset = "",
 			},
-			visibility_control = { enabled = true },
+			visibility_control = { enabled = true, altModEnabled = true, altModKey = "ALT" },
 			diminishings = {
 				enabled = true, arena = true, player = false, target = false, focus = false,
-				party = false, displayScope = "arena", duration = 18, categories = {},
+				party = false, displayScope = "arena", duration = 19.5, categories = {},
 				frames = {
 					player = { x = 40, y = 20, size = 30, spacing = 3, anchor = "TOPLEFT", growth = "RIGHT" },
 					target = { x = -40, y = 20, size = 30, spacing = 3, anchor = "TOPRIGHT", growth = "LEFT" },
@@ -208,10 +212,9 @@ SarychUI.defaults = {
 				systemFont = "Expressway",
 				barTexturesEnabled = false,
 				barTexture = "smooth",
-				cropIcons = true,
-				backgroundColor = { r = 0, g = 0, b = 0, a = 1 },
 				styleColor = { r = 0, g = 0, b = 0, a = 1 },
-				glossBrightness = 1,
+				nameplateBorderColor = { r = 0.4, g = 0.4, b = 0.4, a = 1 },
+				nameplateAuraBorders = false,
 				debuffOriginalColor = true,
 			},
 			party_abilities = {
@@ -233,12 +236,13 @@ SarychUI.defaults = {
             arena = {
                 enabled = true,
                 timers = {
-                    tremor = { enabled = false, scale = 1.1, point = "LEFT", relativePoint = "CENTER", x = 95, y = -62 },
+                    tremor = { enabled = false, flashOnPulse = false, scale = 1.1, point = "LEFT", relativePoint = "CENTER", x = 95, y = -62 },
                     eyes = { enabled = false, display = "bars", barWidth = 139, scale = 1, point = "LEFT", relativePoint = "CENTER", x = 712, y = 226 },
                 },
                 frameType = "classic",
                 diminishingDisplay = "show",
                 showCombatIndicator = true,
+                smoothBars = true,
                 procTrinkets = {
                     enabled = false, layout = "ROW", procIconMode = "PROC",
                     desaturateOnCooldown = false,
@@ -251,6 +255,7 @@ SarychUI.defaults = {
                         arenaX = -311.0003639897662, arenaY = 130.9996707692101,
                     },
                     gladius = {
+                        showTarget = false,
                         showSpecText = true, classColorHP = true, showPets = true,
                         showDarkBackground = true, showCastShield = true,
                         showCastShieldIcon = true, colorProtectedCast = true,
@@ -324,6 +329,7 @@ SarychUI.defaults = {
                 -- TAB targets enemy players in arena/BG (RougeUI retab)
                 retab = 0,
                 hideArenaTeamCountText = false,
+                showArenaTeamCountOnChange = false,
                 arenaStartEnabled = true,
                 -- Trinkets and Racial abilities
                 Trinkets = {
@@ -529,7 +535,10 @@ SarychUI.defaults = {
             -- Plates Auras module
             plates_auras = {
                 enabled = true,
+                disabledGroups = {},
+                onlyMyAuras = false,
                 showUnregisteredDebuffs = false,
+                unregisteredDebuffsFromOthers = false,
                 useAwesomeWotlk = false,
                 testModeEnabled = false,
                 profileVersion = 3,
@@ -547,6 +556,8 @@ SarychUI.defaults = {
             bags = {
                 enabled = true,
                 mode = "elvui", -- "default" | "elvui"
+                bagControlsEnabled = true,
+                openAllOnBackpack = false,
                 enableBagSearch = true,
                 elvui = {
                     layoutEnabled = true,
@@ -654,6 +665,7 @@ SarychUI.defaults = {
 				fontSizeLarge = 12,
 				defaultColor = { 1, 1, 1, 1 },
                 lastFiveSecondsRed = false,
+                redThreshold = 5,
                 compactMinutes = false,
                 showTenths = false,
                 tenthsThreshold = 3,
@@ -669,7 +681,10 @@ SarychUI.defaults = {
 				minIconSize = 23,
 				partyAbilitiesExempt = true,
                 personalResourcesExempt = true,
+                nameplateAurasExempt = true,
+                auraTrackingExempt = true,
 				-- Invite / arena countdown (castbar timers live under modules.castbar)
+				inviteSoundCS2 = 0,
 				enableInviteCountdown = 1,
 				enableArenaCountdown = 1,
 				arenaCountdownOffset = 0,
@@ -701,6 +716,7 @@ SarychUI.defaults = {
                 dragonflightDefaultsApplied = true,
 				showPlayerIcon = true,
 				showPlayerIconCooldown = true,
+				showPlayerIconTimer = true,
 				playerTimerOffsetX = 0,
 				playerTimerOffsetY = 40,
 				enableCastbarTimers = 1,
@@ -745,6 +761,18 @@ SarychUI.defaults = {
 				-- Combat text
 				enableHealCombatTextAdjust = 1,
 				healShiftPlus = 1,
+				healPlusScaleEnabled = false,
+				healPlusScale = 1,
+				healMinusScaleEnabled = false,
+				healMinusScale = 1,
+				healLessScaleEnabled = false,
+				healLessScale = 1,
+				eventOffensiveScaleEnabled = false,
+				eventOffensiveScale = 1,
+				eventDefensiveScaleEnabled = false,
+				eventDefensiveScale = 1,
+				eventIncomingScaleEnabled = false,
+				eventIncomingScale = 1,
 				healShiftMinus = 1,
 				healShiftLess = 1,
 				healHideLess = 1,
@@ -791,6 +819,7 @@ SarychUI.defaults = {
 				barStyle = "classic",
 				dragonSpacing = 6,
 				freePanels = {},
+				showFreeGryphons = false,
 				
 				-- Hotkey settings
 				buttonTextStyleEnabled = false,
@@ -917,15 +946,14 @@ SarychUI.defaults = {
 					personalAuraAlignment = "LEFT",
 					personalAuraCooldown = 1,
 					personalAuraText = 1,
-					personalAuraTextScale = 1.6,
 					personalAuraFlash = 1,
 					nativeTotemAnchor = "BOTTOM",
 					nativeTotemY = 0,
 					nativeTotemSpacing = 0,
 					nativeTotemScale = 0.8,
-					nativeTotemTimerScale = 1.6,
 					fadeTime = 0.5,
 					barTexture = "default",
+					borderIntensity = 50,
 					width = 130,
 					healthHeight = 4.8,
 					powerHeight = 4.8,
@@ -1054,6 +1082,14 @@ SarychUI.defaults = {
 				combatIndicatorFocusX = 57,
 				combatIndicatorFocusY = 0,
 				combatIndicatorScale = 0.85,
+				combatIndicatorStyle = "blizzard",
+				combatIndicatorTimer = 0,
+				combatPseudo = { enabled=false, HUNTER=true, WARLOCK=true, DEATHKNIGHT=true,
+					MAGE=true, SHAMAN=false, casting=true },
+				combatIndicatorTimerPosition = "RIGHT",
+				combatIndicatorTimerSize = 14,
+				combatIndicatorTimerX = 0,
+				combatIndicatorTimerY = 0,
 				-- Combat indicator elite offset
 				combatIndicatorEliteOffset = 30,
 				-- Combat indicator rogue offset
@@ -1063,6 +1099,11 @@ SarychUI.defaults = {
 				-- Text indicators
 				textIndicatorMode = "show",
 				statusTextScale = 1,
+				healthPercentScaleEnabled = false,
+				healthPercentScale = 1,
+				shortStatusValues = false,
+				shortValueSuffix = "K",
+				shortValueDecimal = ".",
 				threatTextEnabled = false,
 				threatTextTarget = true,
 				threatTextFocus = true,
@@ -1135,6 +1176,7 @@ SarychUI.defaults = {
                 frameBuffBlacklist = {},
                 frameDebuffBlacklist = {},
                 blacklistVisibility = { enabled = 0, key = nil },
+                frameAuraVisibility = { enabled = 0, key = nil },
 				consolidateForeignBuffs = false,
 				enabled = true,
 				hideTargetAuras = 0,
@@ -1193,7 +1235,8 @@ SarychUI.defaults = {
 			hotkeysAuto = 1,
 
 			-- Chat tab font size menu + character counter
-			generalToolsEnabled = 1,
+			historyLimitEnabled = false,
+			historyLimit = 128,
 			chatBasicsEnabled = 1,
 			enableChatTabFontSizeMenu = 1,
 			enableChatCharCount = 1,
@@ -1210,6 +1253,7 @@ SarychUI.defaults = {
 
 			-- Class-color names when mentioned (ElvUI-style)
 			classColorMentionsEnabled = 1,
+			alwaysClassColor = false,
 			classColorMentionsChat = 1,
 			classColorMentionsSpeech = 1,
 				
@@ -1230,6 +1274,7 @@ SarychUI.defaults = {
 				-- Chat Fast Scroll settings
 				fastScrollEnabled = 1,
 				fastScrollSteps = 5,
+				ctrlScrollToEdge = 0,
 
 				-- Chat DataBar: independent left, middle and right data texts
 				dataBarEnabled = 0,
@@ -1273,6 +1318,8 @@ SarychUI.defaults = {
 				chatFrameFadeOutTime = 0.15,
 				
 				-- Chat Abbreviation settings: empty = Blizzard default channel name (no rewrite)
+				channelShorteningMode = "manual",
+				channelSquareBrackets = false,
 				lfgAbbrev = "[Поиск]",
 				abbrGuild = "",
 				abbrOfficer = "",
@@ -1421,6 +1468,8 @@ SarychUI.defaults = {
 			Cheese = {
 				enabled = true,
 				showSpellAlerts = true,
+				glowType = "proc",
+				glowStartAnim = true,
 				spellAlertOpacity = 1,
 			},
 			-- pretty_lootalert addon
@@ -1619,6 +1668,17 @@ function SarychUI:MigrateChatDataBarSettings(chatDb)
 	for _, key in ipairs({"dataBarLeft", "dataBarMiddle", "dataBarRight"}) do
 		if chatDb[key] == "DPS" or chatDb[key] == "HPS" then chatDb[key] = "NONE" end
 	end
+end
+
+local function MigrateChatGeneralSwitch(chat)
+    if not chat or chat.generalToolsEnabled == nil then return end
+    -- Preserve the effective off state without resetting individual feature preferences.
+    if chat.generalToolsEnabled == 0 or chat.generalToolsEnabled == false then
+        chat.copyOnCtrlClickEnabled, chat.chatBasicsEnabled, chat.classColorMentionsEnabled = 0, 0, 0
+        chat.chatHotkeysEnabled, chat.messageToolsEnabled, chat.fastScrollEnabled = 0, 0, 0
+        chat.historyLimitEnabled = false
+    end
+    chat.generalToolsEnabled = nil
 end
 
 local function MigrateProfileDefaults(profile)
@@ -2313,6 +2373,7 @@ local function MigrateProfileDefaults(profile)
 
 	local chatDb = modules and modules.chat
 	SarychUI:MigrateChatDataBarSettings(chatDb)
+	MigrateChatGeneralSwitch(chatDb)
 	local chatDef = SarychUI.defaults.profile.modules.chat
 	if chatDb and chatDef and chatDb.lfgAbbrev == nil then
 		chatDb.lfgAbbrev = chatDef.lfgAbbrev or "[Поиск]"

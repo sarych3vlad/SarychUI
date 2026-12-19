@@ -16,7 +16,7 @@ private.config = {
 	
 	--	activity
 	looting		 = true,     -- fire when you yourself are looting something
-	creating 	 = false,	 -- fire when you craft items
+	creating 	 = true,	 -- fire when you craft items
 	rolling		 = true,	 -- fire when you roll items in an instance
 	
 	--	toasts

@@ -240,54 +240,101 @@ function worldmap:HideBlobs()
 	end
 end
 
--- WorldMapBlobFrame is protected in combat, so it is parked off screen for the
--- duration of the fight and restored afterwards.
-local blobWasVisible, blobNewScale
-local blobHideFunc = function() blobWasVisible = nil end
-local blobShowFunc = function() blobWasVisible = true end
-local blobScaleFunc = function(_, scale) blobNewScale = scale end
+-- The native quest/full view switch moves the canvas, not the blob's anchors.
+-- Bind once on enable. Never let a zoom refresh undo combat parking.
+local blobParking, blobPending, pendingVisibility
+local displayQuests
 
-local blobRestoreFrame
+-- Install before our Questie and map chrome post-hooks. A post-hook alone
+-- runs after the protected Show/Hide in 3.3.5 WorldMapFrame.lua:1443-1469.
+function worldmap:InstallQuestDisplay()
+	if displayQuests then return end
+	displayQuests = WorldMapFrame_DisplayQuests
+	WorldMapFrame_DisplayQuests = function(questId)
+		if not Maps:IsActive() or not InCombatLockdown() then
+			pendingVisibility = nil
+			return displayQuests(questId)
+		end
+
+		-- A reload in combat has no preceding PLAYER_REGEN_DISABLED.
+		-- Keep selection, map size, pins and tracking live. Only the blob waits.
+		local hasQuests = WorldMapFrame_UpdateQuests() > 0
+		blobPending, pendingVisibility = true, hasQuests
+		if hasQuests then
+			Maps.zoom:RedrawSelectedQuest(questId)
+			if WORLDMAP_SETTINGS.size == WORLDMAP_FULLMAP_SIZE then
+				WorldMapFrame_SetQuestMapView()
+			end
+			WorldMapPOIFrame:Show()
+			WorldMapTrackQuest:Show()
+		else
+			if WORLDMAP_SETTINGS.size == WORLDMAP_QUESTLIST_SIZE then
+				WorldMapFrame_SetFullMapView()
+			end
+			WorldMapPOIFrame:Hide()
+			WorldMapTrackQuest:Hide()
+		end
+	end
+end
+
+function worldmap:AttachBlobs()
+	if InCombatLockdown() then
+		blobPending = true
+		return
+	end
+	if WorldMapBlobFrame:GetParent() ~= WorldMapDetailFrame then
+		WorldMapBlobFrame:SetParent(WorldMapDetailFrame)
+		WorldMapBlobFrame:ClearAllPoints()
+		WorldMapBlobFrame:SetAllPoints(WorldMapDetailFrame)
+	end
+	if pendingVisibility ~= nil then
+		if pendingVisibility then
+			WorldMapBlobFrame:Show()
+		else
+			WorldMapBlobFrame:Hide()
+		end
+		pendingVisibility = nil
+	end
+	blobPending = nil
+end
+
+function worldmap:SetBlobScale(value)
+	if blobPending or InCombatLockdown() then
+		blobPending = true
+		return
+	end
+	WorldMapBlobFrame:SetScale(value)
+end
 
 function worldmap:OnCombatStart()
-	blobWasVisible = WorldMapBlobFrame:IsShown()
-	blobNewScale = nil
-	WorldMapBlobFrame:SetParent(nil)
+	if blobPending then return end
+	blobPending = true
+	if InCombatLockdown() then return end
+
+	-- When still permitted, isolate the protected child under a hidden parent.
+	-- Leave all methods of the protected frame intact.
+	if not blobParking then
+		blobParking = CreateFrame("Frame")
+		blobParking:Hide()
+		blobParking:SetSize(1002, 668)
+		blobParking:SetPoint("CENTER", UIParent, "CENTER")
+	end
 	WorldMapBlobFrame:ClearAllPoints()
-	WorldMapBlobFrame:SetPoint("TOP", UIParent, "BOTTOM")
-	WorldMapBlobFrame:Hide()
-	WorldMapBlobFrame.Hide = blobHideFunc
-	WorldMapBlobFrame.Show = blobShowFunc
-	WorldMapBlobFrame.SetScale = blobScaleFunc
+	WorldMapBlobFrame:SetParent(blobParking)
+	WorldMapBlobFrame:SetAllPoints(blobParking)
 end
 
 function worldmap:OnCombatEnd()
-	WorldMapBlobFrame:SetParent(WorldMapDetailFrame)
-	WorldMapBlobFrame:ClearAllPoints()
-	WorldMapBlobFrame:SetAllPoints(WorldMapDetailFrame)
-	WorldMapBlobFrame.Hide = nil
-	WorldMapBlobFrame.Show = nil
-	WorldMapBlobFrame.SetScale = nil
-
-	if blobWasVisible then
-		WorldMapBlobFrame:Show()
-		if not blobRestoreFrame then
-			blobRestoreFrame = CreateFrame("Frame")
+	if not blobPending or InCombatLockdown() then return end
+	self:AttachBlobs()
+	WorldMapBlobFrame:SetScale(WorldMapDetailFrame:GetScale())
+	WorldMapBlobFrame.xRatio = nil
+	local selected = WORLDMAP_SETTINGS.selectedQuest
+	if Maps:IsActive() and selected and WorldMapBlobFrame:IsShown() then
+		WorldMapBlobFrame:DrawQuestBlob(selected.questId, false)
+		if not selected.completed then
+			WorldMapBlobFrame:DrawQuestBlob(selected.questId, true)
 		end
-		blobRestoreFrame:SetScript("OnUpdate", function(self)
-			self:SetScript("OnUpdate", nil)
-			worldmap:ShowBlobs()
-		end)
-	end
-
-	if blobNewScale then
-		WorldMapBlobFrame:SetScale(blobNewScale)
-		WorldMapBlobFrame.xRatio = nil
-		blobNewScale = nil
-	end
-
-	if WORLDMAP_SETTINGS.selectedQuest then
-		WorldMapBlobFrame:DrawQuestBlob(WORLDMAP_SETTINGS.selectedQuest.questId, false)
 	end
 end
 
@@ -734,7 +781,12 @@ end
 
 local eventFrame
 
-local function onEvent(_, event)
+local function onEvent(self, event)
+	if event == "PLAYER_REGEN_ENABLED" then
+		worldmap:OnCombatEnd()
+		if not Maps:IsActive() then self:UnregisterAllEvents() end
+		return
+	end
 	if not Maps:IsActive() then return end
 	if event == "ZONE_CHANGED_NEW_AREA" then
 		local current = zoneKey()
@@ -744,8 +796,6 @@ local function onEvent(_, event)
 		end
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		worldmap:OnCombatStart()
-	elseif event == "PLAYER_REGEN_ENABLED" then
-		worldmap:OnCombatEnd()
 	end
 end
 
@@ -830,11 +880,11 @@ function worldmap:Enable()
 		tinsert(UISpecialFrames, "WorldMapFrame")
 
 		eventFrame = CreateFrame("Frame")
-		eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
-		eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
-		eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 		eventFrame:SetScript("OnEvent", onEvent)
 	end
+	eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+	eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+	eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 
 	Api:PrimeAreaLookup()
 
@@ -868,6 +918,14 @@ function worldmap:Disable()
 	self:RestoreBorderTextures()
 	if eventFrame then
 		eventFrame:UnregisterAllEvents()
+		-- A profile change can disable the map while the layer is parked.
+		if blobPending then
+			if InCombatLockdown() then
+				eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+			else
+				self:OnCombatEnd()
+			end
+		end
 	end
 end
 

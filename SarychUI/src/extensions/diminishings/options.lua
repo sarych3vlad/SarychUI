@@ -66,6 +66,22 @@ function extension:GetOptions()
 	local options = {
 		type = "group", name = "ui.text_8cb12044",
 		childGroups = "tab", suiWrapTabs = true,
+		suiTabBarExtra = {
+			type = "execute", name = "ui.options_ec1868c5a7",
+			suiTestActive = function() return extension.previewEnabled end,
+			disabled = function() return not extension:IsEnabled() end,
+			func = function()
+				if not extension:IsEnabled() then return end
+				extension.previewEnabled = not extension.previewEnabled
+				if not extension.previewEnabled then
+					for _, kind in ipairs({ "player", "target", "focus", "party" }) do
+						if not extension:GetDB()[kind] then extension:StopFreeMoveKind(kind) end
+					end
+				end
+				Refresh()
+				if SUI.NotifySarychUIOptionsChange then SUI:NotifySarychUIOptionsChange() end
+			end,
+		},
 		suiBodyDisabled = function() return not extension:IsEnabled() end,
 		args = {
 			enabled = {
@@ -155,24 +171,6 @@ function extension:GetOptions()
 							},
 						},
 					},
-					test = {
-						type = "group", name = "ui.test_mode_562448df", order = 3,
-						inline = true, args = {
-							enabled = {
-								type = "execute", order = 1, width = "full", suiFullRow = true,
-								name = function()
-									return extension.previewEnabled
-										and SarychUI:T("ui.options_e3cfa5d003")
-										or SarychUI:T("ui.options_98d7deec1d")
-								end,
-								func = function()
-									extension.previewEnabled = not extension.previewEnabled
-									Refresh()
-									if SUI.NotifySarychUIOptionsChange then SUI:NotifySarychUIOptionsChange() end
-								end,
-							},
-						},
-					},
 				},
 			},
 			settings = {
@@ -184,7 +182,7 @@ function extension:GetOptions()
 					duration = {
 						type = "range", name = "ui.dr_24b3c447", order = 1,
 						min = 15, max = 20, step = 0.1, width = "full", suiSpanTwoCols = true,
-						get = function() return tonumber(extension:GetDB().duration) or 18 end,
+						get = function() return tonumber(extension:GetDB().duration) or 19.5 end,
 						set = function(_, value)
 							extension:GetDB().duration = value
 							Refresh()
@@ -248,7 +246,7 @@ function extension:GetOptions()
 				childGroups = "tab", args = {},
 				hidden = function()
 					local db = extension:GetDB()
-					return not (db.player or db.target or db.focus or db.party)
+					return not (extension.previewEnabled or db.player or db.target or db.focus or db.party)
 				end,
 			},
 		},
@@ -293,7 +291,7 @@ function extension:GetOptions()
 	for order, kind in ipairs({ "player", "target", "focus", "party" }) do
 		options.args.frameSettings.args[kind] = {
 			type = "group", name = frameNames[kind], order = order,
-			hidden = function() return extension:GetDB()[kind] ~= true end,
+			hidden = function() return not extension.previewEnabled and extension:GetDB()[kind] ~= true end,
 			args = {
 				anchor = FrameOption(kind, "anchor", SarychUI:T("ui.options_d04329afc1"), 1, "select", { values = anchors }),
 				growth = FrameOption(kind, "growth", SarychUI:T("ui.text_d6f132e5"), 2, "select", { values = directions }),

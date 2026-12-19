@@ -614,6 +614,19 @@ function module:GetOptions()
                 hidden = appearance.args.showPlayerIconCooldown.hidden,
                 args = {
                     showPlayerIconCooldown = appearance.args.showPlayerIconCooldown,
+                    showPlayerIconTimer = {
+                        type = "toggle", name = SarychUI:T("Show Timer"), order = 4, width = "full",
+                        disabled = function() return not isTimerOn("showPlayerIconCooldown") end,
+                        get = function() return isTimerOn("showPlayerIconTimer") end,
+                        set = function(_, value)
+                            local db = DB()
+                            if not db then return end
+                            db.showPlayerIconTimer = value == true
+                            module:ApplyPlayerIconCooldown(true)
+                            local attack = module.AttackTimers
+                            if attack and attack.showTestCast then attack:LayoutGCD() end
+                        end,
+                    },
                 },
             },
         },
@@ -685,13 +698,12 @@ function module:GetOptions()
         enabled.set = function(info, value)
             set(info, value)
             NotifyOptionsChange()
-            if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
         end
         args.enabled = enabled
         return {
             type = "group", name = title, order = order, hidden = hidden,
             disabled = settings.disabled,
-            suiBodyDisabled = function() return not enabled.get() end,
+            suiLiveBodyDisabled = true, suiBodyDisabled = function() return not enabled.get() end,
             args = args,
         }
     end

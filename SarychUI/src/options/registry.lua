@@ -1122,6 +1122,7 @@ local options = {
 									name = "ui.reload_da28911d",
 									order = 1.6,
 									width = "full",
+									suiButtonStyle = { borderGlow = "blizzard" },
 									hidden = function() return not SarychUI:QuickSettingsHasPendingReload() end,
 									func = function() ReloadUI() end,
 								},
@@ -1628,6 +1629,10 @@ function SarychUI:AddExtensionOptions()
 		entry.group.order = index * 10
 		target[entry.key] = entry.group
 	end
+	local visibility = self.extensions and self.extensions.visibility_control
+	if visibility and target.visibility_control then
+		visibility:PopulateAltMod(target.visibility_control.args.altMod, options.args.modules.args, target)
+	end
 end
 
 function SarychUI:RefreshExtensionOptions()
@@ -1733,6 +1738,13 @@ function SarychUI:RebuildModuleOptions(moduleName)
 	end
 	moduleOpts.order = self:GetModuleOptionsOrder(moduleName)
 	options.args.modules.args[moduleName] = moduleOpts
+	local visibility = self.extensions and self.extensions.visibility_control
+	if visibility and options.args.extensions then
+		local registered = options.args.extensions.args.registered.args
+		if registered.visibility_control then
+			visibility:PopulateAltMod(registered.visibility_control.args.altMod, options.args.modules.args, registered, moduleName)
+		end
+	end
 	if self.OptionsCore and self.OptionsCore.InvalidateStructure then
 		self.OptionsCore:InvalidateStructure()
 	end

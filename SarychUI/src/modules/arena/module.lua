@@ -373,24 +373,36 @@ local function PlaceArenaIcon(icon, frame, anchorFrame, paired)
 end
 
 -- The first slot also represents Every Man for Himself. Leave racial/proc slots alone.
-function module:PaintGladiusTrinket(icon, enabled, expires, now)
+local trinketBackdrop = {
+	bgFile = [[Interface\Buttons\WHITE8X8]], edgeFile = [[Interface\Buttons\WHITE8X8]],
+	edgeSize = 1, insets = { left=1, right=1, top=1, bottom=1 },
+}
+
+function module:PaintGladiusTrinket(icon, enabled, expires, now, create)
 	if not icon then return end
-	-- Keep the regular cooldown and its counter above the color swatch.
 	local layer = icon._suiReadyLayer
+	local cooldown = icon.Cooldown or icon._cooldown
 	if not enabled then
 		if layer then layer:Hide() end
 		return
 	end
 	if not layer then
-		layer = icon:CreateTexture(nil, "OVERLAY")
+		layer = create and create("Frame", nil, icon, nil, "arena.trinket:color")
+			or CreateFrame("Frame", nil, icon)
 		layer:SetAllPoints(icon)
+		layer:SetFrameLevel(icon:GetFrameLevel() + 1)
+		-- Draw the native sweep above the solid fill, below its countdown text.
+		if cooldown then cooldown:SetFrameLevel(icon:GetFrameLevel() + 2) end
+		layer:SetBackdrop(trinketBackdrop)
+		layer:SetBackdropBorderColor(0, 0, 0, 1)
 		icon._suiReadyLayer = layer
+		icon._suiTrinketCooling = nil
 	end
 	local cooling = (expires or 0) > now
 	if icon._suiTrinketCooling ~= cooling then
 		icon._suiTrinketCooling = cooling
-		if cooling then layer:SetTexture(0.82,0.07,0.08,1)
-		else layer:SetTexture(0.04,0.74,0.24,1) end
+		if cooling then layer:SetBackdropColor(1, 0, 0, 1)
+		else layer:SetBackdropColor(0, 1, 0, 1) end
 	end
 	if not layer:IsShown() then layer:Show() end
 end
@@ -456,7 +468,6 @@ function module.Trinkets:CreateTrinketIcon(frame, texture, anchorFrame)
     trinket.Cooldown = CreateFrame("Cooldown", nil, trinket, "CooldownFrameTemplate")
     trinket.Cooldown:SetAllPoints(trinket)
     trinket.Cooldown:SetFrameLevel(trinket:GetFrameLevel() + 1)
-    trinket.Cooldown:SetAlpha(0.65)
     trinket.Cooldown.__sary_arenaTrinket = true
     if trinket.Cooldown.SetDrawEdge then trinket.Cooldown:SetDrawEdge(true) end
     trinket.Cooldown:Hide()
@@ -564,8 +575,8 @@ function module.Trinkets:CreateIcon(frame)
     self._iconRace[id] = race
     self._iconGUID[id] = guid or priorGUID
     local item = self[unit .. "Trinket1"]
-    if item and GladiusIcons() then
-        module:PaintGladiusTrinket(item, module:GetStyleSettings("gladius").colorTrinket, item._cooldownEnd, GetTime())
+    if item then
+        module:PaintGladiusTrinket(item, GladiusIcons() and module:GetStyleSettings("gladius").colorTrinket, item._cooldownEnd, GetTime())
     end
 
 end
@@ -661,10 +672,7 @@ local function StartArenaTrinketCooldown(icon, duration)
 	if icon._suiReadyLayer and icon._suiReadyLayer:IsShown() then
 		module:PaintGladiusTrinket(icon, true, icon._cooldownEnd, start)
 	end
-	CooldownFrame_SetTimer(icon.Cooldown, start, duration, 1)
-	if SarychUI_NotifyCooldown then
-		SarychUI_NotifyCooldown(icon.Cooldown, start, duration, 1, "arena")
-	end
+	SarychUI.CooldownSweep.Set(icon.Cooldown, start, duration, 1, "arena")
 	local db = GetDB()
 	UpdateArenaIconCooldownColor(icon,
 		db and db.Trinkets and db.Trinkets.desaturateOnCooldown == true, start)
@@ -1568,7 +1576,12 @@ function module:UpdateArenaCombatIndicators()
 		local unit = "arena" .. i
 		local show = enabled and frame and frame.healthbar and frame:IsVisible()
 			and not self:IsArenaOpponentDead(i, testing)
-			and (testing or (UnitExists(unit) and UnitAffectingCombat(unit)))
+			and (testing or UnitExists(unit))
+		local pseudo = false
+		if show and not testing and not UnitAffectingCombat(unit) then
+			pseudo = SarychUI.IsArenaPseudoCombat(unit, frameDB, i)
+			show = pseudo
+		end
 		if show and not icon then
 			-- Use the same artwork and pulse as Frames > Combat Indicator.
 			icon = CreateFrame("Frame", nil, UIParent)
@@ -1599,6 +1612,8 @@ function module:UpdateArenaCombatIndicators()
 		end
 		if icon then
 			if show then
+				SarychUI.SetCombatIndicatorPseudo(icon, pseudo)
+				SarychUI.ApplyCombatIndicatorStyle(icon, frameDB and frameDB.combatIndicatorStyle)
 				icon:SetFrameLevel(frame.healthbar:GetFrameLevel() + 4)
 				icon:SetSize(size, size)
 				local scale = GetArenaIconScale(frame, 1)
@@ -1608,8 +1623,12 @@ function module:UpdateArenaCombatIndicators()
 					icon:SetPoint("CENTER", frame.healthbar, "CENTER", 0, 0)
 					icon._anchor = frame.healthbar
 				end
-				if icon:GetAlpha() ~= frame:GetAlpha() then icon:SetAlpha(frame:GetAlpha()) end
-				if not icon:IsShown() then icon:Show(); icon.pulse:Play() end
+				local alpha = frame:GetAlpha() * (pseudo and 0.5 or 1)
+				if icon:GetAlpha() ~= alpha then icon:SetAlpha(alpha) end
+				if not icon:IsShown() then
+					icon:Show()
+					if not pseudo and not icon.combatIconStyle then icon.pulse:Play() end
+				end
 			else
 				if icon:IsShown() then icon:Hide(); icon.pulse:Stop(); icon.glow:SetAlpha(0) end
 			end
@@ -1684,6 +1703,7 @@ local function EnsureClassicTestTicker()
 end
 
 function module:StopTestMode()
+    self.testOwner = nil
 	local db = GetDB()
 	if not db or ((tonumber(db.testMode) or 0) <= 0 and not self._pendingTestStop) then return end
 	db.testMode = 0
@@ -1701,6 +1721,21 @@ function module:StopTestMode()
 	end
 	self._pendingTestStop = nil
 	self:HideArenaEnemyFrames()
+	if db.frameType == "gladius" and self:GetStyleSettings("gladius").showTarget then self:ApplyGladiusStyle() end
+end
+
+-- Both the arena controls and cooldown tracking use the same test frames.
+function module:StartTestMode(count, owner)
+    local db = GetDB()
+    if not db or not db.enabled then return false end
+    local previous = db.testMode
+    db.testMode = count
+    if not self:Test(count) then
+        db.testMode = previous
+        return false
+    end
+    self.testOwner = owner
+    return true
 end
 
 function module:HideArenaEnemyFrames()
@@ -1766,6 +1801,7 @@ function module:GetAbilityAnchor(index, test, side)
 		local frame = test and self:GetVisibleTestFrame(index) or _G["ArenaEnemyFrame" .. index]
 		local db = GetDB()
 		if db and db.frameType == "gladius" and frame then
+			if frame._suiTargetHealth and frame._suiTargetHealth.space then return frame._suiTargetHealth end
 			local name = frame.GetName and frame:GetName()
 			return frame.classPortrait or (name and _G[name .. "ClassPortrait"]) or frame
 		end
@@ -1958,25 +1994,18 @@ local function StartTestIconCooldown(icon, duration)
 	icon._testDuration = duration
 	local now = GetTime()
 	if icon._cooldownEnd and now < icon._cooldownEnd then return end
-	if icon._cooldownEnd then
+	if icon._cooldownEnd and not icon._testFullDuration then
 		icon._cooldownEnd = nil
 		icon._testReadyUntil = now + 5
-		CooldownFrame_SetTimer(icon.Cooldown, 0, 0, 0)
-		if SarychUI_NotifyCooldown then
-			SarychUI_NotifyCooldown(icon.Cooldown, 0, 0, 0, "arena")
-		end
+		SarychUI.CooldownSweep.Clear(icon.Cooldown, "arena")
 		UpdateArenaIconCooldownColor(icon, false, now)
 		return
 	end
 	if icon._testReadyUntil and now < icon._testReadyUntil then return end
 	icon._testReadyUntil = nil
-	local start = now - duration * 0.25
-	icon._testStart = start
+	local start = icon._testFullDuration and now or now - duration * 0.25
 	icon._cooldownEnd = start + duration
-	CooldownFrame_SetTimer(icon.Cooldown, start, duration, 1)
-	if SarychUI_NotifyCooldown then
-		SarychUI_NotifyCooldown(icon.Cooldown, start, duration, 1, "arena")
-	end
+	SarychUI.CooldownSweep.Set(icon.Cooldown, start, duration, 1, "arena")
 	local db = GetDB()
 	UpdateArenaIconCooldownColor(icon,
 		db and db.Trinkets and db.Trinkets.desaturateOnCooldown == true, now)
@@ -2012,8 +2041,14 @@ function module:ShowTestTrinkets(numOpponents, trinketsDB)
 				trinket:SetScale(iconScale)
 				trinket.Icon.Texture:SetTexture(human and racialSpells.Human.icon or hordeTrinketTexture)
 				trinket.Icon:Show()
+				-- Slot two demonstrates a fresh use. Keep it running across settings refreshes.
+				trinket._testFullDuration = i == 2 and 120 or nil
+				if trinket._testFullDuration and not trinket:IsShown() then
+					trinket._cooldownEnd, trinket._testReadyUntil = nil, nil
+				end
 				trinket:Show()
-				StartTestIconCooldown(trinket, 45)
+				StartTestIconCooldown(trinket, trinket._testFullDuration or 45)
+				self:PaintGladiusTrinket(trinket, gladius and self:GetStyleSettings("gladius").colorTrinket, trinket._cooldownEnd, GetTime())
 			else
 				-- Hide if disabled
 				trinket:Hide()
@@ -2081,7 +2116,6 @@ function module:GetOrCreateTestTrinket(frame, id, suffix, anchorFrame)
 		trinket.Cooldown = CreateFrame("Cooldown", nil, trinket, "CooldownFrameTemplate")
 		trinket.Cooldown:SetAllPoints(trinket)
 		trinket.Cooldown:SetFrameLevel(trinket:GetFrameLevel() + 1)
-		trinket.Cooldown:SetAlpha(0.65)
 		trinket.Cooldown.__sary_arenaTrinket = true
 		if trinket.Cooldown.SetDrawEdge then trinket.Cooldown:SetDrawEdge(true) end
 		trinket.Cooldown:Hide()
@@ -2110,8 +2144,41 @@ end
 -- Arena death and combat appearance; range is owned by UnitFrameRange.
 -- ============================================
 
-local arenaGUIDBySlot = {}
-local deadGUIDBySlot = {}
+-- Keep identity and removal together, outside the protected unit buttons.
+local arenaOpponents = {}
+
+local function RememberOpponent(index, guid)
+	local opponent = arenaOpponents[index]
+	if not opponent or (guid and opponent.guid and guid ~= opponent.guid) then
+		opponent = {}
+		arenaOpponents[index] = opponent
+	end
+	opponent.guid = guid or opponent.guid
+	if not opponent.class then
+		local _, class = UnitClass("arena" .. index)
+		opponent.class = class
+	end
+	return opponent
+end
+
+function module:GetLastArenaClass(index)
+	local opponent = arenaOpponents[index]
+	return opponent and opponent.class
+end
+
+local function ArenaOpponentUpdate(unit, reason)
+	local index = type(unit) == "string" and tonumber(unit:match("^arena(%d+)$"))
+	if not index or index < 1 or index > (MAX_ARENA_ENEMIES or 5) then return end
+	if reason == "cleared" then
+		arenaOpponents[index] = nil
+	elseif reason == "seen" or reason == "destroyed" then
+		-- Destruction can arrive without UNIT_DIED and with stale nonzero HP.
+		-- "unseen" alone is temporary (e.g. stealth) and changes nothing.
+		local opponent = RememberOpponent(index, UnitGUID(unit))
+		opponent.destroyed = reason == "destroyed"
+	end
+end
+
 local deathCastHidden = setmetatable({}, { __mode = "k" })
 local DEAD_ALPHA = 0.40
 local classicFontOriginals = setmetatable({}, { __mode = "k" })
@@ -2172,11 +2239,6 @@ function module:UpdateArenaAppearance()
 		local frame = _G["ArenaEnemyFrame" .. i]
 		if frame then
 			local unit = "arena" .. i
-			local exists = UnitExists(unit)
-			if inArena and exists then
-				local guid = UnitGUID(unit)
-				if guid then arenaGUIDBySlot[i] = guid end
-			end
 			local dead = self:IsArenaOpponentDead(i, testing)
 			local alpha = dead and DEAD_ALPHA or 1
 			local range = SarychUI.UnitFrameRange
@@ -2240,8 +2302,7 @@ end
 
 function module:ResetArenaAppearance()
 	if self.UpdateClassicCastShields then self:UpdateClassicCastShields(true) end
-	wipe(arenaGUIDBySlot)
-	wipe(deadGUIDBySlot)
+	wipe(arenaOpponents)
 	for i = 1, (MAX_ARENA_ENEMIES or 5) do
 		local frame = _G["ArenaEnemyFrame" .. i]
 		if frame then
@@ -2280,15 +2341,11 @@ function module:IsArenaOpponentDead(index, test)
 	local unit = "arena" .. index
 	local exists = UnitExists(unit)
 	local guid = exists and UnitGUID(unit)
-	if guid then
-		if deadGUIDBySlot[index] and deadGUIDBySlot[index] ~= guid then
-			deadGUIDBySlot[index] = nil
-		end
-		if not UnitIsDeadOrGhost(unit) and UnitHealth(unit) > 0 then
-			deadGUIDBySlot[index] = nil
-		end
-	end
-	return (exists and UnitIsDeadOrGhost(unit)) or deadGUIDBySlot[index] ~= nil
+	local opponent = guid and RememberOpponent(index, guid) or arenaOpponents[index]
+	if opponent and opponent.destroyed then return true end
+	if exists and UnitIsDeadOrGhost(unit) then return true end
+	if guid and opponent.died and UnitHealth(unit) > 0 then opponent.died = nil end
+	return opponent and opponent.died or false
 end
 
 -- Reused buffer for arena number scans of WorldFrame children.
@@ -3328,9 +3385,10 @@ function module:Enable()
 					local destGUID = select(4, ...)
 					if destGUID then
 						for i = 1, (MAX_ARENA_ENEMIES or 5) do
-							local knownGUID = arenaGUIDBySlot[i]
+							local opponent = arenaOpponents[i]
+							local knownGUID = opponent and opponent.guid
 								or (self.Trinkets._iconGUID and self.Trinkets._iconGUID[i])
-							if knownGUID == destGUID then deadGUIDBySlot[i] = destGUID end
+							if knownGUID == destGUID then RememberOpponent(i, destGUID).died = true end
 						end
 						self:UpdateArenaAppearance()
 						if self.UpdateGladiusVisuals then self:UpdateGladiusVisuals() end
@@ -3339,6 +3397,9 @@ function module:Enable()
 				return
 			end
 			if event == "ARENA_OPPONENT_UPDATE" then
+				if select(2, IsInInstance()) == "arena" then
+					ArenaOpponentUpdate(addonName, updateReason)
+				end
 				self:UpdateArenaAppearance()
 				self:ScheduleSecureFramePaint()
 				return
@@ -3357,6 +3418,7 @@ function module:Enable()
 				return
 			end
 			if event == "PLAYER_ENTERING_WORLD" then
+				self.testOwner = nil
 				-- Сбрасываем тестовый режим при входе в мир
 				local db = GetDB()
 				if arenaTestContainer and arenaTestContainer:IsShown() then
@@ -3368,8 +3430,7 @@ function module:Enable()
 				
 				local instanceType = select(2, IsInInstance())
 				if instanceType == "arena" then
-					wipe(deadGUIDBySlot)
-					wipe(arenaGUIDBySlot)
+					wipe(arenaOpponents)
 					-- Frames survive zoning.  Re-apply only the out-of-combat hierarchy
 					-- and position; never Hide/Show them or call Blizzard's updater.
 					self:InitializeContainer()
@@ -3390,8 +3451,7 @@ function module:Enable()
 					CleanupArenaAppearanceUpdate()
 				else
 					-- Clear stale arena slot state for new opponents.
-					wipe(arenaGUIDBySlot)
-					wipe(deadGUIDBySlot)
+					wipe(arenaOpponents)
 					InitializeArenaAppearanceUpdate()
 					self:UpdateArenaAppearance()
 				end
@@ -3401,6 +3461,7 @@ function module:Enable()
 end
 
 function module:Disable()
+	if self.HideGladiusTargets then self:HideGladiusTargets() end
     self:ApplyTeamCountFilter(true)
     if self.ArenaTimers then self.ArenaTimers:Disable() end
     self:UpdateClassicFontSize(true)

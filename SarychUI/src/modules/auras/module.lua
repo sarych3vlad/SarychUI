@@ -49,10 +49,23 @@ local auraVisibilityActive = true
 local guardedAuras = {}
 local hiddenAuraGroups = {}
 
+-- Only the saved "Hide auras" selections participate. The key temporarily
+-- reveals those frames without changing their flags or the blacklist state.
+local function Selected(db, key)
+	return db and (db.enabled == true or db.enabled == 1) and db.frameAuraHidingEnabled ~= false
+		and (db[key] == 1 or db[key] == true)
+end
+
+function module:HasFrameAuraSelection()
+	local db = ModuleDB()
+	return Selected(db, "hideTargetAuras") or Selected(db, "hideFocusAuras")
+		or Selected(db, "hideTargetOfTargetAuras")
+end
+
 local function ShouldHideNamedAuras(prefix)
 	local db = ModuleDB()
 	local key = prefix == "FocusFrame" and "hideFocusAuras" or "hideTargetAuras"
-	return auraVisibilityActive and db and db.enabled and db.frameAuraHidingEnabled ~= false and db[key] == 1
+	return auraVisibilityActive and not module._showFrameAuras and Selected(db, key)
 end
 
 local function GuardAuraOnShow(button)
@@ -94,14 +107,17 @@ function module:ApplyFrameAuraVisibility(frame)
 	local prefix
 	if frame and frame == FocusFrame then prefix = "FocusFrame"
 	elseif frame and frame == TargetFrame then prefix = "TargetFrame" end
-	if prefix and ShouldHideNamedAuras(prefix) then HideNamedAuras(prefix, true) end
+	if prefix and ShouldHideNamedAuras(prefix) then
+		hiddenAuraGroups[prefix] = true
+		HideNamedAuras(prefix, true)
+	end
 end
 
 local function UpdateNamedAuraVisibility(prefix)
 	local hide = ShouldHideNamedAuras(prefix)
 	local wasHidden = hiddenAuraGroups[prefix]
 	hiddenAuraGroups[prefix] = hide
-	HideNamedAuras(prefix, hide)
+	if hide then HideNamedAuras(prefix, true) end
 	if wasHidden and not hide then
 		-- Let the renderer show only occupied slots when hiding is switched off.
 		local frame = _G[prefix]
@@ -126,7 +142,8 @@ function module:UpdateToTAuras()
 		return
 	end
 
-	if db.frameAuraHidingEnabled ~= false and GetSetting("hideTargetOfTargetAuras", 0) == 1 then
+	if not self._showFrameAuras and Selected(db, "hideTargetOfTargetAuras") then
+		hiddenAuraGroups.ToT = true
 		for _, v in pairs({ "TargetFrameToTDebuff", "FocusFrameToTDebuff" }) do
 			for i = 1, 4 do
 				local aura = _G[v .. i]
@@ -138,41 +155,83 @@ function module:UpdateToTAuras()
 				end
 			end
 		end
-	else
-		for _, v in pairs({ "TargetFrameToTDebuff", "FocusFrameToTDebuff" }) do
-			for i = 1, 4 do
-				local aura = _G[v .. i]
-				if aura then
-					aura:SetScale(1)
-					aura:SetAlpha(1)
-					aura.Show = nil
-					aura:Show()
-				end
+	elseif hiddenAuraGroups.ToT then
+		self:RestoreToTAuras()
+	end
+end
+
+function module:RestoreToTAuras()
+	if not hiddenAuraGroups.ToT then return end
+	hiddenAuraGroups.ToT = nil
+	for name, unit in pairs({TargetFrameToT = "targettarget", FocusFrameToT = "focustarget"}) do
+		local frame = _G[name]
+		local refresh = frame and RefreshDebuffs and _G[name .. "Debuff1"]
+		for i = 1, 4 do
+			local aura = _G[name .. "Debuff" .. i]
+			if aura then
+				aura:SetScale(1)
+				aura:SetAlpha(1)
+				aura.Show = nil
+				if not refresh then aura:Show() end
 			end
 		end
+		-- Let FrameXML and its existing blacklist hook fill only occupied slots.
+		if refresh then RefreshDebuffs(frame, frame.unit or unit) end
+	end
+end
+
+local function ReleaseFrameAuraKey()
+	if module._frameAuraKey and SarychUI_ToggleBindings then
+		SarychUI_ToggleBindings:RemoveAction("frame_aura_visibility")
+	end
+	module._frameAuraKey, module._frameAuraProfile, module._showFrameAuras = nil, nil, nil
+end
+
+local function SyncFrameAuraKey()
+	local db = ModuleDB()
+	local cfg = db and db.frameAuraVisibility
+	local bindings = SarychUI_ToggleBindings
+	local key
+	if bindings and cfg and (cfg.enabled == true or cfg.enabled == 1) and module:HasFrameAuraSelection() then
+		local extension = SarychUI.extensions and SarychUI.extensions.visibility_control
+		if extension and extension:IsEnabled() then key = bindings:NormalizeKey(cfg.key) end
+	end
+	if not key then
+		if not module._frameAuraKey then return false end
+		ReleaseFrameAuraKey()
+		return true
+	end
+	if module._frameAuraKey == key and module._frameAuraProfile == db then return false end
+	if module._frameAuraProfile ~= db then module._showFrameAuras = true end
+	module._frameAuraProfile, module._frameAuraKey = db, key
+	bindings:SetAction("frame_aura_visibility", key, function()
+		if module._frameAuraProfile ~= ModuleDB() or not module:HasFrameAuraSelection() then return end
+		module._showFrameAuras = not module._showFrameAuras
+		module:UpdateTargetAuras()
+		module:UpdateToTAuras()
+		return module._showFrameAuras and "igMiniMapZoomIn" or "igMiniMapZoomOut"
+	end)
+	return true
+end
+
+function module:ApplyFrameAuraVisibilitySettings()
+	if SyncFrameAuraKey() then
+		self:UpdateTargetAuras()
+		self:UpdateToTAuras()
 	end
 end
 
 function module:ForceUpdateAuras()
+	SyncFrameAuraKey()
 	self:UpdateTargetAuras()
 	self:UpdateToTAuras()
 end
 
 function module:RestoreAuras()
+	ReleaseFrameAuraKey()
 	auraVisibilityActive = false
+	self:RestoreToTAuras()
 	hiddenAuraGroups = {}
-
-	for _, v in pairs({ "TargetFrameToTDebuff", "FocusFrameToTDebuff" }) do
-		for i = 1, 4 do
-			local aura = _G[v .. i]
-			if aura then
-				aura:SetScale(1)
-				aura:SetAlpha(1)
-				aura.Show = nil
-				aura:Show()
-			end
-		end
-	end
 end
 
 --------------------------------------------------------------------
@@ -857,10 +916,84 @@ function module:UsesNativeAuraRenderer()
     return NativeSwap() and true or false
 end
 
-function module:AfterNativeAura(prefix, index, filter)
+local function NativeRulesSetter()
+    local api = SarychUI.NativeAPI
+    if not (api and api.GetFunction) then return end
+    local fn, provider = api:GetFunction("Auras.SetConsolidationRules")
+    if provider == "Sarych API" then return fn end
+end
+
+function module:CanUseNativeConsolidation()
+    local mode = SarychUI.ClientMode
+    return NativeSwap() and mode and mode:GetState() == 1 and NativeRulesSetter() ~= nil
+end
+
+-- Submit only changed rules. The client owns BuffFrame_Update, including
+-- transitions between the player and vehicle. Never call it from this path.
+function module:SyncNativeConsolidation(changed, stop)
+    local db = ModuleDB()
+    local previous = self._nativeRules
+    local enabled = not stop and db and db.enabled and db.consolidateForeignBuffs
+        and self:CanUseNativeConsolidation() and GetCVar("consolidateBuffs") == "1"
+    if not enabled then
+        if previous then
+            pcall(previous.setter, false)
+            self._nativeRules = nil
+        end
+        return
+    end
+    local entries = db.consolidationExceptions
+    if previous and previous.entries == entries and not changed then return end
+    local setter = NativeRulesSetter()
+    local ok, accepted = pcall(setter, true, entries)
+    if ok and accepted then self._nativeRules = {setter=setter, entries=entries} end
+end
+
+-- FrameXML subtracts elapsed from a freshly sampled timeLeft. The first
+-- loading frame can include time already deducted by UnitAura. Repair only
+-- drifted labels, without writing the native clock or re-entering BuffFrame.
+local correctedExpiry = {}
+
+function module:AfterPlayerAuraDuration(button)
+    local expiry = correctedExpiry[button]
+    if not expiry or SHOW_BUFF_DURATIONS ~= "1" then return end
+    local left = expiry - GetTime()
+    if left <= 0 then correctedExpiry[button] = nil; return end
+    button.duration:SetFormattedText(SecondsToTimeAbbrev(left))
+    local color = left < BUFF_DURATION_WARNING_TIME and HIGHLIGHT_FONT_COLOR or NORMAL_FONT_COLOR
+    button.duration:SetVertexColor(color.r, color.g, color.b)
+end
+
+function module:ResyncPlayerAuraClocks()
+    wipe(correctedExpiry)
+    if not (PlayerFrame and UnitAura and AuraButton_UpdateDuration and SecondsToTimeAbbrev) then return end
+    local now = GetTime()
+    local function Check(prefix, count, filter)
+        for i = 1, count or 0 do
+            local button = _G[prefix .. i]
+            if button and button.timeLeft and button.duration and button:IsShown()
+                and button.unit == PlayerFrame.unit and button.filter == filter then
+                local _, _, _, _, _, duration, expiry = UnitAura(button.unit, button:GetID(), filter)
+                if duration and duration > 0 and expiry and expiry > now
+                    and math.abs(expiry - now - button.timeLeft) > .25 then
+                    correctedExpiry[button] = expiry
+                    self:AfterPlayerAuraDuration(button)
+                end
+            end
+        end
+    end
+    Check("BuffButton", BUFF_ACTUAL_DISPLAY, "HELPFUL")
+    Check("DebuffButton", DEBUFF_ACTUAL_DISPLAY, "HARMFUL")
+    if next(correctedExpiry) and not self:IsHooked("AuraButton_UpdateDuration") then
+        self:SecureHook("AuraButton_UpdateDuration", "AfterPlayerAuraDuration")
+    end
+end
+
+function module:AfterNativeAura(prefix, index, filter, layoutOnly)
     if prefix ~= "BuffButton" and prefix ~= "DebuffButton" then return end
     local button = _G[prefix .. index]
     if not button then return end
+    if not layoutOnly then correctedExpiry[button] = nil end
     hiddenNative[button] = nil
     local db = ModuleDB()
     if not (db and db.enabled and db.playerAuraBlacklistEnabled) or self._showBlacklistedAuras then return end
@@ -887,8 +1020,8 @@ function module:RefreshPlayerAuraDisplay()
     RestoreNativeSlots()
     local db = ModuleDB()
     if db and db.enabled and db.playerAuraBlacklistEnabled and not self._showBlacklistedAuras then
-        for i=1, BUFF_ACTUAL_DISPLAY or 0 do self:AfterNativeAura("BuffButton", i, "HELPFUL") end
-        for i=1, DEBUFF_ACTUAL_DISPLAY or 0 do self:AfterNativeAura("DebuffButton", i, "HARMFUL") end
+        for i=1, BUFF_ACTUAL_DISPLAY or 0 do self:AfterNativeAura("BuffButton", i, "HELPFUL", true) end
+        for i=1, DEBUFF_ACTUAL_DISPLAY or 0 do self:AfterNativeAura("DebuffButton", i, "HARMFUL", true) end
     end
     self:OnBuffFrameUpdateAllBuffAnchors()
     for i=1, DEBUFF_ACTUAL_DISPLAY or 0 do self:OnDebuffButtonUpdateAnchors("DebuffButton", i) end
@@ -1139,6 +1272,8 @@ function module:IsPlayerAuraBlocked(id, filter, onFrame)
 end
 
 function module:UpdateConsolidatedAura(buttonName, index, filter)
+    local button = _G[buttonName .. index]
+    if button then correctedExpiry[button] = nil end
     local original = self.hooks.AuraButton_Update
     local db = ModuleDB()
     local playerButton = buttonName == "BuffButton" and filter == "HELPFUL"
@@ -1219,6 +1354,7 @@ function module:OnConsolidationCVarUpdate(event, name)
     name = type(name) == "string" and name:lower() or ""
     if name ~= "consolidatebuffs" and name ~= "consolidate_buffs_text" then return end
     if not NativeSwap() then CONSOLIDATE_BUFFS = GetCVar("consolidateBuffs") end
+    self:SyncNativeConsolidation()
     if CONSOLIDATE_BUFFS ~= "1" and self.consolidationExceptionsWindow and self.consolidationExceptionsWindow.listKey == "consolidationExceptions" then self.consolidationExceptionsWindow:Hide() end
     self:RefreshPlayerAuraDisplay()
     if SarychUI.NotifySarychUIOptionsChange then SarychUI:NotifySarychUIOptionsChange() end
@@ -1472,7 +1608,12 @@ function module:UpdateFilteredFrameAuras(hook, frame, unit, ...)
     end
     unit = unit or frame.unit or (frame == FocusFrame and "focus" or "target")
     local db = ModuleDB()
-    local enabled = db and db.enabled and db.frameAuraBlacklistEnabled and not self._showBlacklistedAuras
+    local blacklist = db and db.enabled and db.frameAuraBlacklistEnabled and not self._showBlacklistedAuras
+    -- FrameXML hides foreign debuffs by their original index. Compact before
+    -- assigning display slots, keeping native indices for tooltips and timers.
+    local ownOnly = not post and (frame == TargetFrame or frame == FocusFrame)
+        and db and db.enabled and SHOW_CASTABLE_DEBUFFS ~= "0" and UnitCanAttack("player", unit)
+    local enabled = blacklist or ownOnly
     self._frameAuraSlots = self._frameAuraSlots or {}
     local slots = enabled and {} or nil
     self._frameAuraSlots[frame] = slots
@@ -1490,9 +1631,12 @@ function module:UpdateFilteredFrameAuras(hook, frame, unit, ...)
             if not slots[filter] then
                 local indices = {}
                 for i = 1, 40 do
-                    local name, _, _, _, _, _, _, _, _, _, id = reader(auraUnit, i, ...)
+                    local name, _, _, _, _, _, _, caster, _, _, id = reader(auraUnit, i, ...)
                     if not name then break end
-                    if not self:IsPlayerAuraBlocked(id, filter, true) then indices[#indices+1] = i end
+                    local visible = filter ~= "HARMFUL" or not ownOnly or caster == "player" or caster == "vehicle"
+                    if visible and (not blacklist or not self:IsPlayerAuraBlocked(id, filter, true)) then
+                        indices[#indices+1] = i
+                    end
                 end
                 slots[filter] = indices
             end
@@ -1502,7 +1646,7 @@ function module:UpdateFilteredFrameAuras(hook, frame, unit, ...)
     end
     if enabled then
         setfenv(renderer, setmetatable({
-            UnitBuff = Reader(environment.UnitBuff, "HELPFUL"),
+            UnitBuff = blacklist and Reader(environment.UnitBuff, "HELPFUL") or environment.UnitBuff,
             UnitDebuff = Reader(environment.UnitDebuff, "HARMFUL"),
         }, {__index = environment, __newindex = environment}))
     end
@@ -1554,6 +1698,7 @@ function module:UpdateFrameDebuffs(frame, unit, ...)
 end
 
 function module:UpdateLayoutHooks()
+    if NativeSwap() or self._nativeRules then self:SyncNativeConsolidation() end
 	if AuraButton_Update and not self:IsHooked("AuraButton_Update") then
 		if NativeSwap() then
             self:SecureHook("AuraButton_Update", "AfterNativeAura")
@@ -1951,6 +2096,7 @@ end
 
 function module:Enable()
 	self.db = ModuleDB()
+    SyncFrameAuraKey()
     self:ApplyBlacklistVisibilitySettings()
 	if not self.db or not self.db.enabled then return end
 
@@ -1984,6 +2130,9 @@ function module:Enable()
 end
 
 function module:Disable()
+    wipe(correctedExpiry)
+    if self._auraClockTimer then self._auraClockTimer:Cancel(); self._auraClockTimer = nil end
+    self:SyncNativeConsolidation(false, true)
     RestoreNativeSlots()
     -- RefreshDebuffs does not assign IDs itself; restore its template indices
     -- before removing our hooks so subsequent native tooltips stay correct.
@@ -2047,6 +2196,8 @@ function module:RefreshConfig()
 end
 
 function module:ApplySettings()
+    if not GetSetting("enabled", false) then self:SyncNativeConsolidation(false, true) end
+    SyncFrameAuraKey()
     self:ApplyBlacklistVisibilitySettings()
 	local db = ModuleDB()
 	if db and db.enabled then
@@ -2066,6 +2217,15 @@ end
 
 function module:OnEvent(event, ...)
 	if event == "PLAYER_ENTERING_WORLD" then
+        if self._auraClockTimer then self._auraClockTimer:Cancel() end
+        -- The timer driver may run before the first AuraButton_OnUpdate.
+        -- Cross one complete frame, then compare the clocks once.
+        local first = true
+        self._auraClockTimer = SuiTimer.NewTicker(.01, function()
+            if first then first = false; return end
+            self._auraClockTimer = nil
+            self:ResyncPlayerAuraClocks()
+        end, 2)
 		self:SaveDefaultBuffPosition()
 		self:UpdateLayoutHooks()
 		self:ApplyBuffManagement()

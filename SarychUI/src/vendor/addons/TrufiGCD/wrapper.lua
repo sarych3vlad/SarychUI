@@ -120,6 +120,66 @@ function SarychUI_StopTrufiGCDDrag()
     movingIndex=nil
     Refresh()
 end
+-- Only persistent character preferences belong in a profile. Leave the
+-- separate account-wide Trufi preset and live animation state untouched.
+local points = {CENTER=true, TOP=true, BOTTOM=true, LEFT=true, RIGHT=true,
+    TOPLEFT=true, TOPRIGHT=true, BOTTOMLEFT=true, BOTTOMRIGHT=true}
+local directions = {Left=true, Right=true, Up=true, Down=true}
+local function QueueSettings(q)
+    if type(q) ~= "table" or not points[q.point] or not directions[q.fade]
+        or type(q.enable) ~= "boolean" or type(q.text) ~= "string"
+        or type(q.x) ~= "number" or type(q.y) ~= "number"
+        or type(q.size) ~= "number" or q.size < 10 or q.size > 100
+        or type(q.width) ~= "number" or q.width < 1 or q.width > 8 then return end
+    return { point=q.point, relativePoint=points[q.relativePoint] and q.relativePoint or q.point,
+        x=q.x, y=q.y, size=q.size, width=q.width, fade=q.fade, enable=q.enable,
+        text=q.text, speed=q.size / 1.6 }
+end
+
+local function CopyPreferences(src)
+    if type(src) ~= "table" or type(src.TrGCDQueueFr) ~= "table" or type(src.EnableIn) ~= "table" then return end
+    local copy = {TrGCDQueueFr={}, EnableIn={}, TrGCDBL={}}
+    for n=1,12 do
+        local queue = QueueSettings(src.TrGCDQueueFr[n])
+        if not queue then return end
+        copy.TrGCDQueueFr[n] = queue
+    end
+    for _, key in ipairs({"Enable","World","PvE","Arena","Bg","Raid"}) do
+        copy.EnableIn[key] = src.EnableIn[key] == true
+    end
+    for _, key in ipairs({"TooltipEnable","TooltipStopMove","TooltipSpellID","ModScroll"}) do
+        copy[key] = src[key] == true
+    end
+    if type(src.TrGCDBL) == "table" then
+        for _, item in ipairs(src.TrGCDBL) do
+            if type(item) == "number" or type(item) == "string" then
+                table.insert(copy.TrGCDBL, item)
+            end
+        end
+    end
+    return copy
+end
+
+function SarychUI:CaptureTrufiProfile(profile)
+    if IsStandaloneTrufiGCDEnabled() then return end
+    local copy = CopyPreferences(TrufiGCDChSave)
+    if copy then profile._trufiGCD = copy end
+end
+
+function SarychUI:RestoreTrufiProfile(profile)
+    if not profile._trufiGCD or IsStandaloneTrufiGCDEnabled() then return end
+    local copy = CopyPreferences(profile._trufiGCD)
+    if not copy then return end
+    SarychUI_StopTrufiGCDDrag()
+    TrufiGCDChSave = copy
+    if not (TrGCDQueueOpt and TrGCDQueueFr and TrGCDQueueFr[12] and TrGCDUploadViewSetting) then return end
+    for n=1,12 do
+        for key, value in pairs(copy.TrGCDQueueFr[n]) do TrGCDQueueOpt[n][key] = value end
+    end
+    TrGCDBL = copy.TrGCDBL
+    TrGCDUploadViewSetting()
+end
+
 local function RegisterDrag(index,name)
     local drag=SarychUI.DragMode
     if not drag or not TrGCDQueueFr or not TrGCDQueueFr[index] then return end

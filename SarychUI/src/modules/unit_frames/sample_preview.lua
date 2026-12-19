@@ -872,7 +872,7 @@ local function RefreshSample(f)
         ufl:RefreshPowerPreview(f, ufl:AreUnitFrameEffectsEnabled(), settings.resourceEffects ~= false,
             settings.resourceGainPrediction ~= false, opts.scale)
     end
-    if f._unit == "targettarget" then
+    if f._unit == "targettarget" or f._unit == "focustarget" then
         local useModel = LiveFlag("portrait3D", false)
         ApplyPortrait(f.portrait, useModel, class, false, "model")
         local unit = f._unit
@@ -1020,7 +1020,7 @@ function Samples:Create(parent, unit, options)
     options = options or {}
     return InContext(options, function()
         local frame = unit == "player" and MakePlayer(parent)
-            or unit == "targettarget" and MakeToTPreview(parent) or MakeTarget(parent)
+            or (unit == "targettarget" or unit == "focustarget") and MakeToTPreview(parent) or MakeTarget(parent)
         frame._unit, frame._appearanceOptions = unit, options
         if options.label then frame.name:SetText(Tr(options.label)) end
         if options.portrait then frame.portrait._defaultPortrait = options.portrait end

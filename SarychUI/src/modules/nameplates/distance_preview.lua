@@ -248,9 +248,14 @@ function SarychUI.NameplatePreview:Create(parent, unitType)
 	return root
 end
 
+local function ClassicPreviewStyle(mode, db)
+    local texture, extra = SarychUI.ClassicNameplateArt:LevelBorder(mode, db)
+    return texture, CLASSIC_GEOMETRY.health.width + CLASSIC_GEOMETRY.width * extra
+end
+
 local function StylePreviewBorder(border, mode)
 	local style = SarychUI_InterfaceStyle
-	if style and style.SetClassicBorder then style:SetClassicBorder(border, mode == "classic") end
+	if style and style.SetClassicBorder then style:SetClassicBorder(border, mode == "classic", "nameplate") end
 end
 
 function SarychUI.NameplatePreview:Refresh(root, mode)
@@ -264,24 +269,23 @@ function SarychUI.NameplatePreview:Refresh(root, mode)
 		ElvuiStyle(root, bar, name, level, root.background, root._unitType)
 	else
 		HideElvuiStyle(bar, root.background)
+		local classicTexture, classicWidth = ClassicPreviewStyle(mode, db)
 		root:SetSize(CLASSIC_GEOMETRY.width, CLASSIC_GEOMETRY.height)
 		local nodes = {root=root, health=bar, border=border, name=name, level=level}
 		for _, key in ipairs({"health", "border", "name", "level"}) do
 			local region, data = nodes[key], CLASSIC_GEOMETRY[key]
 			region:ClearAllPoints(); region:Show()
-			if data.width then region:SetSize(data.width, data.height) end
+			if data.width then region:SetSize(key == "health" and classicWidth or data.width, data.height) end
 			for _, point in ipairs(data.points) do region:SetPoint(point[1], nodes[point[2]], point[3], point[4], point[5]) end
 			if data.font then region:SetFont(unpack(data.font)) end
 			if data.coords then region:SetTexCoord(unpack(data.coords)) end
 		end
 		bar:SetStatusBarTexture(CLASSIC_GEOMETRY.health.texture); bar:SetStatusBarColor(1, 0, 0)
-		border:SetTexture(db and db.enabled ~= false and db.classicLevelBackground == "hide"
-			and "Interface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\Nameplate-Border-nolvl"
-			or "Interface\\Tooltips\\Nameplate-Border")
+		border:SetTexture(classicTexture)
 		name:SetTextColor(1, .82, 0); level:SetTextColor(1, .82, 0)
 	end
 	StylePreviewBorder(border, mode)
-	if mode == "classic" and db and db.enabled ~= false and db.classicHideLevel then level:Hide() end
+	if db and db.classicHideLevel and SarychUI.ClassicNameplateArt:AppearanceBackend(mode, db) then level:Hide() end
 	if mode == "legion" then Module():StyleLegionPreview(root,bar,name,level,border,root.background) end
 	local mod, distance = Module(), root.distance
 	local profile = ActiveProfile()
@@ -508,6 +512,10 @@ function Preview:Create(parent, noticeText)
 			end)
 			pulse:Hide()
 		else
+			local style = SarychUI_InterfaceStyle
+			if style and style.SetPlateAuraActive then
+				style:SetPlateAuraActive(icon, true, iconTexture)
+			end
 			lifetime = CreateFrame("Cooldown", nil, icon, nil, "nameplates.distance_preview:lifetime")
 			lifetime.__sary_petLifetime = true
 			lifetime.noCooldownCount = true
@@ -610,6 +618,7 @@ function Preview:Create(parent, noticeText)
 		plate:ClearAllPoints()
 		plate:SetPoint("CENTER", stage, "CENTER", 0, 0)
 		local db = SarychUI.GetModuleProfile and SarychUI:GetModuleProfile("health_indicators")
+		local classicTexture, classicWidth = ClassicPreviewStyle(mode, db)
 		-- The GCD example is an opponent: friendly and hostile ElvUI castbars
 		-- have separate profiles (including opposite icon sides).
 		local gcdConfig = mod and mod.GetGCDConfig and mod:GetGCDConfig() or (db and db.gcd)
@@ -651,14 +660,12 @@ function Preview:Create(parent, noticeText)
 				sample.name:SetTextColor(1, .82, 0)
 				sample.level:SetFont("Fonts\\FRIZQT__.TTF", 14.1, "")
 				sample.level:SetText("80"); sample.level:SetTextColor(1, .82, 0)
-				sample.bar:SetSize(CLASSIC_GEOMETRY.health.width, CLASSIC_GEOMETRY.health.height)
+				sample.bar:SetSize(classicWidth, CLASSIC_GEOMETRY.health.height)
 				sample.bar:SetPoint("BOTTOMLEFT", sample.frame, "BOTTOMLEFT", 4.856186627682293, 4.895349537780906)
 				sample.bar:SetStatusBarTexture(CLASSIC_GEOMETRY.health.texture)
 				sample.name:SetPoint("BOTTOM", sample.frame, "CENTER", 0, 0)
 			end
-			sample.border:SetTexture(db and db.enabled ~= false and db.classicLevelBackground == "hide"
-				and "Interface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\Nameplate-Border-nolvl"
-				or "Interface\\Tooltips\\Nameplate-Border")
+			sample.border:SetTexture(classicTexture)
 			if iconMode then
 				sample.art:Hide(); sample.icon:Show()
 			else
@@ -711,9 +718,7 @@ function Preview:Create(parent, noticeText)
 			else
 				name:SetTextColor(1, 1, 1)
 			end
-			border:SetTexture(db and db.enabled ~= false and db.classicLevelBackground == "hide"
-				and "Interface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\Nameplate-Border-nolvl"
-				or "Interface\\Tooltips\\Nameplate-Border")
+			border:SetTexture(classicTexture)
 			border:Show(); level:Show()
 			local native = CLASSIC_GEOMETRY
 			do
@@ -722,7 +727,7 @@ function Preview:Create(parent, noticeText)
 				for _, key in ipairs({"health", "border", "name", "level"}) do
 					local region, data = nodes[key], native[key]
 					region:ClearAllPoints()
-					if key == "health" or key == "border" then region:SetSize(data.width, data.height) end
+					if key == "health" or key == "border" then region:SetSize(key == "health" and classicWidth or data.width, data.height) end
 					for _, p in ipairs(data.points) do region:SetPoint(p[1], nodes[p[2]], p[3], p[4], p[5]) end
 					if data.font and data.font[1] then region:SetFont(unpack(data.font)) end
 					if data.coords then region:SetTexCoord(unpack(data.coords)) end
@@ -732,7 +737,7 @@ function Preview:Create(parent, noticeText)
 		end
 
 
-        if mode == "classic" and db and db.enabled ~= false and db.classicHideLevel then
+        if db and db.classicHideLevel and SarychUI.ClassicNameplateArt:AppearanceBackend(mode, db) then
             level:Hide()
             for _, sample in pairs(samples) do sample.level:Hide() end
         end

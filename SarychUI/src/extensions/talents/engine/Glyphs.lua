@@ -424,16 +424,6 @@ do
 		end
 	end
 
-	local function makeTexture(cb, path, blend)
-		local t = cb:CreateTexture()
-		t:SetTexture(path)
-		t:SetAllPoints(cb)
-		if blend then
-			t:SetBlendMode(blend)
-		end
-		return t
-	end
-
 	function Talented_CreateGlyphFrame()
 		if _G.TalentedGlyphs then
 			return
@@ -558,19 +548,20 @@ do
 		local cb = CreateFrame("Checkbutton", nil, frame)
 		frame.checkbox = cb
 
-		cb:SetSize(20, 20)
+		cb:SetSize(16, 16)
+		SarychUI.WindowChrome:ApplyCheckbox(cb)
 
-		local label = cb:CreateFontString(nil, "BACKGROUND", "GameFontNormal")
-		label:SetJustifyH("LEFT")
-		label:SetSize(400, 20)
-		label:SetPoint("LEFT", cb, "RIGHT", 1, 1)
+		local label = cb:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		label:SetPoint("LEFT", cb, "RIGHT", 6, 0)
+		label:SetText(L["View glyphs of alternate Spec"])
 		cb.label = label
 
-		cb:SetNormalTexture(makeTexture(cb, "Interface\\Buttons\\UI-CheckBox-Up"))
-		cb:SetPushedTexture(makeTexture(cb, "Interface\\Buttons\\UI-CheckBox-Down"))
-		cb:SetDisabledTexture(makeTexture(cb, "Interface\\Buttons\\UI-CheckBox-Check-Disabled"))
-		cb:SetCheckedTexture(makeTexture(cb, "Interface\\Buttons\\UI-CheckBox-Check"))
-		cb:SetHighlightTexture(makeTexture(cb, "Interface\\Buttons\\UI-CheckBox-Highlight", "ADD"))
+		-- Keep the native check and its label on a single click target.
+		function cb:FitGlyphLabel()
+			self:SetHitRectInsets(-3, -6 - math.ceil(self.label:GetStringWidth()), -3, -3)
+		end
+		cb:FitGlyphLabel()
+		cb:SetScript("OnShow", cb.FitGlyphLabel)
 		cb:SetScript("OnClick", function(self)
 			local talentGroup = GetActiveTalentGroup()
 			if self:GetChecked() then
@@ -580,7 +571,6 @@ do
 			gframe.group = talentGroup
 			gframe:Update()
 		end)
-		cb.label:SetText(L["View glyphs of alternate Spec"])
 		cb:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 18, 82)
 		cb:SetFrameLevel(frame:GetFrameLevel() + 2)
 

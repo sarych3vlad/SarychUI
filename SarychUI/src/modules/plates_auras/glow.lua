@@ -148,15 +148,25 @@ local function GlowFrameLevel(frame, offset)
 	return (frame:GetFrameLevel() or 0) + (offset or 8)
 end
 
--- Animation frames own timing/geometry only. Nameplate pixels belong to the
--- exact same native frame and texture layer as their artwork, for all styles.
+-- Keep live effects on the artwork host for nameplate occlusion.
+-- Reserve +1 for IconBorder. Older clients only report the draw layer.
+local function BindPlateEffect(texture, host)
+	local artwork = host.auraIcon
+	local layer, sublevel = artwork:GetDrawLayer()
+	texture:SetParent(artwork:GetParent())
+	if host._plateAuraPreview then
+		texture:SetDrawLayer("OVERLAY")
+	elseif sublevel == nil then
+		texture:SetDrawLayer("ARTWORK")
+	else
+		texture:SetDrawLayer(layer or "BACKGROUND", math.min(sublevel + 2, 7))
+	end
+end
+
 local function BindGlowTexture(texture, animation, defaultLayer)
  local host = animation:GetParent()
- local artwork = host and host.auraIcon
- if artwork then
-  local layer, sublevel = artwork:GetDrawLayer()
-  texture:SetParent(artwork:GetParent())
-  texture:SetDrawLayer(layer or "BACKGROUND", math.min((sublevel or 0) + 1, 7))
+ if host and host.auraIcon then
+  BindPlateEffect(texture, host)
  else
   texture:SetParent(animation)
   texture:SetDrawLayer(defaultLayer or "ARTWORK")
@@ -172,14 +182,8 @@ local function FitBorderLayer(frame)
 end
 
 local function EnsureBorderLayer(frame)
-	-- A nameplate icon is a texture (normally BACKGROUND), not a separate
-	-- frame. Even a +1 child or an OVERLAY texture can escape its occlusion.
-	-- Keep the border in the artwork's own frame and draw layer instead.
-	local artwork = frame.auraIcon
-	if artwork then
-		local layer, sublevel = artwork:GetDrawLayer()
-		frame.border:SetParent(artwork:GetParent())
-		frame.border:SetDrawLayer(layer or "BACKGROUND", math.min((sublevel or 0) + 1, 7))
+	if frame.auraIcon then
+		BindPlateEffect(frame.border, frame)
 		return
 	end
 	if not frame._sarychBorderLayer then
@@ -857,15 +861,16 @@ end
 
 -- Proc Glow atlas and timing from WeakAuras' LibCustomGlow-1.0.
 -- Native 3.3.5 textures/OnUpdate; no external frame-pool or animation API.
+Glow.procIntroDuration = 0.7
 local procTiles = {
     start = { 0.000488281, 0.000976562, (0.411621 - 0.000488281) / 5, (0.987305 - 0.000976562) / 6 },
     loop = { 0.412598, 0.000976562, (0.575195 - 0.412598) / 5, (0.391602 - 0.000976562) / 6 },
 }
 local function UpdateProcGlow(f, elapsed)
     f.elapsed = f.elapsed + elapsed
-    local opening = f.elapsed < 0.7
+    local opening = f.elapsed < Glow.procIntroDuration
     local tile = opening and procTiles.start or procTiles.loop
-    local phase = opening and f.elapsed / 0.7 or (f.elapsed - 0.7) / f.duration
+    local phase = opening and f.elapsed / Glow.procIntroDuration or (f.elapsed - Glow.procIntroDuration) / f.duration
     local index = floor(phase * 30) % 30
     local left = tile[1] + (index % 5) * tile[3]
     local top = tile[2] + floor(index / 5) * tile[4]
@@ -898,10 +903,15 @@ function Glow.ProcGlow_Start(r, color, duration, skipOpening)
         f.opening:SetBlendMode("ADD")
         f.loop = f:CreateTexture(nil, "ARTWORK")
         f.loop:SetAllPoints(f)
-        f:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil); self.opening:Hide(); self.loop:Hide() end)
+        f:SetScript("OnHide", function(self)
+            self.hiddenAt = self.active and GetTime() or nil
+            self:SetScript("OnUpdate", nil)
+            self.opening:Hide(); self.loop:Hide()
+        end)
         f:SetScript("OnShow", function(self)
             -- A parent visibility change is not a new proc. Resume its phase.
-            UpdateProcGlow(self, 0)
+            UpdateProcGlow(self, self.hiddenAt and math.max(0, GetTime() - self.hiddenAt) or 0)
+            self.hiddenAt = nil
             self:SetScript("OnUpdate", UpdateProcGlow)
         end)
     end
@@ -914,7 +924,10 @@ function Glow.ProcGlow_Start(r, color, duration, skipOpening)
     f.opening:SetTexture(path); f.loop:SetTexture(path)
     SetTexColor(f.opening, color); SetTexColor(f.loop, color)
     f.duration = math.max(0.05, tonumber(duration) or 1)
-    if not f.active then f.elapsed = skipOpening and 0.7 or 0 end
+    if not f.active then
+        f.elapsed = skipOpening and Glow.procIntroDuration or 0
+        f.hiddenAt = r.IsVisible and not r:IsVisible() and GetTime() or nil
+    end
     f.active = true
     UpdateProcGlow(f, 0)
     f:SetScript("OnUpdate", UpdateProcGlow)
@@ -988,7 +1001,10 @@ function Glow.Start(frame, spellData, skipOpening)
 			tonumber(Field(spellData, "glowYOffset")) or 0
 		)
 	elseif glowType == "proc" then
-		Glow.ProcGlow_Start(frame, lcgColor, spellData.glowDuration, skipOpening)
+		local disabled = spellData.glowStartAnim == false
+		local proc = frame._SarychProcGlow
+		if disabled and proc and proc.active and proc.elapsed < Glow.procIntroDuration then proc.elapsed = Glow.procIntroDuration end
+		Glow.ProcGlow_Start(frame, lcgColor, spellData.glowDuration, disabled or skipOpening)
 	elseif glowType == "buttonOverlay" then
 		Glow.ButtonGlow_Start(frame, lcgColor, tonumber(Field(spellData, "glowFrequency")) or 0.25)
 	else

@@ -214,9 +214,9 @@ function DT:IsHovered(provider)
         and self.hoveredSlot.tooltipEnabled and self.hoveredSlot:IsShown()
 end
 
-function DT:ApplyTooltipLineFont(line)
-    local tooltip = self.tooltip
-    local compact = SarychUI.db.profile.modules.chat.dataBarTooltipStyle == "sarychui"
+function DT:ApplyTooltipLineFont(line, tooltip, compact)
+    tooltip = tooltip or self.tooltip
+    if compact == nil then compact = SarychUI.db.profile.modules.chat.dataBarTooltipStyle == "sarychui" end
     for _, side in ipairs({"Left", "Right"}) do
         local text = _G[tooltip:GetName() .. "Text" .. side .. line]
         if text then
@@ -227,21 +227,24 @@ function DT:ApplyTooltipLineFont(line)
     end
 end
 
-function DT:ApplyTooltipStyle()
-    if not self.tooltip then return end
-    local db = SarychUI.db.profile.modules.chat
+-- Standalone launchers can share the panel's compact skin without taking
+-- ownership of the chat tooltip or changing the user's chat preference.
+function DT:ApplyTooltipStyle(tooltip, compact)
+    tooltip = tooltip or self.tooltip
+    if not tooltip then return end
+    if compact == nil then compact = SarychUI.db.profile.modules.chat.dataBarTooltipStyle == "sarychui" end
     local theme = SarychUI.OptionsTheme
-    if db.dataBarTooltipStyle == "sarychui" and theme and theme.ApplyFlat then
-        theme:ApplyFlat(self.tooltip, theme.colors.tooltipBg, theme.colors.border)
-    else
+    if compact and theme and theme.ApplyFlat then
+        theme:ApplyFlat(tooltip, theme.colors.tooltipBg, theme.colors.border)
+    elseif tooltip == self.tooltip then
         local classic = self.tooltipClassic
-        self.tooltip:SetBackdrop(classic.backdrop)
-        self.tooltip:SetBackdropColor(unpack(classic.background))
-        self.tooltip:SetBackdropBorderColor(unpack(classic.border))
+        tooltip:SetBackdrop(classic.backdrop)
+        tooltip:SetBackdropColor(unpack(classic.background))
+        tooltip:SetBackdropBorderColor(unpack(classic.border))
     end
-    for line = 1, self.tooltip:NumLines() do self:ApplyTooltipLineFont(line) end
+    for line = 1, tooltip:NumLines() do self:ApplyTooltipLineFont(line, tooltip, compact) end
     -- Show recalculates the native tooltip bounds after changing visible fonts.
-    if self.tooltip:IsShown() then self.tooltip:Show() end
+    if tooltip:IsShown() then tooltip:Show() end
 end
 
 function DT:SetupTooltip(provider)

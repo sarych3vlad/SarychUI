@@ -103,4 +103,5 @@ end
 
 function module:RefreshNameTexts()
     for frame in pairs(frames) do self:SetNameText(frame) end
+    if self.RefreshCompactAuras then self:RefreshCompactAuras() end
 end

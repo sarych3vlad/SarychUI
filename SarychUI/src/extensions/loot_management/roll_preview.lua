@@ -137,6 +137,10 @@ local function ResolveSampleItem(item)
 	}
 end
 
+function Preview:GetSampleItem(index)
+	return ResolveSampleItem(SAMPLE_ITEMS[index])
+end
+
 local function MakeRollButton(parent, texture, count, disabled)
 	local btn = CreateFrame("Frame", nil, parent, nil, "loot_management.roll_preview:1")
 	btn:SetSize(32, 32)

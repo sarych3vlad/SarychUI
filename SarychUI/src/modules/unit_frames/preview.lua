@@ -262,6 +262,7 @@ function Preview:Create(parent, selection)
             local icon = host._icons[slot]
             if icon then
                 icon:SetSize(size, size)
+                if owner and owner.CombatTimer then owner.CombatTimer:Layout(icon, LiveOr, FRAME_SCALE, true, slot) end
                 icon:ClearAllPoints()
                 icon:SetPoint("CENTER", slot == "player" and sample or sample.portrait,
                     slot == "player" and "LEFT" or "CENTER", x * FRAME_SCALE, y * FRAME_SCALE)

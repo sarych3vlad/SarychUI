@@ -1,6 +1,33 @@
 -- Stable native artwork roles, independent of its current rendering parents.
 local Art = {}
 SarychUI.ClassicNameplateArt = Art
+local nativeBorder = [[Interface\Tooltips\Nameplate-Border]]
+local shortBorder = [[Interface\AddOns\SarychUI\media\components\modules\nameplates\Nameplate-Border-nolvl]]
+local longBorder = shortBorder .. "-long"
+
+-- Older providers can supply distance without supporting scoped borders.
+function Art:AppearanceBackend(mode, db)
+    if mode ~= "classic" or not db or db.enabled == false then return end
+    local api, compat = _G.SarychNativeStyle, SarychUI.Compatibility
+    if type(api) == "table" and api.apiVersion == 1 and api.ready == true
+        and type(api.plateShort) == "string" and type(api.plateLong) == "string"
+        and type(api.plateReset) == "string"
+        and type(api.flashShort) == "string" and type(api.flashLong) == "string"
+        and type(api.flashReset) == "string" and type(api.glowLong) == "string"
+        and type(api.glowReset) == "string" and compat and compat.IsAwesomeWotlkEnabled
+        and compat:IsAwesomeWotlkEnabled() then return api end
+end
+
+-- Both BLPs are 128 wide. Only the right edge moves, by 17 texels.
+function Art:LevelBorder(mode, db)
+    local backend = self:AppearanceBackend(mode, db)
+    if not backend or db.classicLevelBackground ~= "hide" then
+        return nativeBorder, 0, backend
+    end
+    if db.classicHideLevel then return longBorder, 17/128, backend end
+    return shortBorder, 0, backend
+end
+
 local viewMethods = {}
 function viewMethods:GetChildren() return unpack(self.children) end
 function viewMethods:GetRegions() return unpack(self.regions) end

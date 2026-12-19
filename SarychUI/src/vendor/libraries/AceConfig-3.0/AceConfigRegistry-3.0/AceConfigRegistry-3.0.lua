@@ -142,6 +142,7 @@ local basekeys = {
 	suiLiveBodyDisabled = optbool,
 	suiHideBodyWhenDisabled = optmethodbool,
 	suiFadeDisabledRow = optbool,
+	suiRowHighlight = optbool,
 	suiSeparateInlineIcons = optbool,
 	suiPartyAbilitiesPreview = optbool,
 	suiPlayerResourcesPreview = optbool,

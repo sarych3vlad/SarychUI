@@ -327,11 +327,6 @@ local function GetActionButtonBorderAlpha()
 	return 1
 end
 
-local function UsesPlayerIconCooldown()
-	local db = module.DB and module:DB()
-	return not db or db.showPlayerIconCooldown ~= false
-end
-
 local function SetIconBordersShown(frames, shown)
 	if frames.iconButton then
 		if shown then
@@ -629,8 +624,7 @@ function DF:HideCastbar(unitType)
 		frames.iconButton:Hide()
 	end
 	if frames.iconCooldown and CooldownFrame_SetTimer then
-		CooldownFrame_SetTimer(frames.iconCooldown, 0, 0, 0)
-		if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(frames.iconCooldown, 0, 0, 0, "castbar") end
+		SarychUI.CooldownSweep.Clear(frames.iconCooldown, "castbar")
 	end
 end
 
@@ -672,6 +666,7 @@ function DF:ApplyPlayerIcon()
 		frames.icon:Hide()
 		SetIconBordersShown(frames, false)
 	end
+	self:ApplyPlayerIconCooldown()
 end
 
 function DF:ApplyPlayerIconBorderAlpha()
@@ -682,21 +677,32 @@ function DF:ApplyPlayerIconBorderAlpha()
 	end
 end
 
-function DF:ApplyPlayerIconCooldown()
+function DF:ApplyPlayerIconCooldown(timerOnly)
 	local frames = self.frames.player
 	local cooldown = frames and frames.iconCooldown
 	local castbar = frames and frames.castbar
 	if not cooldown or not CooldownFrame_SetTimer then
 		return
 	end
-	if UsesPlayerIconCooldown() and castbar and (castbar.castingEx or castbar.channelingEx) then
-		local start = castbar.startTime or 0
-		local duration = (castbar.endTime or start) - start
-		CooldownFrame_SetTimer(cooldown, start, duration, 1)
-		if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(cooldown, start, duration, 1, "castbar") end
+	local db = module:DB()
+	if not db then return end
+	local enabled = db.showPlayerIconTimer ~= false and db.showPlayerIconTimer ~= 0
+	local cc = SarychUI.modules.cc
+	if cc then cc:SetTimerSuppressed(cooldown, not enabled) end
+	if not (self.active and GetCfg("player").showIcon and db.showPlayerIconCooldown ~= false and db.showPlayerIconCooldown ~= 0
+		and castbar and (castbar.castingEx or castbar.channelingEx)) then
+		if not timerOnly then SarychUI.CooldownSweep.Clear(cooldown, "castbar") end
+		return
+	end
+	local start = castbar.startTime or 0
+	local duration = (castbar.endTime or start) - start
+	if timerOnly then
+		-- Restore the current countdown without restarting the native sweep.
+		if enabled and SarychUI_NotifyCooldown then
+			SarychUI_NotifyCooldown(cooldown, start, duration, 1, "castbar")
+		end
 	else
-		CooldownFrame_SetTimer(cooldown, 0, 0, 0)
-		if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(cooldown, 0, 0, 0, "castbar") end
+		SarychUI.CooldownSweep.Set(cooldown, start, duration, 1, "castbar")
 	end
 end
 
@@ -789,16 +795,7 @@ function DF:HandleCastStart(unitType, unit, isChanneling)
 	end
 	ForceStatusBarLayer(castbar)
 	RestoreVisibility(unitType)
-	if unitType == "player" and frames.iconCooldown and CooldownFrame_SetTimer then
-		if UsesPlayerIconCooldown() then
-			CooldownFrame_SetTimer(frames.iconCooldown, start, finish - start, 1)
-			if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(frames.iconCooldown, start, finish - start, 1, "castbar") end
-		else
-			CooldownFrame_SetTimer(frames.iconCooldown, 0, 0, 0)
-			if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(frames.iconCooldown, 0, 0, 0, "castbar") end
-		if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(frames.iconCooldown, 0, 0, 0, "castbar") end
-		end
-	end
+	if unitType == "player" then self:ApplyPlayerIconCooldown() end
 
 	if frames.spark then
 		frames.spark:Show()
@@ -881,8 +878,7 @@ function DF:HandleCastStop(unitType, wasInterrupted, isChannelStop, overrideText
 		frames.iconButton:SetChecked(false)
 	end
 	if frames.iconCooldown and CooldownFrame_SetTimer then
-		CooldownFrame_SetTimer(frames.iconCooldown, 0, 0, 0)
-		if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(frames.iconCooldown, 0, 0, 0, "castbar") end
+		SarychUI.CooldownSweep.Clear(frames.iconCooldown, "castbar")
 	end
 	if not wasInterrupted and not isChannelStop and unitType ~= "player" then
 		if not (UnitIsUnit and UnitIsUnit(unitType, "player")) then
@@ -1181,6 +1177,7 @@ function DF:Enable()
 		self:RefreshCastbar("player")
 		self:RefreshCastbar("target")
 		self:RefreshCastbar("focus")
+		self:ApplyPlayerIconCooldown()
 		return
 	end
 	if module.Ticks then

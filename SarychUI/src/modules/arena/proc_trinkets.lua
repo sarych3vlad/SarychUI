@@ -42,9 +42,7 @@ end
 
 local function StopTimer(icon)
 	if not icon then return end
-	CooldownFrame_SetTimer(icon.cooldown, 0, 0, 0)
-	if SarychUI_ReleaseCooldown then SarychUI_ReleaseCooldown(icon.cooldown)
-	elseif SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(icon.cooldown, 0, 0, 0, "arena") end
+	SarychUI.CooldownSweep.Release(icon.cooldown, "arena")
 	icon.timerKey = nil
 end
 
@@ -409,10 +407,7 @@ local function RenderState(icon, state, slot, now, desaturate, procIconMode)
 		local timerDuration = phase == "active" and state.procDuration or state.duration
 		local key = phase .. ":" .. timerStart .. ":" .. timerDuration
 		if icon.timerKey ~= key then
-			CooldownFrame_SetTimer(icon.cooldown, timerStart, timerDuration, 1)
-			if SarychUI_NotifyCooldown then
-				SarychUI_NotifyCooldown(icon.cooldown, timerStart, timerDuration, 1, "arena")
-			end
+			SarychUI.CooldownSweep.Set(icon.cooldown, timerStart, timerDuration, 1, "arena")
 			icon.timerKey = key
 		end
 	else

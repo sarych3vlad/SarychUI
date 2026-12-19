@@ -9,7 +9,12 @@ local SCALE_MAX = 3
 local SCALE_DEFAULT = 1
 local FLASH = [[Interface\TargetingFrame\UI-TargetingFrame-Flash]]
 local BORDER = [[Interface\Tooltips\Nameplate-Border]]
-local BORDER_NO_LEVEL = [[Interface\AddOns\SarychUI\media\components\modules\nameplates\Nameplate-Border-nolvl]]
+local PLATE_MEDIA = [[Interface\AddOns\SarychUI\media\components\modules\nameplates\]]
+local LONG_GLOW = PLATE_MEDIA .. "Nameplate-Glow-long"
+local SHORT_FLASH = PLATE_MEDIA .. "UI-TargetingFrame-Flash-nolvl"
+local LONG_FLASH = PLATE_MEDIA .. "UI-TargetingFrame-Flash-long"
+local levelBorder, extraFraction = BORDER, 0
+local appearanceBackend
 
 local WorldFrameGetChildren = WorldFrame.GetChildren
 local InCombat = false
@@ -81,74 +86,130 @@ local function AttachAutolosText(plate, visual)
 	fs:SetParent(visual)
 end
 
--- The native Flash spans HP and level. Mirror its left margin around HP
--- while both regions still have their original anchors and scale.
-local function CaptureLevelFlash(plate, visual, health, flash)
-    if not health or not flash or not flash.GetTexture or not flash.SetWidth
-        or not IsTexturePath(flash:GetTexture(), FLASH) or flash:GetNumPoints() ~= 1 then return end
-    local point, _, _, x = flash:GetPoint(1)
-    if point ~= "TOP" and point ~= "CENTER" then return end
-    local art = SarychUI.ClassicNameplateArt
-    local flashX = art:HorizontalOffset(flash, plate)
-    local healthX = art:HorizontalOffset(health, plate)
-    local scale = SarychUI.Frameworks.RegionEffectiveScale(flash)
-    if not flashX or not healthX or not scale or scale <= 0 then return end
-    local shift = (flashX - healthX) / scale
-    local width = flash:GetWidth()
-    local healthWidth = health:GetWidth()
-    local margin = width - 2 * shift - healthWidth
-    if shift > 0 and margin >= 0 then
-        -- Fit each edge independently to the no-level artwork.
-        local leftInset = math.min(healthWidth * .02, margin * .5)
-        local rightInset = math.min(healthWidth * .03, margin * .5)
-        visual.levelFlash = {
-            texture=flash, width=width, x=x or 0,
-            fittedWidth=width - 2 * shift - leftInset - rightInset,
-            shift=shift + (rightInset - leftInset) * .5,
-        }
+-- Capture native dimensions before reparenting or scaling. The 12340 bar
+-- uses BOTTOMLEFT. Center/right anchors need compensation to keep left fixed.
+local function CaptureHealth(visual, health)
+    if not health or not health.SetWidth or health:GetNumPoints() ~= 1 then return end
+    local point, _, _, x = health:GetPoint(1)
+    local width = health:GetWidth()
+    if not point or not width or width <= 0 then return end
+    visual.levelHealth = {
+        bar=health, width=width, x=x or 0,
+        factor=point:find("LEFT",1,true) and 0 or point:find("RIGHT",1,true) and 1 or .5,
+    }
+end
+
+local function ApplyHealthWidth(visual, extra)
+    local state = visual.levelHealth
+    if not state or (extra == 0 and not state.adjusted) then return end
+    local bar = state.bar
+    local width = state.width + extra
+    if math.abs(bar:GetWidth()-width) > .001 then bar:SetWidth(width) end
+    if state.factor ~= 0 then
+        local point, relative, relativePoint, x, y = bar:GetPoint(1)
+        local offset = state.x + extra * state.factor
+        if point and math.abs((x or 0)-offset) > .001 then
+            bar:SetPoint(point, relative, relativePoint, offset, y)
+        end
+    end
+    state.adjusted = extra ~= 0
+end
+
+-- Only swap the artwork. Blizzard owns geometry, UVs and visibility.
+local function BindEffect(slot, command, reset, wanted)
+    if not slot then return end
+    local region = slot.region
+    if command then
+        local current = region:GetTexture()
+        if not slot.reset then
+            slot.original = IsTexturePath(current, wanted) and slot.fallback or current or slot.fallback
+        end
+        if slot.command ~= command or not IsTexturePath(current, wanted) then
+            region:SetTexture(command)
+        end
+        slot.command, slot.reset, slot.applied = command, reset, wanted
+    elseif slot.reset then
+        if IsTexturePath(region:GetTexture(), slot.applied) then
+            region:SetTexture(slot.reset)
+            if not IsTexturePath(slot.original, slot.fallback) then region:SetTexture(slot.original) end
+        end
+        slot.command, slot.reset, slot.original, slot.applied = nil, nil, nil, nil
     end
 end
 
-local function ApplyLevelFlash(visual, hide)
-    local state = visual.levelFlash
-    if not state or (not hide and not state.adjusted) then return end
-    local flash = state.texture
-    local point, relative, relativePoint, x, y = flash:GetPoint(1)
-    local shift = hide and state.shift or 0
-    local width = hide and state.fittedWidth or state.width
-    if math.abs(flash:GetWidth() - width) > .001 then flash:SetWidth(width) end
-    if math.abs((x or 0) - (state.x - shift)) > .001 then
-        flash:SetPoint(point, relative, relativePoint, state.x - shift, y)
+-- GetTexCoord returns four corners in 3.3.5. Keep non-degenerate native
+-- crops, including mirrored ones. Never cache an empty crop during setup.
+local function EmptyCrop(a, b, c, d, e, f, g, h)
+    if not e then return a == b or c == d end
+    return (a == c and a == e and a == g) or (b == d and b == f and b == h)
+end
+
+local function ApplyHealthBorder(visual, border)
+    local state = visual.levelBorderState
+    if not state then
+        local coords = {border:GetTexCoord()}
+        if EmptyCrop(unpack(coords)) then coords = {0, 1, 0, 1} end
+        state = {coords = coords}
+        visual.levelBorderState = state
     end
-    state.adjusted = hide
+    -- Only this health region receives a DLL binding. A cast border can use
+    -- the exact same Blizzard file. Remember the release command across mode changes.
+    local command = extraFraction > 0 and appearanceBackend.plateLong or appearanceBackend.plateShort
+    local changed = state.command ~= command or not IsTexturePath(border:GetTexture(), levelBorder)
+    if changed then
+        state.command, state.reset = command, appearanceBackend.plateReset
+        border:SetTexture(command)
+        if not IsTexturePath(border:GetTexture(), levelBorder) then
+            -- Do not spin on a rejected file. Retry on the next show or
+            -- settings change. Keep geometry consistent with the stock rim.
+            visual.borderRejected = true
+            return
+        end
+    end
+    if changed then border:SetTexCoord(unpack(state.coords)) end
+end
+
+local function CheckBorderVisibility(visual)
+    local state, border = visual.levelBorderState, visual.levelBorder
+    if not state then return end
+    if EmptyCrop(border:GetTexCoord()) then border:SetTexCoord(unpack(state.coords)) end
+
+    -- The file can survive reuse while the region remains hidden. Repair
+    -- only the health rim alongside its bar. Leave pet masks, host fades,
+    -- cast artwork and the style's vertex colour/opacity under their owners.
+    if border:IsShown() and border:GetAlpha() > 0 then return end
+    local bar = visual.healthBar
+    if PlatesVisible[visual._suiClassicRoot] ~= visual or border:GetParent() ~= visual
+        or not bar or bar:GetParent() ~= visual or not bar:IsShown()
+        or bar:GetAlpha() == 0 or visual:GetAlpha() == 0 then return end
+    if not border:IsShown() then border:Show() end
+    if border:GetAlpha() == 0 then border:SetAlpha(1) end
 end
 
 local function ApplyLevelBackground(visual)
     local border = visual and visual.levelBorder
-    if not border or visual.applyingLevelBorder then return end
-    visual.applyingLevelBorder = true
-    local hide = classicStarted and levelBackgroundHidden and GetMode() ~= "elvui"
-    ApplyLevelFlash(visual, hide)
-    if hide then
-        visual.levelBorderState = visual.levelBorderState or {coords = {border:GetTexCoord()}}
-        if not IsTexturePath(border:GetTexture(), BORDER_NO_LEVEL) then
-            -- Same approach as unit_frames:SetBorderTexture: update the actual
-            -- health-border texture and preserve its native UV coordinates.
-            border:SetTexture(BORDER_NO_LEVEL)
-            border:SetTexCoord(unpack(visual.levelBorderState.coords))
-        end
-    elseif visual.levelBorderState then
-        border:SetTexture(BORDER)
+    if not border then return end
+    local hide = classicStarted and levelBackgroundHidden and GetMode() == "classic"
+    if hide and not visual.borderRejected then ApplyHealthBorder(visual, border) end
+    hide = hide and not visual.borderRejected
+    if not hide and visual.levelBorderState then
+        border:SetTexture(visual.levelBorderState.reset)
+        if not IsTexturePath(border:GetTexture(), BORDER) then border:SetTexture(BORDER) end
         border:SetTexCoord(unpack(visual.levelBorderState.coords))
         visual.levelBorderState = nil
     end
-    visual.applyingLevelBorder = nil
+    local extra = hide and visual.BaseWidth * extraFraction or 0
+    ApplyHealthWidth(visual, extra)
+    local api = hide and appearanceBackend
+    BindEffect(visual.levelGlow, extra > 0 and api.glowLong, api and api.glowReset, LONG_GLOW)
+    BindEffect(visual.levelFlash, api and (extra > 0 and api.flashLong or api.flashShort),
+        api and api.flashReset, extra > 0 and LONG_FLASH or SHORT_FLASH)
 end
 
 local function StyleHealthBorder(visual)
     local style = SarychUI_InterfaceStyle
     if style and style.SetClassicBorder then
-        style:SetClassicBorder(visual.levelBorder, classicStarted and GetMode() == "classic")
+        style:SetClassicBorder(visual.levelBorder, classicStarted and GetMode() == "classic", "nameplate")
     end
 end
 
@@ -172,7 +233,8 @@ end
 function module:ApplyClassicDetails(plate)
     local visual = Plates[plate]
     if not visual or not classicStarted then return end
-    local db = GetMode() == "classic" and GetDB()
+    CheckBorderVisibility(visual)
+    local db = appearanceBackend and GetMode() == "classic" and GetDB()
     local hideLevel = db and db.classicHideLevel
     local hideElite = db and db.classicHideElite
     if not hideLevel and not hideElite and not visual.detailMask then return end
@@ -195,6 +257,7 @@ local function ApplyClassicPlateScale(plate)
 	if _G.sarPlatesAuras_RefreshContainerParent then
 		_G.sarPlatesAuras_RefreshContainerParent(plate)
 	end
+	visual.borderRejected = nil
 	ApplyLevelBackground(visual)
 	StyleHealthBorder(visual)
 	module:ApplyClassicDetails(plate)
@@ -217,6 +280,9 @@ local function ResetPoint(plate, region, point, relFrame, ...)
 	end
 end
 
+-- The client may finish setting visibility and UVs just after Show.
+-- Check only that batch once, without touching any texture paths.
+local pendingShow
 local function PlateOnShow(plate)
 	if not classicStarted then return end
 	local visual = Plates[plate]
@@ -228,6 +294,10 @@ local function PlateOnShow(plate)
 	visual:Show()
 	AttachAutolosText(plate, visual)
 	ApplyClassicPlateScale(plate)
+    if visual.levelBorderState then
+        pendingShow = pendingShow or {}
+        pendingShow[plate] = visual
+    end
 	for index = 1, #visual.regions do
 		local region = visual.regions[index]
 		if region and region.GetNumPoints then
@@ -239,6 +309,7 @@ local function PlateOnShow(plate)
 end
 
 local function PlateOnHide(plate)
+    if pendingShow then pendingShow[plate] = nil end
 	PlatesVisible[plate] = nil
     if module.HideLegionPlate then module:HideLegionPlate(plate) end
 	local visual = Plates[plate]
@@ -277,17 +348,18 @@ local function ReparentRegions(plate, ...)
 	for index = 1, select("#", ...) do
 		local region = select(index, ...)
 		-- Select by role, not file path: the cast border can use the same texture.
-        -- Region 2 is healthBorder; region 3 is castBorder (FrameXML/LibNameplates).
+        -- Native roles from LibNameplates: 2 is healthBorder, 3 is castBorder.
+        if (index == 1 or index == 6) and region.GetTexture and region.GetObjectType
+            and region:GetObjectType() == "Texture" then
+            if index == 1 then
+                visual.levelFlash = { region = region, fallback = FLASH }
+            else
+                visual.levelGlow = { region = region, fallback = [[Interface\Tooltips\Nameplate-Glow]] }
+            end
+        end
 		if index == 2 and region.GetTexture and region.GetObjectType
             and region:GetObjectType() == "Texture" then
 			visual.levelBorder = region
-			if hooksecurefunc then
-                hooksecurefunc(region, "SetTexture", function()
-                    if classicStarted and levelBackgroundHidden and GetMode() ~= "elvui" then
-                        ApplyLevelBackground(visual)
-                    end
-                end)
-			end
 		end
 		region:SetParent(visual)
 		visual.regions[#visual.regions + 1] = region
@@ -319,7 +391,8 @@ local function PlateAdd(plate)
 	end
 	visual:SetSize(visual.BaseWidth, visual.BaseHeight)
 
-	CaptureLevelFlash(plate, visual, art:GetChildren(), art:GetRegions())
+	visual.healthBar = art:GetChildren()
+	CaptureHealth(visual, visual.healthBar)
 	ReparentChildren(plate, art:GetChildren())
 	ReparentRegions(plate, art:GetRegions())
 	visual:EnableDrawLayer("HIGHLIGHT")
@@ -375,9 +448,10 @@ local function WorldFrameOnUpdate()
     if GetMode() == "legion" and module.UpdateLegionPlate then
         for plate, visual in pairs(PlatesVisible) do module:UpdateLegionPlate(plate, visual) end
     end
-    -- C++ updates bypass Lua hooks. Keep the selected texture on visible plates.
-    if levelBackgroundHidden then
-        for _, visual in pairs(PlatesVisible) do ApplyLevelBackground(visual) end
+    if pendingShow then
+        local batch = pendingShow
+        pendingShow = nil
+        for _, visual in pairs(batch) do CheckBorderVisibility(visual) end
     end
 end
 
@@ -432,6 +506,8 @@ end
 
 function module:StopNameplateScale()
     classicStarted = false
+    pendingShow = nil
+    appearanceBackend = nil
     levelBackgroundHidden = false
     driver:SetScript("OnUpdate", nil)
     driver:Hide()
@@ -450,7 +526,8 @@ function module:ApplyNameplateScale()
         self:StopNameplateScale()
         return
     end
-    levelBackgroundHidden = GetMode() == "classic" and db.classicLevelBackground == "hide"
+    levelBorder, extraFraction, appearanceBackend = SarychUI.ClassicNameplateArt:LevelBorder(GetMode(), db)
+    levelBackgroundHidden = levelBorder ~= BORDER
     InCombat = InCombatLockdown()
     events:RegisterEvent("PLAYER_REGEN_DISABLED")
     events:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -465,6 +542,10 @@ end
 events:SetScript("OnEvent", function(_, event)
     InCombat = event == "PLAYER_REGEN_DISABLED"
     if not InCombat then module:ApplyNameplateScale() end
+end)
+
+SarychUI.NameplateProvider:Subscribe("classic_nameplate_appearance", function()
+    if classicStarted and GetMode() == "classic" then module:ApplyNameplateScale() end
 end)
 
 function module:InitializeNameplateScale()

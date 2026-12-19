@@ -468,6 +468,12 @@ function UFL:IsFrameEffectsEnabled(frame)
     if frame and (frame == PlayerFrame or frame == TargetFrame or frame == FocusFrame or frame == PetFrame) then
         return self:AreUnitFrameEffectsEnabled()
     end
+    local index = frame and frame.unit and frame.unit:match("^arena(%d+)$")
+    if index and frame == _G["ArenaEnemyFrame" .. index] then
+        local profile = SarychUI.db and SarychUI.db.profile
+        local arena = profile and profile.modules and profile.modules.arena
+        return not arena or arena.smoothBars ~= false
+    end
     return true
 end
 

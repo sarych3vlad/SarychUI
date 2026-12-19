@@ -77,15 +77,17 @@ function module:GetCombatEventOptions()
         local function Enabled() return DB()[prefix.."Enabled"] == true end
         local function Position() return module:CombatEventPosition(DB(), lane) end
         local controls = {}
-        controls.header = {type="header", name="ui.change_frame_layout_15df02f4", order=0,
-            suiHeaderAction={type="toggle", name="ui.enable_a54eaf37", get=Enabled,
-                set=function(_,value)
-                    local x,y=Position()
-                    if DB()[prefix.."X"]==nil then DB()[prefix.."X"]=x end
-                    if DB()[prefix.."Y"]==nil then DB()[prefix.."Y"]=y end
-                    DB()[prefix.."Enabled"]=value
-                    module:CloseCombatEventDrag();Refresh()
-                end}}
+        controls.enabled = {
+            type="toggle", name="ui.enable_a54eaf37", order=0, get=Enabled,
+            set=function(_,value)
+                local x,y=Position()
+                if DB()[prefix.."X"]==nil then DB()[prefix.."X"]=x end
+                if DB()[prefix.."Y"]==nil then DB()[prefix.."Y"]=y end
+                DB()[prefix.."Enabled"]=value
+                module:CloseCombatEventDrag()
+                module:RefreshCombatEventPositions()
+            end,
+        }
         for index, axis in ipairs({"X","Y"}) do
             controls[axis]={type="range",name=axis=="X" and "ui.x_offset_0b923c73" or "ui.y_offset_f7f3fdd7",order=index,min=-1000,max=1000,step=1,
                 hidden=function()return not Enabled()end,
@@ -103,9 +105,6 @@ function module:GetCombatEventOptions()
             hidden=function()return not Enabled()end,disabled=InCombatLockdown,
             func=function()module:OpenCombatEventDrag(key,lane,label)end}
         if key=="purgeatory" then
-            controls.enabled = controls.header.suiHeaderAction
-            controls.enabled.order = 0
-            controls.header = nil
             controls.move.suiResetDefaults=function()
                 DB()[prefix.."X"],DB()[prefix.."Y"]=0,60
                 if SUI.PositionDragPanel then SUI.PositionDragPanel:SyncDraftIfOpen(prefix,0,60) end
@@ -115,9 +114,21 @@ function module:GetCombatEventOptions()
             result.args.purgeatory_general.args.position={type="group",
                 name="ui.change_frame_layout_15df02f4",inline=true,order=3,args=controls}
         else
-        result.args[key]={type="group",name=label,order=10+order,
-            hidden=function()return ClassicHidden() or not (DB()[flag]==true or (DB()[flag]==nil and key~="interrupts"))end,
-            args={position={type="group",name="",inline=true,suiTwoCol=true,order=1,args=controls}}}
+            local args = {
+                position = {
+                    type="group", name="ui.change_frame_layout_15df02f4", order=1, inline=true,
+                    suiHeaderToggleKey="enabled", suiTwoCol=true, args=controls,
+                },
+            }
+            local scaleKey = module.combatEventScaleKeys[lane]
+            if scaleKey then
+                args.textSize = self:TextScaleOptions(scaleKey, nil, nil, self.RefreshCombatEventPositions)
+            end
+            result.args[key] = {
+                type="group", name=label, order=10+order,
+                hidden=function()return ClassicHidden() or not (DB()[flag]==true or (DB()[flag]==nil and key~="interrupts"))end,
+                args=args,
+            }
         end
     end
     return result

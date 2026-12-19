@@ -4,12 +4,13 @@ local SUI = SarychUI
 local Transfer = SUI.Transfer
 local Pool, W, Theme = SUI.OptionsPool, SUI.OptionsWidgets, SUI.OptionsTheme
 local CreateFrame = Pool.CreateFrame
-local KEYS = { "macros", "bindings", "actions", "talents" }
-local LABELS = {
-    macros = "ui.transfer_profiles.macros", bindings = "ui.transfer_profiles.bindings",
-    actions = "ui.transfer_profiles.actions",
-    talents = "ui.transfer_profiles.talents",
-}
+local KEYS, LABELS = {}, {}
+for _, category in ipairs(Transfer.CATEGORIES) do
+    KEYS[#KEYS + 1] = category.key
+    LABELS[category.key] = category.label
+end
+KEYS[#KEYS + 1] = "talents"
+LABELS.talents = "ui.transfer_profiles.talents"
 local dialog
 -- Character-creation atlas: eight columns, male Alliance/Horde in rows 0/1,
 -- female variants two rows below. UnitRace uses Scourge for undead characters.
@@ -53,7 +54,7 @@ local function UpdateDialog(f)
     local any = false
     local otherClass = f.data and f.data.class ~= select(2, UnitClass("player"))
     for _, key in ipairs(KEYS) do
-        local blocked = not f.data or ((key == "actions" or key == "talents") and otherClass)
+        local blocked = not f.data or not f.data[key] or ((key == "actions" or key == "talents") and otherClass)
             or (key == "talents" and (not f.data.talents or not SUI.TalentProfiles))
         if blocked then f.selected[key] = false end
         f.checks[key]:SetDisabled(blocked or f.pending)
@@ -71,7 +72,7 @@ local function SelectSpec(f, group)
     local data, err = Transfer.ReadActionProfile(f.id, group)
     f.data, f.group = data, group
     f.targetGroup = Transfer.GetActionProfileTalentGroup()
-    local otherClass = data and data.class ~= select(2, UnitClass("player"))
+    local otherClass = data and (data.actions or data.talents) and data.class ~= select(2, UnitClass("player"))
     local hint = err or (otherClass and T("ui.transfer_profiles.other_class")) or ""
     f.hint:SetText(hint)
     local extra = 0
@@ -89,19 +90,24 @@ local function SelectSpec(f, group)
     local y = 6
     for _, key in ipairs(KEYS) do
         local check = f.checks[key]
-        check.label:SetWidth(math.max(1, f:GetWidth() - 58))
-        check.label:SetHeight(0)
-        check.label:SetWordWrap(true)
-        local height = math.max(22, math.ceil(check.label:GetStringHeight()) + 4)
-        check:SetHeight(height)
-        check:ClearAllPoints()
-        check:SetPoint("TOPLEFT", 8, -y)
-        check:SetPoint("TOPRIGHT", -8, -y)
-        y = y + height
+        if data and data[key] then
+            check:Show()
+            check.label:SetWidth(math.max(1, f:GetWidth() - 58))
+            check.label:SetHeight(0)
+            check.label:SetWordWrap(true)
+            local height = math.max(22, math.ceil(check.label:GetStringHeight()) + 4)
+            check:SetHeight(height)
+            check:ClearAllPoints()
+            check:SetPoint("TOPLEFT", 8, -y)
+            check:SetPoint("TOPRIGHT", -8, -y)
+            y = y + height
+        else
+            check:Hide()
+        end
     end
     f.categoryBox:SetHeight(y + 6)
     f:SetHeight(62 + extra + y + 6 + 42)
-    for _, key in ipairs(KEYS) do f.selected[key] = data ~= nil end
+    for _, key in ipairs(KEYS) do f.selected[key] = data and data[key] ~= nil or false end
     UpdateDialog(f)
 end
 
@@ -370,12 +376,15 @@ SUI.OptionsPreviews:Register("TransferActionProfiles", function(parent)
             local specIndex = 0
             for group = 1, 2 do
                 local spec = entry.specs[group]
+                -- A pooled row may next represent a character with both specs.
+                local icon = row:CreateTexture(nil, "ARTWORK")
                 if spec then
-                    local icon = row:CreateTexture(nil, "ARTWORK")
                     icon:SetSize(16, 16)
                     icon:SetPoint("RIGHT", apply, "LEFT", -6 - (specCount - specIndex - 1) * 20, 0)
                     icon:SetTexture(spec.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
                     specIndex = specIndex + 1
+                else
+                    icon:Hide()
                 end
             end
             row.apply, row.remove = apply, remove

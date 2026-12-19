@@ -7,8 +7,7 @@ SarychUI.UIMaps = SarychUI.UIMaps or {} -- [locale] = { [ruSource] = translated 
 SarychUI._localePack = SarychUI._localePack or {}
 
 -- Presentation only: the input binding is owned by AltMode / individual features.
--- All shared modifier hints use this token in every locale. Change the label via
--- SetModifierHintLabel when the future binding selector updates its binding.
+-- AltMode updates this label when the visibility binding or profile changes.
 SarychUI.ModifierHint = SarychUI.ModifierHint or {
     label = "Alt",
     color = "FFFFD700",
@@ -30,7 +29,8 @@ function SarychUI:SetModifierHintLabel(label)
     if self.ModifierHint.label == label then return true end
     self.ModifierHint.label = label
     self._tExactCache = nil
-    if self.RebuildLocalizedOptions then self:RebuildLocalizedOptions() end
+    -- Modifier labels resolve at display time. Changing the key leaves the
+    -- navigation, scroll position and current option instances intact.
     if self.NotifySarychUIOptionsChange then self:NotifySarychUIOptionsChange() end
     return true
 end
@@ -412,7 +412,9 @@ function SarychUI:T(text, ...)
         return cached
     end
     text = (self.TextKeys and self.TextKeys[text]) or text
-    if type(text) == "string" and string.find(text, "|c", 1, true) then
+    -- Only reverse already rendered labels. Stable templates can contain a
+    -- literal gold Alt (e.g. the independent Alt + click announcements).
+    if not stable and type(text) == "string" and string.find(text, "|c", 1, true) then
         local rendered = self:GetModifierHintText()
         local escaped = string.gsub(rendered, "(%W)", "%%%1")
         text = string.gsub(text, escaped, "{SUI_MODIFIER}")

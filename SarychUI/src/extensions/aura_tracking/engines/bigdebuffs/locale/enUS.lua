@@ -3,11 +3,9 @@
 
 local L = LibStub("AceLocale-3.0"):NewLocale("BigDebuffs", "enUS", true)
 
-L["Show custom timer text on the icons"] = true
 L["Show circle cooldown texture on the icons"] = true
 L["Show Draw Edge texture on the icons"] = true
 L["Hide Cooldown Animation on the icons"] = true
-L["Time Threshold for displaying tenths of seconds"] = true
 L["Anchor"] = true
 L["Anchor to attach the BigDebuffs frames"] = true
 L["Arena Frames"] = true
@@ -18,19 +16,13 @@ L["buffs_defensive"] = "Defensive Buffs"
 L["buffs_offensive"] = "Offensive Buffs"
 L["buffs_other"] = "Other Buffs"
 L["cc"] = "Crowd Control"
-L["Cooldown Size Modifier"] = true
-L["Custom Timer"] = true
 L["Circle Cooldown Texture"] = true
 L["Draw Edge"] = true
 L["Hide CD Animation"] = true
-L["Time Threshold"] = true
-L["Custom Timer Size"] = true
 L["Hide border"] = true
 L["Interrupt Icon"] = true
 L["Font"] = true
-L["Choose font for the custom timer"] = true
 L["Outline"] = true
-L["Choose font outline for the custom timer"] = true
 L["Thin outline"] = true
 L["Thick outline"] = true
 L["Shadow"] = true

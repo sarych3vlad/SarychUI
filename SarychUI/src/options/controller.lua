@@ -84,11 +84,11 @@ function OC:GetRootOptionsTable()
 	return reg:GetOptionsTable(ADDON_NAME, "dialog", "SarychUIOptionsCore")
 end
 
-local function SortedGroupArgs(args)
+local function SortedGroupArgs(args, includeHidden)
 	local list = {}
 	if type(args) ~= "table" then return list end
 	for k, v in pairs(args) do
-		if type(v) == "table" and v.type == "group" and not v.inline and not IsHidden(v) then
+		if type(v) == "table" and v.type == "group" and not v.inline and (includeHidden or not IsHidden(v)) then
 			tinsert(list, { key = k, order = tonumber(v.order) or 100, opt = v })
 		end
 	end
@@ -100,10 +100,10 @@ local function SortedGroupArgs(args)
 end
 
 -- Nested groups that should become content tabs (not left-nav children).
-function OC:GetTabGroups(opt)
+function OC:GetTabGroups(opt, includeHidden)
 	if not opt or type(opt.args) ~= "table" then return {} end
 	if opt.childGroups == "tree" then return {} end
-	local groups = SortedGroupArgs(opt.args)
+	local groups = SortedGroupArgs(opt.args, includeHidden)
 	if #groups < 1 then return {} end
 	if opt.childGroups == "tab" or opt.childGroups == "tabs" or #groups >= 2 then
 		for _, g in ipairs(groups) do
@@ -369,7 +369,33 @@ function OC:_RenderContent()
 		tinsert(tabPath, found.key)
 		if found.opt.suiInlineTabs then
 			OW:SetSubTabs(nil)
-			R:RenderSection(OW.contentChild, found.opt, tabPath)
+			local filter = found.opt.suiInlineTabFilter
+			local edit
+			local function RenderTabs()
+				local section = found.opt
+				if section._filterView then section = section._filterView(self, tabPath) end
+				R:RenderSection(OW.contentChild, section, tabPath, edit)
+			end
+			if filter then
+				edit = SUI.OptionsWidgets:TabFilter(OW.contentChild, SUI:T(filter.name), filter.get, function(text)
+					if self._currentId ~= id or self._currentTabKey ~= activeKey then return end
+					filter.set(nil, text)
+					self:RenderInlineBranch(tabPath, function()
+						SUI.OptionsWidgets:CloseOpenDropdown({fromClearContent=true})
+						-- Keep the focused edit box alive while rebuilding its sibling tabs.
+						edit:ClearAllPoints()
+						local pool = SUI.OptionsPool
+						pool:Own(nil, edit)
+						pool:ReleaseChildren(OW.contentChild)
+						pool:Own(OW.contentChild, edit)
+						OW.contentScroll:SetVerticalScroll(0)
+						RenderTabs()
+					end)
+				end)
+				-- Measure the complete category row even when reopening a filtered view.
+				edit._fullTabs = self:GetTabGroups(found.opt, true)
+			end
+			RenderTabs()
 			return
 		end
 		if sharedPreview and SUI[sharedPreview] and SUI[sharedPreview].SetSelectedGroup then
@@ -478,13 +504,6 @@ function OC:_RenderContent()
 						end
 						OC._currentSubTabKey = subTabKey
 						OC._subTabState[subStateKey] = subTabKey
-						-- Keep add-row type select in sync with the active type tab.
-						if found.opt and found.opt.args and found.opt.args.addSpell then
-							local add = found.opt.args.addSpell
-							if add._syncSpellType then
-								add._syncSpellType(subTabKey)
-							end
-						end
 						OC:RenderCurrentContent()
 					end) or 0
 				end

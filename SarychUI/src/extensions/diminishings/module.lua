@@ -149,7 +149,6 @@ local function MakeIcon(parent)
 	icon.cooldown = CreateFrame("Cooldown", nil, icon, "CooldownFrameTemplate")
 	icon.cooldown:SetAllPoints(icon)
 	icon.cooldown:SetFrameLevel(icon:GetFrameLevel() + 1)
-	icon.cooldown:SetAlpha(0.65)
 	icon.cooldown.__sary_arenaDR = true
 	icon.cooldown.noCooldownCount = true
 	if icon.cooldown.SetDrawEdge then icon.cooldown:SetDrawEdge(false) end
@@ -279,7 +278,7 @@ local function PreviewCategories(slot, index, now)
 	local logic = DR:GetDB()
 	if not slot.previewStates then
 		slot.previewStates = {}
-		local duration = tonumber(logic and logic.duration) or 18
+		local duration = tonumber(logic and logic.duration) or 19.5
 		for i, entry in ipairs(PREVIEW_ROWS[index] or PREVIEW_ROWS[1]) do
 			local spellID, level, remaining = entry[1], entry[2], entry[3]
 			local state = { spellID = spellID, level = level,
@@ -379,7 +378,7 @@ local function PaintSlot(slot, visible, count, growth, size, height, spacing, gl
 					icon._edgeStart = state.startedAt
 				end
 				-- The 3.3.5 cooldown draws its edge and sweep in one frame.
-				local sweepAlpha = (visual.showSweep ~= false or drawEdge) and 0.65 or 0
+				local sweepAlpha = (visual.showSweep ~= false or drawEdge) and 1 or 0
 				if icon.sweepAlpha ~= sweepAlpha then
 					icon.cooldown:SetAlpha(sweepAlpha)
 					icon.sweepAlpha = sweepAlpha
@@ -437,7 +436,8 @@ function DR:Render(index)
 	if side == "RIGHT" and module.GetAbilityAnchor then
 		anchor, anchorOffsetX, anchorOffsetY = module:GetAbilityAnchor(index, preview, "RIGHT")
 	else
-		anchor = portrait or frame
+		local target = gladius and side == "LEFT" and frame._suiTargetHealth
+		anchor = target and target.space and target or portrait or frame
 	end
 	anchor = anchor or frame
 	local abilitySettings = not gladius and module.GetEnemyAbilitySettings
@@ -559,7 +559,7 @@ local function FreeLabel(unit)
 	return names[unit] or ("Группа " .. (unit:match("^party(%d+)$") or unit))
 end
 
-local function ShowPreviewLabel(slot, unit, show)
+local function ShowPreviewLabel(slot, unit, show, growth)
 	if not show then
 		if slot.previewLabel then slot.previewLabel:Hide() end
 		return
@@ -569,8 +569,17 @@ local function ShowPreviewLabel(slot, unit, show)
 		label:SetFont("Interface\\AddOns\\SarychUI\\media\\fonts\\Homespun.ttf", 12, "")
 		label:SetTextColor(0.2, 1.0, 0.35, 0.95)
 		label:SetJustifyH("LEFT")
-		label:SetPoint("BOTTOMLEFT", slot.holder, "TOPLEFT", 0, 5)
 		slot.previewLabel = label
+	end
+	local below = growth == "UP"
+	if slot.labelBelow ~= below then
+		slot.labelBelow = below
+		slot.previewLabel:ClearAllPoints()
+		if below then
+			slot.previewLabel:SetPoint("TOPLEFT", slot.holder, "BOTTOMLEFT", 0, -5)
+		else
+			slot.previewLabel:SetPoint("BOTTOMLEFT", slot.holder, "TOPLEFT", 0, 5)
+		end
 	end
 	slot.previewLabel:SetText("DR: " .. FreeLabel(unit))
 	slot.previewLabel:Show()
@@ -661,8 +670,8 @@ function DR:StopFreeMoveKind(kind)
 	local last = kind == "party" and 4 or 0
 	for i = first, last do
 		local unit = kind == "party" and ("party" .. i) or kind
-		local pos = FreeConfig(unit)
-		if pos and pos.showDragFrame == 1 then
+		if self:IsFreeMoveActive(unit) then
+			local pos = FreeConfig(unit)
 			local frameId = FreeId(unit)
 			local panel = SarychUI.PositionDragPanel
 			if panel and panel.Toggle then panel:Toggle(frameId, false) end
@@ -677,7 +686,7 @@ end
 function DR:RenderUnit(unit)
 	local db = self:GetDB()
 	local kind = UnitKind(unit)
-	if not self.unitActive or not db or db[kind] ~= true then
+	if not self.unitActive or not db or (not self.unitPreview and db[kind] ~= true) then
 		local old = self.unitSlots[unit]
 		if old then old.holder:Hide() end
 		return
@@ -688,14 +697,19 @@ function DR:RenderUnit(unit)
 	local detached = settings.anchor == "NONE"
 	local editing = self:IsFreeMoveActive(unit)
 	local preview = self.unitPreview or editing
-	ShowPreviewLabel(slot, unit, self.unitPreview and detached and not editing)
 	if not self.unitContextAllowed and not preview then slot.holder:Hide(); return end
 	local guid = not preview and UnitGUID(unit)
-	if (not detached and (not frame or not frame:IsVisible()
-		or (preview and not UnitExists(unit)))) or (not preview and not guid) then
+	local visibleFrame = frame and frame:IsVisible()
+	if not preview and (not guid or (not detached and not visibleFrame)) then
 		slot.holder:Hide()
 		return
 	end
+	-- Hidden Blizzard frames can still provide their real anchor. Only use
+	-- a temporary screen position when there is no usable frame geometry.
+	local sample = preview and not detached and (not visibleFrame or not UnitExists(unit))
+	local fallback = sample and (not frame or not frame.GetCenter or not frame:GetCenter()) and FREE_FALLBACK[unit]
+	if fallback then frame = UIParent end
+	ShowPreviewLabel(slot, unit, self.unitPreview and (detached or sample) and not editing, settings.growth)
 	local now = GetTime()
 	local visible
 	if preview then
@@ -710,7 +724,6 @@ function DR:RenderUnit(unit)
 	end
 	local count = math.min(#visible, #slot.icons)
 	if count == 0 and not editing then slot.holder:Hide(); return end
-	local layoutCount = math.max(count, 1)
 	local defaults = FRAME_DEFAULTS[kind]
 	local size = tonumber(settings.size) or defaults.size
 	local spacing = tonumber(settings.spacing) or defaults.spacing
@@ -718,9 +731,6 @@ function DR:RenderUnit(unit)
 	local anchor = settings.anchor or defaults.anchor
 	local x = tonumber(settings.x) or defaults.x
 	local y = tonumber(settings.y) or defaults.y
-	local vertical = growth == "UP" or growth == "DOWN"
-	local width = vertical and size or layoutCount * size + (layoutCount - 1) * spacing
-	local height = vertical and layoutCount * size + (layoutCount - 1) * spacing or size
 	local parentScale = UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()
 	local frameScale = frame and frame.GetEffectiveScale and frame:GetEffectiveScale()
 	if detached and slot.holderScale ~= 1 then
@@ -732,29 +742,26 @@ function DR:RenderUnit(unit)
 		if slot.holderScale ~= scale then slot.holder:SetScale(scale); slot.holderScale = scale end
 	end
 	local free = detached and FreeConfig(unit)
-	local attachedPreview = preview and not detached
 	local layoutFrame = not detached and frame or nil
 	local layoutX, layoutY = detached and free.x or x, detached and free.y or y
+	if fallback then layoutX, layoutY = fallback[1] + x, fallback[2] + y end
 	local layout = slot.layout
-	if not layout or layout[1] ~= layoutFrame or layout[2] ~= attachedPreview
-		or layout[3] ~= anchor or layout[4] ~= growth or layout[5] ~= layoutX
-		or layout[6] ~= layoutY or layout[7] ~= size or layout[8] ~= spacing
-		or layout[9] ~= layoutCount or layout[10] ~= detached then
-		slot.holder:SetSize(width, height)
+	-- Anchor the first icon, not the changing bounds of the row. PaintSlot
+	-- grows siblings from this fixed square in both preview and live mode.
+	if not layout or layout.frame ~= layoutFrame or layout.anchor ~= anchor
+		or layout.growth ~= growth or layout.x ~= layoutX or layout.y ~= layoutY or layout.size ~= size then
 		local dragData = detached and SarychUI.DragMode and SarychUI.DragMode:GetFrameData(FreeId(unit))
 		if not (dragData and dragData.isMoving) then
+			slot.holder:SetSize(size, size)
 			layout = layout or {}
 			slot.layout = layout
-			layout[1], layout[2], layout[3], layout[4] = layoutFrame, attachedPreview, anchor, growth
-			layout[5], layout[6], layout[7], layout[8] = layoutX, layoutY, size, spacing
-			layout[9], layout[10] = layoutCount, detached
+			layout.frame, layout.anchor, layout.growth = layoutFrame, anchor, growth
+			layout.x, layout.y, layout.size = layoutX, layoutY, size
 			slot.holder:ClearAllPoints()
 			if detached then
 				slot.holder:SetPoint("CENTER", UIParent, "CENTER", free.x, free.y)
-			elseif attachedPreview then
-				slot.holder:SetPoint("BOTTOM", frame, "TOP", x, y)
 			else
-				slot.holder:SetPoint(AnchorPoint(anchor, growth), frame, anchor, x, y)
+				slot.holder:SetPoint(AnchorPoint(anchor, growth), frame, fallback and "CENTER" or anchor, layoutX, layoutY)
 			end
 		end
 	end
@@ -783,7 +790,7 @@ function DR:Refresh()
 	self.arenaActive = allowed and db and db.enabled and self:IsArenaEnabled()
 		and module:IsDRShown() or false
 	self.unitActive = (allowed or self.unitPreview or editing) and logic and logic.enabled ~= false and
-		(logic.player == true or logic.target == true or logic.focus == true or logic.party == true) or false
+		(self.unitPreview or logic.player == true or logic.target == true or logic.focus == true or logic.party == true) or false
 	self.enabled = self.arenaActive or self.unitActive
 	if not self.enabled then self.eventFrame:Hide(); self:Reset(); return end
 	if self.arenaActive then
@@ -854,7 +861,7 @@ local function RefreshActiveObservation(entry, guid, now)
 		entry.active = nil
 		entry.startedAt = entry.nativeEnd
 		local db = DR:GetDB()
-		entry.expiresAt = entry.startedAt + (tonumber(db and db.duration) or 18)
+		entry.expiresAt = entry.startedAt + (tonumber(db and db.duration) or 19.5)
 	elseif now >= entry.staleAt then
 		return true
 	else
@@ -878,7 +885,7 @@ local function ApplyAura(slot, event, spellID)
 		if not next(state.active) then
 			state.active = nil
 			state.startedAt = now
-			state.expiresAt = now + (tonumber(logic and logic.duration) or 18)
+			state.expiresAt = now + (tonumber(logic and logic.duration) or 19.5)
 		end
 	else
 		if not state then

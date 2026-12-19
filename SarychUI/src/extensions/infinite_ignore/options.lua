@@ -13,7 +13,7 @@ function module:GetOptions()
     return {
         type = "group", name = "ui.infinite_ignore.title",
         suiPurpose = "ui.infinite_ignore.purpose",
-        suiBodyDisabled = function() return not self:Configured() end,
+        suiLiveBodyDisabled = true, suiBodyDisabled = function() return not self:Configured() end,
         args = {
             enabled = {
                 type = "toggle", name = "ui.enable_a54eaf37", order = 1,
@@ -23,7 +23,6 @@ function module:GetOptions()
                 set = function(_, value)
                     SUI.db.profile.modules.infinite_ignore.enabled = value and true or false
                     self:RefreshConfig()
-                    if SUI.OptionsCore then SUI.OptionsCore:ScheduleSmartRefresh(true) end
                 end,
             },
             clear = {

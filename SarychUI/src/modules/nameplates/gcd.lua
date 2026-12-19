@@ -130,11 +130,15 @@ function GCD:CreateIcon(unit, parent, factory)
     frame.cooldown:EnableMouse(false)
     frame.cooldown.__suiTextureCooldownNoDarken = true
     -- Keep the art and radial swipe together above the original castbar icon.
-    -- GCD adds no separate backdrop or decorative border.
     frame.icon = frame.cooldown:CreateTexture(nil, "BACKGROUND")
     frame.icon:SetAllPoints()
     frame.cooldown.noCooldownCount = true
     frame.cooldown.__sary_nameplateGCD = true
+    -- Live frames are pooled exclusively for GCD. Previews use the options pool.
+    local style = SarychUI_InterfaceStyle
+    if style and style.SetPlateAuraActive then
+        style:SetPlateAuraActive(frame.cooldown, true, frame.icon)
+    end
     if unit then self.frames[unit] = frame end
     return frame
 end

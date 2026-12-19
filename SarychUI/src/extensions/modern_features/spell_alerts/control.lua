@@ -90,6 +90,34 @@ function owner:GetCheeseOptions()
 					end
 				end,
 			},
+			glowType = {
+				type = "select", order = 3.1,
+				name = function() return SarychUI.L["PA_GlowType"] end,
+				values = function()
+					local L = SarychUI.L
+					return { border = L["PA_Border"], Pixel = L["PA_Pixel"], ACShine = L["PA_AutoCast"],
+						buttonOverlay = L["PA_ButtonGlow"], proc = SarychUI:T("ui.cooldowns.proc_glow"),
+						__order = { "border", "Pixel", "ACShine", "buttonOverlay", "proc" } }
+				end,
+				get = function() return SarychUI.db.profile.addons.Cheese.glowType or "proc" end,
+				hidden = function() return not owner:IsCheeseEnabled() end,
+				set = function(_, value)
+					SarychUI.db.profile.addons.Cheese.glowType = value
+					if CheeseActionButton_RefreshAll then CheeseActionButton_RefreshAll() end
+					if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
+				end,
+			},
+			glowStartAnim = {
+				type = "toggle", name = "ui.glow.start_animation", order = 3.2,
+				hidden = function()
+					return not owner:IsCheeseEnabled() or (SarychUI.db.profile.addons.Cheese.glowType or "proc") ~= "proc"
+				end,
+				get = function() return SarychUI.db.profile.addons.Cheese.glowStartAnim ~= false end,
+				set = function(_, value)
+					SarychUI.db.profile.addons.Cheese.glowStartAnim = not not value
+					if CheeseActionButton_RefreshAll then CheeseActionButton_RefreshAll() end
+				end,
+			},
 			description = {
 				type = "description",
 				name = "Визуальные алерты активации заклинаний (Cataclysm Visual Alerts).\n\nАвтор: " .. ("Неизвестен" or "Неизвестен") .. "\nВерсия: " .. ("1.0" or "Неизвестна"),

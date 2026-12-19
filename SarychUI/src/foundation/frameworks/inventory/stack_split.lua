@@ -138,3 +138,43 @@ driver:SetScript("OnUpdate", function(_, elapsed)
         Notify("ui.bags.split_incomplete")
     end
 end)
+
+-- Keep both inventory services on the original loading path, even on a UI reload.
+-- Shared by Automation and the embedded bag toolbar. Use the merchant's
+-- ordinary right-click path, without picking items up or touching the cursor.
+local GrayItems = {}
+SUI.GrayItems = GrayItems
+
+function GrayItems.Stack(bag, slot)
+    local link = GetContainerItemLink(bag, slot)
+    if not link then return end
+    local _, _, quality, _, _, kind, _, _, _, _, price = GetItemInfo(link)
+    if quality ~= 0 or not price or price <= 0 or not kind
+        or kind == "Quest" or kind == ITEM_CLASS_QUESTITEM then return end
+    local _, count, locked = GetContainerItemInfo(bag, slot)
+    if locked or not count or count < 1 then return end
+    local quest, questID = GetContainerItemQuestInfo(bag, slot)
+    if quest or questID then return end
+    return link, price * count, count
+end
+
+function GrayItems.Sell(onSold)
+    local sold, total = 0, 0
+    for bag = 0, NUM_BAG_SLOTS do
+        for slot = 1, GetContainerNumSlots(bag) do
+            local link, value, count = GrayItems.Stack(bag, slot)
+            if link then
+                -- Callbacks may close the merchant between stacks.
+                if not MerchantFrame:IsShown() or MerchantFrame.selectedTab == 2 then
+                    if total > 0 then SUI:PrintGrayItemsSold(total) end
+                    return sold
+                end
+                UseContainerItem(bag, slot)
+                sold, total = sold + 1, total + value
+                if onSold then onSold(link, value, count) end
+            end
+        end
+    end
+    if total > 0 then SUI:PrintGrayItemsSold(total) end
+    return sold
+end

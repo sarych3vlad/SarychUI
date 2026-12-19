@@ -64,6 +64,21 @@ local function RequiresRight(key)
     return key == "bar4" and SarychUI.NativeActionBarVisibility and not module:IsNativeActionBarEnabled(3)
 end
 
+-- MainMenuBar.xml anchors the 128x128 end caps at BOTTOM, +/-544.
+-- Keep decorations out of the action-button, stacking and hover loops.
+local gryphons = {
+    {key="gryphonLeft", title="ui.action_bars.left_gryphon", region="MainMenuBarLeftEndCap", x=-544},
+    {key="gryphonRight", title="ui.action_bars.right_gryphon", region="MainMenuBarRightEndCap", x=544},
+}
+local gryphonByKey = {}
+for _, def in ipairs(gryphons) do gryphonByKey[def.key] = def end
+local function ShowGryphons()
+    return SarychUI.db.profile.modules.mainmenubar.showFreeGryphons == true
+end
+local function GryphonsEnabled()
+    return ShowGryphons() and module:IsAppearanceSectionEnabled("textures")
+end
+
 local sharedSections = {fps=true, pages=true, experience=true, reputation=true}
 function style:IsPanelEnabled(key)
     if sharedSections[key] then return module:IsAppearanceSectionEnabled(key) end
@@ -150,6 +165,13 @@ end
 function style:Config(key)
     local db = SarychUI.db.profile.modules.mainmenubar
     db.freePanels = db.freePanels or {}
+    local def = gryphonByKey[key]
+    if def then
+        if not db.freePanels[key] then
+            db.freePanels[key] = {point="BOTTOM", relativePoint="BOTTOM", x=def.x, y=0}
+        end
+        return db.freePanels[key]
+    end
     if not db.freePanels[key] then
         local page = tonumber(key:match("^bar(%d+)$"))
         local right = page == 3 or page == 4
@@ -219,7 +241,7 @@ local sharedResetKeys = {
         "experienceBarFadeTime", "experienceBarShowTime"},
     reputation = {"hideReputationBar", "showReputationBarOnAlt", "showReputationBarOnGain",
         "reputationBarFadeTime", "reputationBarShowTime"},
-    textures = {"hideExperienceOverlayTextures", "hideReputationOverlayTextures", "hideExhaustionTick"},
+    textures = {"showFreeGryphons", "hideExperienceOverlayTextures", "hideReputationOverlayTextures", "hideExhaustionTick"},
 }
 
 function style:ResetSettings(key)
@@ -914,10 +936,11 @@ function style:RegisterMover(entry)
     end
     drag:RegisterPositionEditor(entry.id, entry.holder, {
         title=PanelTitle(entry.def), getConfig=function() return self:Config(key) end,
-        getEnabled=function() return self:IsPanelEnabled(key) end,
-        setEnabled=function(value) self:SetPanelEnabled(key, value) end,
+        getEnabled=entry.def.region and GryphonsEnabled or function() return self:IsPanelEnabled(key) end,
+        setEnabled=not entry.def.region and function(value) self:SetPanelEnabled(key, value) end or nil,
         enabledLocked=function() return not self.active or RequiresRight(key) or F:VehicleLayoutBlocked() end,
         getDefaultPosition=function()
+            if entry.def.region then return entry.def.x, 0, "BOTTOM", "BOTTOM" end
             if key == "bags" or key == "micro" then return self:GetDefaultAuxiliaryPosition(entry) end
             return DefaultPosition(key)
         end,
@@ -1176,6 +1199,51 @@ function style:PositionVehicleMicroMenu()
 end
 style.runtime.options.positionVehicleMicroMenu = style.PositionVehicleMicroMenu
 
+local gryphonMovers = {}
+local function ReleaseGryphon(entry)
+    if SarychUI.PositionDragPanel then SarychUI.PositionDragPanel:UnregisterFrame(entry.id) end
+    if SarychUI.DragMode then SarychUI.DragMode:UnregisterFrame(entry.id) end
+    entry.holder:Hide()
+end
+
+function style:LayoutGryphons()
+    if not self.runtime:CanLayout() then return end
+    local visible = GryphonsEnabled()
+    for _, def in ipairs(gryphons) do
+        local region, entry = _G[def.region], gryphonMovers[def.key]
+        if region and visible then
+            -- Only move an empty frame. The native texture keeps its parent,
+            -- mirrored UVs, draw layer and interface tint.
+            if not entry then
+                local holder = CreateFrame("Frame", nil, self:GetPanelAnchor(def.key))
+                holder:EnableMouse(false)
+                entry = {def=def, holder=holder, id="FreePanel_" .. def.key}
+                gryphonMovers[def.key] = entry
+            end
+            local holder = entry.holder
+            holder:SetSize(region:GetWidth(), region:GetHeight())
+            self:ApplyPanelPosition(entry)
+            holder:Show()
+            if SarychUI.DragMode and not SarychUI.DragMode:GetFrameData(entry.id) then
+                self:RegisterMover(entry)
+            end
+            if select(2, region:GetPoint()) ~= holder then
+                region:ClearAllPoints()
+                region:SetPoint("CENTER", holder, "CENTER", 0, 0)
+            end
+            region:SetAlpha(1)
+            region:Show()
+        elseif region then
+            region:Hide()
+            if entry and entry.holder:IsShown() then
+                local group = SarychUI.DragMode and SarychUI.DragMode.editGroup
+                if group and group.members[entry.id] then SarychUI.DragMode:EndGroupEdit() end
+                entry.holder:Hide()
+            end
+        end
+    end
+end
+
 local baseLayout, baseUpdate, baseEnable, baseDisable = style.Layout, style.UpdateBars, style.Enable, style.Disable
 function style:Layout()
     if self.layingOut or not self.runtime:CanLayout() then return end
@@ -1186,6 +1254,7 @@ function style:Layout()
     self.layingOut = true
     self:SyncNativePanels()
     baseLayout(self)
+    self:LayoutGryphons()
     if self.rightHolder then self.rightHolder:EnableMouse(false); self.rightHolder:Hide() end
     for _, def in ipairs(definitions) do self:LayoutPanel(self:EnsurePanel(def)) end
     self:UpdateExtraActionGrid(true)
@@ -1359,6 +1428,12 @@ function style:ToggleMovers(key)
             ids[#ids + 1] = entry.id
         end
     end
+    if GryphonsEnabled() then
+        for _, def in ipairs(gryphons) do
+            local entry = gryphonMovers[def.key]
+            if entry and (not key or key == def.key) then ids[#ids + 1] = entry.id end
+        end
+    end
     if not key and module.CreatedPanels then
         module.CreatedPanels:Refresh()
         module.CreatedPanels:AppendMovers(ids)
@@ -1422,6 +1497,7 @@ function style:Disable()
             entry.originalAlpha = nil
         end
     end
+    for _, entry in pairs(gryphonMovers) do ReleaseGryphon(entry) end
     baseDisable(self)
 end
 
@@ -1475,7 +1551,6 @@ function module:GetFreePanelOptions(existing)
         local controls = page.args.backgroundsBox.args
         page.args.backgroundsBox.name = ""
         page.args.preview = {type="description", name="", order=0, width="full", suiPreview="ActionBarBarsPreview"}
-        page.args.gryphonsBox = nil
         page.args.backgroundsBox.args = {
             hide_experience_overlay_textures = controls.hide_experience_overlay_textures,
             hide_reputation_overlay_textures = controls.hide_reputation_overlay_textures,
@@ -1493,6 +1568,40 @@ function module:GetFreePanelOptions(existing)
         end
     end
     local function Locked() return InCombatLockdown() or module:GetBootBarStyle() ~= "free" end
+    if pages.textures then
+        local function GryphonsLocked() return Locked() or F:VehicleLayoutBlocked() end
+        local controls = {
+            show = {type="toggle", name="ui.enable_a54eaf37", order=1,
+                disabled=GryphonsLocked, get=ShowGryphons,
+                set=function(_, value)
+                    if GryphonsLocked() then return end
+                    SarychUI.db.profile.modules.mainmenubar.showFreeGryphons = value == true
+                    if style.editing then SarychUI.DragMode:EndGroupEdit() end
+                    style:LayoutGryphons()
+                    if SarychUI.OptionsCore and SarychUI.OptionsCore.ScheduleSmartRefresh then
+                        SarychUI.OptionsCore:ScheduleSmartRefresh(true)
+                    end
+                end},
+        }
+        for i, def in ipairs(gryphons) do
+            local key = def.key
+            controls[key] = {type="header", name=def.title, order=i+1,
+                hidden=function() return not ShowGryphons() end,
+                suiHeaderAction={type="execute", name="ui.arena.timer_move",
+                    disabled=GryphonsLocked, func=function() style:ToggleMovers(key) end,
+                    suiResetDefaults=function()
+                        if GryphonsLocked() then return end
+                        if style.editing then SarychUI.DragMode:EndGroupEdit() end
+                        local db = SarychUI.db.profile.modules.mainmenubar
+                        if db.freePanels then db.freePanels[key] = nil end
+                        style:LayoutGryphons()
+                    end},
+            }
+        end
+        local box = pages.textures.args.gryphonsBox
+        box.name, box.order = "ui.action_bars.show_gryphons", 30
+        box.suiHeaderToggleKey, box.args = "show", controls
+    end
     local function Reset(key)
         if Locked() then return end
         if style:ResetSettings(key) then Refresh(true) end

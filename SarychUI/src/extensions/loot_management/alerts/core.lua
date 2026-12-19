@@ -78,7 +78,6 @@ local UnitFactionGroup = UnitFactionGroup;
 local PlaySoundFile = PlaySoundFile;
 local GetSpellInfo = GetSpellInfo;
 local GetItemInfo = GetItemInfo;
-local GetUnitName = GetUnitName;
 local GetBattlefieldScore = GetBattlefieldScore;
 local GetNumBattlefieldScores = GetNumBattlefieldScores;
 local GetBattlefieldWinner = GetBattlefieldWinner;
@@ -155,11 +154,28 @@ local PROFESSION_ICON_TCOORDS = {
 };
 
 -- /* patterns */
-local P_LOOT_ITEM = LOOT_ITEM:gsub("%%s%%s", "(.+)");
-local P_LOOT_COUNT = ".*x(%d+)";
-local P_LOOT_ITEM_CREATED_SELF = LOOT_ITEM_CREATED_SELF:gsub("%%s", "(.+)"):gsub("^", "^");
-local P_LOOT_ITEM_SELF = LOOT_ITEM_SELF:gsub("%%s", "(.+)"):gsub("^", "^");
-local P_LOOT_ITEM_SELF_MULTIPLE = LOOT_ITEM_SELF_MULTIPLE:gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)"):gsub("^", "^");
+-- Check stacks first: a single %s can also consume the quantity suffix.
+local receipts = {}
+local function AddReceipt(template, source, label)
+	local parse = private.ItemMessagePattern(template)
+	if parse then receipts[#receipts+1] = { parse=parse, source=source, label=label } end
+end
+if looting then
+	AddReceipt(LOOT_ITEM_SELF_MULTIPLE, "loot", YOU_RECEIVED_LABEL)
+	AddReceipt(LOOT_ITEM_PUSHED_SELF_MULTIPLE, "push", YOU_RECEIVED_LABEL)
+	AddReceipt(ERR_QUEST_REWARD_ITEM_MULT_IS, "reward", YOU_RECEIVED_LABEL)
+	AddReceipt(LOOT_ITEM_SELF, "loot", YOU_RECEIVED_LABEL)
+	AddReceipt(LOOT_ITEM_PUSHED_SELF, "push", YOU_RECEIVED_LABEL)
+	AddReceipt(ERR_QUEST_REWARD_ITEM_S, "reward", YOU_RECEIVED_LABEL)
+	if ERR_RECEIVE_ITEM_S ~= ERR_QUEST_REWARD_ITEM_S then
+		AddReceipt(ERR_RECEIVE_ITEM_S, "reward", YOU_RECEIVED_LABEL)
+	end
+end
+if creating then
+	AddReceipt(LOOT_ITEM_CREATED_SELF_MULTIPLE, "craft", YOU_CREATED_LABEL)
+	AddReceipt(LOOT_ITEM_CREATED_SELF, "craft", YOU_CREATED_LABEL)
+end
+
 local PATTERN_LEARN = ERR_LEARN_RECIPE_S:gsub("%%s", "(.+)");
 local PATTERN_LOOT_MONEY = YOU_LOOT_MONEY:gsub("%%s", "(.*)");
 local GOLD = GOLD_AMOUNT:gsub("%%d", "(%%d+)");
@@ -228,7 +244,99 @@ function LootAlertFrameMixIn:AddAlert(name, link, quality, texture, count, ignor
 	});
 end
 
+-- Some rewards are reported both as personal loot and as a quest/UI message.
+-- Pair distinct notifications one-for-one, never suppress repeated loot lines.
+local recent, pending = {}, {}
+function LootAlertFrameMixIn:ClearReceipts()
+	tWipe(recent)
+	tWipe(pending)
+	tWipe(expectations_list)
+end
+
+local function AlreadyAnnounced(link, count, source)
+	local now = GetTime()
+	local key = link:match("|H(item:[^|]+)") or link
+	for i = #recent, 1, -1 do
+		local prior = recent[i]
+		if now - prior.time > 1 then
+			tRemove(recent, i)
+		elseif prior.key == key and prior.count == count and not prior.seen[source] then
+			prior.seen[source] = true
+			return true
+		end
+	end
+	recent[#recent+1] = {time=now, key=key, count=count, seen={[source]=true}}
+	return false
+end
+
+local function QueueItem(item, count, label, rollType, roll, fallback)
+	local name, link, quality, iLevel, _, itemType, subType, _, _, texture = GetItemInfo(item)
+	if not (name and link and quality and texture) then
+		if not fallback then return false end
+		-- The server link still has the display name even if the cache stays cold.
+		name = item:match("|h%[(.-)%]|h")
+		if not name then return end
+		link, quality = item, quality or LE_ITEM_QUALITY_COMMON
+		texture = texture or (GetItemIcon and GetItemIcon(tonumber(item:match("item:(%d+)")))) or "Interface\\Icons\\INV_Misc_QuestionMark"
+	end
+	local toast
+	local legendary	  = quality == LE_ITEM_QUALITY_LEGENDARY;
+	local average	  = quality >= LE_ITEM_QUALITY_UNCOMMON and not legendary;
+	local common	  = quality <= LE_ITEM_QUALITY_COMMON;
+	local heroic	  = (iLevel or 0) >= 271 and not legendary;
+	local pets		  = subType and (subType == PET or subType == PETS);
+	local mounts	  = subType and (subType == ITEM_TYPE_MOUNT or subType == ITEM_TYPE_MOUNTS);
+
+	if average then toast = "defaulttoast"; end
+	if common then toast = "commontoast"; end
+	if heroic then toast = "heroictoast"; end
+
+	if legendary then
+		label = LEGENDARY_ITEM_LOOT_LABEL;
+		toast = "legendarytoast";
+	end
+	if pets then
+		toast = "pettoast";
+	elseif mounts then
+		toast = "mounttoast";
+	end
+
+	if config.filter then
+		for _, ignored in ipairs(config.filter_type) do
+			if tostring(itemType) == tostring(ignored) then
+				return;
+			end
+		end
+	end
+
+	LootAlertFrameMixIn:AddAlert(name, link, quality, texture, count, ignlevel, label, toast, rollType, roll)
+end
+
+local function AnnounceItem(link, count, label, source, rollType, roll)
+	count = tonumber(count) or 1
+	if AlreadyAnnounced(link, count, source) then return end
+	count = count > 1 and count or nil
+	if QueueItem(link, count, label, rollType, roll) == false then
+		pending[#pending+1] = {link=link, count=count, label=label, rollType=rollType, roll=roll, retries=5}
+	end
+end
+
+-- Retry only uncached items on the existing toast queue tick.
+local function RetryItems()
+	local i = 1
+	while i <= #pending do
+		local item = pending[i]
+		item.retries = item.retries - 1
+		if QueueItem(item.link, item.count, item.label, item.rollType, item.roll, item.retries == 0) == false then
+			i = i + 1
+		else
+			tRemove(pending, i)
+		end
+	end
+end
+
 function LootAlertFrameMixIn:CreateAlert()
+	if #pending > 0 then RetryItems() end
 	if #self.alertQueue > 0 then
 		for i=1, LOOTALERT_NUM_BUTTONS do
 			local button = self.alertButton[i];
@@ -242,40 +350,88 @@ function LootAlertFrameMixIn:CreateAlert()
 	return nil;
 end
 
-function LootAlertFrameMixIn:AdjustAnchors()
-	local previousButton;
-	for i=1, LOOTALERT_NUM_BUTTONS do
-		local button = self.alertButton[i];
-		button:ClearAllPoints();
-		if button and button:IsShown() then
-			if button.waitAndAnimOut:GetProgress() <= 0.74 then
-				if not previousButton or previousButton == button then
-					local adjusted_x, adjusted_y = point_x, point_y
-					if IsPlayerCastbarVisible() then
-						adjusted_y = point_y + GetCastbarOffsetY()
-                        adjusted_x = point_x + GetCastbarOffsetX()
-					end
-					
-					if DungeonCompletionAlertFrame1:IsShown() then
-						button:SetPoint("BOTTOM", DungeonCompletionAlertFrame1, "TOP", adjusted_x, adjusted_y);
-					else
-						button:SetPoint("CENTER", DungeonCompletionAlertFrame1, "CENTER", adjusted_x, adjusted_y);
-					end
-				else
-					--button:SetPoint("TOP", previousButton, "BOTTOM", 0, offset_x);
-					button:SetPoint("BOTTOM", previousButton, "TOP", 0, -offset_x);
+local previewButtons = {}
 
-				end
+local function AnchorButtons(buttons, count, preview)
+	-- Reserve the artwork outside the 276x96 template (legendary, recipe, PvP).
+	local left, right, top, bottom = 25, 18, 12, 16
+	local first, previous
+	local rise = 0
+	for i = 1, count do
+		local button = buttons[i]
+		button:ClearAllPoints()
+		if button:IsShown() then
+			if button.data and button.data.toast == "recipetoast" then
+				-- The recipe glow is 400x171.
+				left, right, top, bottom = 62, 62, 38, 38
 			end
-			previousButton = button;
+			if previous then
+				button:SetClampedToScreen(false)
+				button:SetPoint("BOTTOM", previous, "TOP", 0, -offset_x)
+				rise = rise + previous:GetHeight() - offset_x
+			else
+				first = button
+			end
+			previous = button
 		end
 	end
+	if not first then return end
+
+	-- Clamp the whole stack through its bottom button, including fading rows
+	-- until OnHide. Clamping each row separately would pile them up at the top.
+	first:SetClampRectInsets(-left, right, rise + top, -bottom)
+	first:SetClampedToScreen(true)
+	local x, y = point_x, point_y
+	if preview or IsPlayerCastbarVisible() then
+		x, y = x + GetCastbarOffsetX(), y + GetCastbarOffsetY()
+	end
+	if DungeonCompletionAlertFrame1:IsShown() then
+		first:SetPoint("BOTTOM", DungeonCompletionAlertFrame1, "TOP", x, y)
+	else
+		first:SetPoint("CENTER", DungeonCompletionAlertFrame1, "CENTER", x, y)
+	end
+end
+
+function LootAlertFrameMixIn:AdjustAnchors()
+	AnchorButtons(self.alertButton, LOOTALERT_NUM_BUTTONS, false)
+	if previewButtons[1] and previewButtons[1]:IsShown() then
+		AnchorButtons(previewButtons, #previewButtons, true)
+	end
+end
+
+function LootAlertFrameMixIn:IsPreviewActive()
+	return previewButtons[1] and previewButtons[1]:IsShown() or false
+end
+
+function LootAlertFrameMixIn:SetPreview(enabled)
+	if not enabled then
+		for _, button in ipairs(previewButtons) do button:Hide() end
+		return
+	end
+	if not IsEnabled() or self:IsPreviewActive() then return end
+	for i = 1, 2 do
+		local button = previewButtons[i]
+		if not button then
+			button = CreateFrame("Button", "SarychUILootPreview"..i, UIParent, "LootAlertButtonTemplate")
+			button:EnableMouse(false)
+			button:SetScale(scale)
+			button:SetFrameStrata("FULLSCREEN")
+			previewButtons[i] = button
+		end
+		local data = SarychUI.LootRollPreview:GetSampleItem(i)
+		data.label, data.toast = YOU_RECEIVED_LABEL, "defaulttoast"
+		button.data = data
+		-- The normal entrance animation chains into automatic dismissal.
+		button:Show()
+	end
+	AnchorButtons(previewButtons, #previewButtons, true)
 end
 
 function LootAlertFrame_OnLoad(self)
 	self.updateTime = uptime;
 	
 	self:RegisterEvent("CHAT_MSG_LOOT");
+	self:RegisterEvent("UI_INFO_MESSAGE");
 	self:RegisterEvent("CHAT_MSG_SYSTEM");
 	self:RegisterEvent("CHAT_MSG_MONEY");
 	self:RegisterEvent("UPDATE_BATTLEFIELD_STATUS");
@@ -293,30 +449,13 @@ local function LootAlertFrame_HandleChatMessage(message)
 	end
 	local link, quantity, rollType, roll;
 
-	if expectations_list.disenchant_result then
-		link, quantity = message:cmatch(LOOT_ITEM_SELF_MULTIPLE);
-		if not link then
-			link = message:cmatch(LOOT_ITEM_SELF);
-		end
-		if link and expectations_list[link] then
-			rollType = LOOT_ROLL_TYPE_DISENCHANT;
-			quantity = tonumber(quantity) or 1;
-			expectations_list[link] = nil;
-			expectations_list.disenchant_result = false;
-			return link, quantity, rollType;
-		end
-	end
-
 	link = message:cmatch(LOOT_ROLL_YOU_WON)
 	if link and expectations_list[link] then
 		rollType, roll = expectations_list[link][1], expectations_list[link][2];
-		if rollType == LOOT_ROLL_TYPE_DISENCHANT then
-			expectations_list.disenchant_result = true;
-			return;
-		else
-			expectations_list[link] = nil;
-			return link, 1, rollType, roll;
-		end
+		expectations_list[link] = nil
+		-- The materials arrive separately as personal loot.
+		if rollType == LOOT_ROLL_TYPE_DISENCHANT then return end
+		return link, 1, rollType, roll
 	end
 
 	for rollType, pattern in pairs(patterns.rolled) do
@@ -330,6 +469,7 @@ local function LootAlertFrame_HandleChatMessage(message)
 	for rollType, pattern in pairs(patterns.won) do
 		local roll, link = message:cmatch(pattern);
 		if roll then
+			if rollType == LOOT_ROLL_TYPE_DISENCHANT then return end
 			return link, 1, rollType, roll;
 		end
 	end
@@ -349,68 +489,27 @@ function LootAlertFrame_OnEvent(self, event, ...)
 		return;
 	end
 	
-	if event == "CHAT_MSG_LOOT" then
-		local player, label, toast;
-		local itemName					  = arg1:match(P_LOOT_ITEM);
-		local itemLoot					  = arg1:match(P_LOOT_ITEM_SELF);
-		local itemMultiple				  = arg1:match(P_LOOT_ITEM_SELF_MULTIPLE);
-		local itemCreate				  = arg1:match(P_LOOT_ITEM_CREATED_SELF);
-		local count						  = arg1:match(P_LOOT_COUNT);
-		local itemRoll, _, rollType, roll = LootAlertFrame_HandleChatMessage(arg1);
-		
-		if not itemName and not player then
-			if itemCreate and creating then
-				itemName 	= itemCreate;
-				label 		= YOU_CREATED_LABEL;
-			elseif itemLoot or itemMultiple then
-				if not looting then return; end
-				itemName 	= itemLoot or itemMultiple;
-				label 		= YOU_RECEIVED_LABEL;
-			elseif itemRoll and rolling then
-				itemName 	= itemRoll;
-				label 		= YOU_WON_LABEL;
-			end
-			player = GetUnitName("player");
-		end
-
-		if itemName then
-			local name, link, quality, iLevel, _, itemType, subType, _, _, texture = GetItemInfo(itemName);
-			local legendary	  = quality == LE_ITEM_QUALITY_LEGENDARY;
-			local average	  = quality >= LE_ITEM_QUALITY_UNCOMMON and not legendary;
-			local common	  = quality <= LE_ITEM_QUALITY_COMMON;
-			local heroic	  = iLevel >= 271 and not legendary;
-			local pets		  = subType == PET or subType == PETS;
-			local mounts	  = subType == ITEM_TYPE_MOUNT or subType == ITEM_TYPE_MOUNTS;
-			
-			if average then toast = "defaulttoast"; end
-			if common then toast = "commontoast"; end
-			if heroic then toast = "heroictoast"; end
-			
-			if legendary then
-				label = LEGENDARY_ITEM_LOOT_LABEL;
-				toast = "legendarytoast";
-			end
-			if pets then
-				toast = "pettoast";
-			elseif mounts then
-				toast = "mounttoast";
-			end
-			
-			if config.filter then
-				for _, ignored in ipairs(config.filter_type) do
-					if tostring(itemType) == tostring(ignored) then
-						return;
-					end
-				end
-			end
-			-- print(itemType)
-			
+	local arg1 = ...
+	if event == "CHAT_MSG_LOOT" or event == "CHAT_MSG_SYSTEM" or event == "UI_INFO_MESSAGE" then
+		if type(arg1) ~= "string" then return end
+		for _, receipt in ipairs(receipts) do
+			local link, count = receipt.parse(arg1)
 			if link then
-				LootAlertFrameMixIn:AddAlert(name, link, quality, texture, count, ignlevel, label, toast, rollType, roll);
+				-- Some quest messages contain the item name instead of a hyperlink.
+				if not link:find("|Hitem:", 1, true) then
+					link = select(2, GetItemInfo(link))
+				end
+				if link then AnnounceItem(link, count, receipt.label, event .. receipt.source) end
+				return
 			end
 		end
+		if event == "CHAT_MSG_LOOT" and rolling and arg1:find("|Hitem:", 1, true) then
+			local link, count, rollType, roll = LootAlertFrame_HandleChatMessage(arg1)
+			if link then AnnounceItem(link, count, YOU_WON_LABEL, "won", rollType, roll) end
+		end
+		if event ~= "CHAT_MSG_SYSTEM" then return end
 	end
-	
+
 	-- [[ MoneyWonAlertFrameTemplate ]] --
 	if event == "CHAT_MSG_MONEY" and currency_loot then
 		local currency = arg1:match(PATTERN_LOOT_MONEY);
@@ -522,6 +621,8 @@ function LootAlertFrame_OnUpdate(self, elapsed)
 end
 
 function LootAlertButtonTemplate_OnLoad(self)
+	-- Only numbered XML slots belong to the live receipt queue.
+	if self:GetID() == 0 then return end
 	self:RegisterForClicks("LeftButtonUp", "RightButtonUp");
 	tInsert(LootAlertFrameMixIn.alertButton, self);
 end
@@ -632,7 +733,7 @@ function LootAlertButtonTemplate_OnShow(self)
 			self.IconBorder:SetTexCoord(unpack(LOOT_BORDER_BY_QUALITY[data.quality]));
 		end
 		
-		if config.sound then
+		if config.sound and self:GetID() ~= 0 then
 			if legendaryToast then
 				PlaySoundFile(SOUNDKIT.UI_LEGENDARY_LOOT_TOAST);
 			elseif commonToast then
@@ -683,7 +784,7 @@ function LootAlertButtonTemplate_OnHide(self)
 	end
 
 	tWipe(self.data);
-	LootAlertFrameMixIn:AdjustAnchors();
+	if self:GetID() ~= 0 then LootAlertFrameMixIn:AdjustAnchors() end
 end
 
 function LootAlertButtonTemplate_OnClick(self, button)

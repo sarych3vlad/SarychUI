@@ -126,3 +126,17 @@ function Chrome:ApplyCloseButton(button)
         end
     end
 end
+
+-- For focused edit boxes without a permanent OnUpdate. Leave the click with its target.
+function Chrome:WatchOutsideClick(edit, surface, keepFocus)
+    if not IsMouseButtonDown or not MouseIsOver then return end
+    local held = IsMouseButtonDown()
+    edit:SetScript("OnUpdate", function(self)
+        local down = IsMouseButtonDown()
+        local pressed = down and not held
+        held = down
+        if pressed and not MouseIsOver(surface or self) and not (keepFocus and keepFocus()) then
+            self:ClearFocus()
+        end
+    end)
+end

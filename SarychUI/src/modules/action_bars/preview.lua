@@ -19,10 +19,11 @@ end
 
 local function LayoutPreviewIcon(icon, button)
 	local style = SarychUI_InterfaceStyle
-	if style and style.StylePreviewBackground then style:StylePreviewBackground(button) end
-	if style and style.enabled and style:GetCropIcons() then
-		SarychUI.Frameworks.ApplyButtonIconCrop(icon, button)
+	if style and style.enabled then
+		style:FitMatte(button, icon, style:GetButtonBorderAlpha())
+		SarychUI.Frameworks.ApplyButtonIconCrop(icon, button, style:ButtonCrop(button))
 	else
+		if style then style:HideMatte(button) end
 		icon:ClearAllPoints()
 		icon:SetSize(36, 36)
 		icon:SetPoint("CENTER", button, "CENTER", 0, 0)
@@ -177,7 +178,7 @@ function Preview:Create(parent)
 				local black = style:GetTextureMode() == "black"
 				btn._slot:SetTexture(black and style.normalTexture or "Interface\\Buttons\\UI-Quickslot2")
 				btn._slot:SetSize(black and 44 or 64, black and 44 or 64)
-				btn._slot:SetVertexColor(style:GetBorderColor())
+				btn._slot:SetVertexColor(style:GetButtonBorderColor())
 				btn._slot:SetAlpha(style:GetButtonBorderAlpha())
 				LayoutPreviewIcon(btn._icon, btn)
 			else
@@ -348,7 +349,7 @@ function ColorPreview:Create(parent)
 				local black = style:GetTextureMode() == "black"
 				btn._slot:SetTexture(black and style.normalTexture or "Interface\\Buttons\\UI-Quickslot2")
 				btn._slot:SetSize(black and 44 or 64, black and 44 or 64)
-				btn._slot:SetVertexColor(style:GetBorderColor())
+				btn._slot:SetVertexColor(style:GetButtonBorderColor())
 				btn._slot:SetAlpha(style:GetButtonBorderAlpha())
 				LayoutPreviewIcon(btn._icon, btn)
 			else
@@ -1456,7 +1457,7 @@ function TransparencyPreview:Create(parent)
 			if style and style.enabled then
 				local r, g, b, a = style.GetColor()
 				if newTextures then
-					rim:SetVertexColor(style:GetBorderColor())
+					rim:SetVertexColor(style:GetButtonBorderColor())
 				else
 					rim:SetVertexColor(r, g, b, a)
 				end
@@ -1508,11 +1509,15 @@ function TransparencyPreview:Create(parent)
 		for _, btn in ipairs(bagButtons) do
 			btn:SetAlpha(bagA)
 			if btn._icon then
-				btn._iconCrop = SarychUI.Frameworks.SetIconCrop(btn._icon, btn._iconCrop,
-					style and style.enabled and style:GetCropIcons(), btn)
+				if style and style.enabled then
+					style:FitMatte(btn, btn._icon, style:GetButtonBorderAlpha())
+					btn._iconCrop = SarychUI.Frameworks.SetIconCrop(btn._icon, btn._iconCrop, true, btn, style:ButtonCrop(btn))
+				else
+					if style then style:HideMatte(btn) end
+					btn._iconCrop = SarychUI.Frameworks.SetIconCrop(nil, btn._iconCrop, false)
+				end
 			end
 			if btn._rim then
-				if style and style.StylePreviewBackground then style:StylePreviewBackground(btn) end
 				SetRim(btn._rim, bagSize + 14, true)
 			end
 		end

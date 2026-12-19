@@ -19,6 +19,10 @@ local MISS_KINDS = { MISS = "miss", RESIST = "resist", ABSORB = "absorb", IMMUNE
 local FAILURE_KINDS = { failed = true, miss = true, resist = true, absorb = true, immune = true, reflect = true }
 local dispelIndex
 local lanes = {}
+module.combatEventScaleKeys = {
+    plus = "eventOffensiveScale", dispel = "eventOffensiveScale",
+    defensive = "eventDefensiveScale", minus = "eventIncomingScale",
+}
 local function DB() return SUI.db and SUI.db.profile.modules.floating_text end
 local function Has(flags, mask) return band(tonumber(flags) or 0, mask) ~= 0 end
 local function On(db, key) return db[key] ~= false end
@@ -83,7 +87,9 @@ function module:ClassifyCombatEvent(db, event, source, sourceFlags, dest, destFl
     if dest == UnitGUID("player") and On(db, "combatEventsIncoming") then
         if harmful then return "minus", "removed" end
         if event == "SPELL_DISPEL" and auraType == "DEBUFF" and Has(sourceFlags, FRIENDLY) then
-            return "defensive", "dispelled"
+            -- A friendly cleanse on the player uses the positive position
+            -- but belongs to the incoming filter and size control.
+            return "defensive", "dispelled", true
         end
     end
 end
@@ -121,14 +127,22 @@ function module:CombatEventPosition(db, lane)
     return x,y
 end
 
-function module:ShowCombatEvent(lane, kind, spell, spellID)
+local function ConfigureLane(db, lane, frame)
+    local x, y = module:CombatEventPosition(db, lane)
+    local keys = module.combatEventScaleKeys
+    local incoming = lane == "defensive" and Text:Scale(db, keys.minus) or nil
+    Text:Configure(frame, x, y, Text:Scale(db, keys[lane]), incoming)
+end
+
+function module:ShowCombatEvent(lane, kind, spell, spellID, friendlyCleanse)
     local db = DB()
     if not db or not db.enabled or not db.combatEventsEnabled then return end
     local frame = lanes[lane]
     if not frame then frame = Text:CreateLane(UIParent); lanes[lane] = frame end
-    Text:Configure(frame, self:CombatEventPosition(db, lane))
+    ConfigureLane(db, lane, frame)
     local message, icon, prefix = self:CombatEventContent(kind, spell, spellID)
-    Text:Add(frame, message, icon, prefix, self:CombatEventColor(kind))
+    local r, g, b = self:CombatEventColor(kind)
+    Text:Add(frame, message, icon, prefix, r, g, b, friendlyCleanse)
 end
 
 function module:CombatEvent(...)
@@ -152,7 +166,7 @@ function module:CombatEvent(...)
         return
     end
     if not db.combatEventsEnabled then return end
-    local lane, kind = self:ClassifyCombatEvent(db, event, source, sourceFlags, dest, destFlags, auraType, spell, extraSpell)
+    local lane, kind, friendlyCleanse = self:ClassifyCombatEvent(db, event, source, sourceFlags, dest, destFlags, auraType, spell, extraSpell)
     if not lane then return end
     if event == "SPELL_MISSED" then
         local ability = spellName or (spell and GetSpellInfo(spell))
@@ -161,7 +175,7 @@ function module:CombatEvent(...)
     end
     local affected = extraName or (extraSpell and GetSpellInfo(extraSpell)) or spellName
     if not affected or affected == "" then return end
-    self:ShowCombatEvent(lane, kind, affected, extraSpell)
+    self:ShowCombatEvent(lane, kind, affected, extraSpell, friendlyCleanse)
 end
 
 function module:FormatInterruptMessage(spell, spellID, target)
@@ -175,7 +189,7 @@ local function HandleCombat(...) module:CombatEvent(...) end
 function module:RefreshCombatEventPositions()
     if self.PurgeatoryStyle then self.PurgeatoryStyle:RefreshPosition() end
     local db = DB(); if not db then return end
-    for lane, frame in pairs(lanes) do Text:Configure(frame, self:CombatEventPosition(db, lane)) end
+    for lane, frame in pairs(lanes) do ConfigureLane(db, lane, frame) end
     if self.eventInterruptFrame and db.eventPosition_interruptsEnabled then
         local x,y=self:CombatEventPosition(db,"interrupts")
         self.eventInterruptFrame:ClearAllPoints()

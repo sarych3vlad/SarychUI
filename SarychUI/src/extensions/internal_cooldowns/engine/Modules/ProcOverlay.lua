@@ -140,10 +140,7 @@ function mod:CreateProcOverlay(itemID, spellID, start, duration)
     if updateFrame then updateFrame:Show(); end
 
     -- Устанавливаем кулдаун в стиле edge как у бафов
-    CooldownFrame_SetTimer(cooldownFrame, currentTime, duration, 1);
-    if SarychUI_NotifyCooldown then
-        SarychUI_NotifyCooldown(cooldownFrame, currentTime, duration, 1, "internalCooldowns");
-    end
+    SarychUI.CooldownSweep.Set(cooldownFrame, currentTime, duration, 1, "internalCooldowns")
     
     -- Позиционируем оверлей
     self:PositionProcOverlay(itemID);

@@ -195,8 +195,8 @@ function module:RefreshNameplateLayers()
 end
 
 function module:GetNameplateLayersOptions()
-    return {type="group",name="Unit Frame Layers",order=9,suiTitleAccent=true,args={
-        enabled={type="toggle",name="ui.enable_a54eaf37",order=0,
+    return {type="group",name="ui.ufl.name",order=9,suiTitleAccent=true,args={
+        enabled={type="toggle",name="ui.enable_a54eaf37",suiTooltip=function() return "ui.ufl.desc" end,order=0,
             disabled=function() return SUI:GetModuleProfile("health_indicators").enabled==false end,
             get=function() return module:GetNameplateLayersConfig().enabled end,
             set=function(_,value)

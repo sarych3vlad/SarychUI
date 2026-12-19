@@ -41,13 +41,14 @@ local function SetDisplayCooldown(cooldown, startTime, duration)
 	if cooldown.locStartTime == startTime and cooldown.locDuration == duration then
 		-- The entrance animation temporarily hides a configured sweep. Once its
 		-- caller permits it, restore native visibility without restarting time.
-		if startTime > 0 and duration > 0 then
-			if not cooldown:IsShown() then cooldown:Show(); end
-		elseif cooldown:IsShown() then cooldown:Hide(); end
-		return;
+		SarychUI.CooldownSweep.Restore(cooldown, startTime > 0 and duration > 0)
+		return
 	end
-	CooldownFrame_SetTimer(cooldown, startTime, duration, 1);
-	if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(cooldown, startTime, duration, 1, "auraTracking"); end
+	if cooldown.locTextOwner then
+		CooldownFrame_SetTimer(cooldown, startTime, duration, 1)
+	else
+		SarychUI.CooldownSweep.Set(cooldown, startTime, duration, 1, "auraTracking")
+	end
 	cooldown.locStartTime, cooldown.locDuration = startTime, duration;
 end
 
@@ -155,17 +156,8 @@ local function GetNameFontSize()
 	return ClampFontSize(db and db.nameFontSize, DEFAULT_NAME_FONT_SIZE);
 end
 
-local function GetTimerFontSize()
-	local db = GetOptionsDB();
-	return ClampFontSize(db and db.timerFontSize, DEFAULT_TIMER_FONT_SIZE);
-end
-
 function LossOfControlFrame_GetNameFontSize()
 	return GetNameFontSize();
-end
-
-function LossOfControlFrame_GetTimerFontSize()
-	return GetTimerFontSize();
 end
 
 local function CaptureTextStyle(fs)
@@ -234,19 +226,21 @@ local function SetFontExact(fs, path, size, flags)
 	return true;
 end
 
-local function ApplyTextSizes()
+local function ApplyTextSizes(size)
 	local self = LossOfControlFrame;
 	if not self or not self.AbilityName or not nameFontPath then return; end
 	local nameSize = GetNameFontSize();
-	local timerSize = GetTimerFontSize();
+	local cc = SarychUI.modules and SarychUI.modules.cc;
+	local path, timerSize, flags = timerFontPath, DEFAULT_TIMER_FONT_SIZE, timerFontFlags;
+	if cc and cc.GetTimerFont then path, timerSize, flags = cc:GetTimerFont(size); end
 	self.locNameFontSize = nameSize;
 	self.locTimerFontSize = timerSize;
 	local changed = SetFontExact(self.AbilityName, nameFontPath, nameSize, nameFontFlags);
 
 	local timeLeft = self.TimeLeft;
 	if not timeLeft or not timerFontPath then return; end
-	changed = SetFontExact(timeLeft.NumberText, timerFontPath, timerSize, timerFontFlags) or changed;
-	changed = SetFontExact(timeLeft.SecondsText, timerFontPath, timerSize, timerFontFlags) or changed;
+	changed = SetFontExact(timeLeft.NumberText, path, timerSize, flags) or changed;
+	changed = SetFontExact(timeLeft.SecondsText, path, timerSize, flags) or changed;
 	if not changed and self.locTextSizesApplied then return; end
 	self.AbilityName:SetHeight(math.max(nameSize, 20));
 	timeLeft.NumberText:SetHeight(math.max(timerSize, 20));
@@ -263,6 +257,7 @@ local function ApplyTextSizes()
 	timeLeft.secondsWidth = timeLeft.SecondsText:GetStringWidth();
 	timeLeft.baseNumberWidth = timeLeft.NumberText:GetStringWidth() + LOSS_OF_CONTROL_TIME_OFFSET;
 	self.locTextSizesApplied = true;
+	return true;
 end
 
 local function LayoutSingleTexts(self)
@@ -421,6 +416,7 @@ local function GetMultiIcon(index)
 	holder.Cooldown = CreateFrame("Cooldown", nil, holder, "SUI_LossOfControlMultiCooldownTemplate");
 	holder.Cooldown:SetAllPoints();
 	holder.Cooldown.noCooldownCount = true;
+	holder.Cooldown.__sary_controlAura = true;
 	if holder.Cooldown.SetReverse then holder.Cooldown:SetReverse(true); end
 
 	-- Same 1.33 -> 1.0 pop used by the main LossOfControl icon.
@@ -597,6 +593,9 @@ local function AddTestEffects(target, filterCategories)
 end
 
 function LossOfControlFrame_OnLoad(self)
+	-- The single alert already owns a timer label beside its icon.
+	self.Cooldown.noCooldownCount = true;
+	self.Cooldown.locTextOwner = true;
 
 	self:RegisterEvent("VARIABLES_LOADED");
 
@@ -972,44 +971,35 @@ function LossOfControlFrame_OnAnimationFinished(self)
 	end
 end
 
+local timerAppearance = {context="auraTracking"};
 function LossOfControlSetTimeLeft(self, timeRemaining)
-	if timeRemaining then
-		local extension = SarychUI.extensions and SarychUI.extensions.aura_tracking;
-		if extension and extension.GetTimerColor then
-			CaptureTextStyle(self.NumberText);
-			CaptureTextStyle(self.SecondsText);
-			self.NumberText:SetTextColor(unpack(extension:GetTimerColor(timeRemaining, self.NumberText.locColor)));
-			self.SecondsText:SetTextColor(unpack(extension:GetTimerColor(timeRemaining, self.SecondsText.locColor)));
-		end
-		local compact = SarychUI.CooldownText and SarychUI.CooldownText.CompactMinutes(timeRemaining);
-		if compact then
-			self.NumberText:SetText(" "..compact.." ");
-			self.SecondsText:Hide();
-			self._ccCompactMinutes = true;
-		elseif (timeRemaining >= 10) then
-			self.NumberText:SetFormattedText(" %d ", timeRemaining);
-		elseif (timeRemaining < 9.95) then
-			self.NumberText:SetFormattedText(" %.1F ", timeRemaining);
-		end
-		if not compact and self._ccCompactMinutes then
-			self._ccCompactMinutes = nil;
-			self.SecondsText:Show();
-		end
-		if (timeRemaining > 0) then
-			self:Show();
-		else
-			self:Hide();
-		end
-		
-		self.timeRemaining = timeRemaining;
-		self.numberWidth = self.NumberText:GetStringWidth() + LOSS_OF_CONTROL_TIME_OFFSET;
-		local secondsWidth = compact and 0 or self.SecondsText:GetStringWidth();
-		self.secondsWidth = secondsWidth;
-		self:SetWidth(math.max(1, self.numberWidth + secondsWidth));
-	else
-		self:Hide();
-		self.numberWidth = 0;
+	local cc = SarychUI.modules and SarychUI.modules.cc;
+	local shown, color, size;
+	if cc and cc.UpdateNativeTimerText then
+		shown, color, size = cc:UpdateNativeTimerText(self.NumberText, timeRemaining, timerAppearance);
 	end
+	self.timeRemaining = timeRemaining;
+	if not shown then
+		self:Hide();
+		self.numberWidth, self.secondsWidth = 0, 0;
+		return;
+	end
+	-- XML can restore inherited fonts on Show. Reapply the shared font before measuring.
+	if ApplyTextSizes(size) then
+		LayoutSingleTexts(LossOfControlFrame);
+		self.NumberText:SetTextColor(unpack(color));
+	end
+	local seconds = timeRemaining < 60;
+	if seconds then
+		self.SecondsText:SetTextColor(unpack(color));
+		self.SecondsText:Show();
+	else
+		self.SecondsText:Hide();
+	end
+	self.numberWidth = self.NumberText:GetStringWidth() + LOSS_OF_CONTROL_TIME_OFFSET;
+	self.secondsWidth = seconds and self.SecondsText:GetStringWidth() or 0;
+	self:SetWidth(math.max(1, self.numberWidth + self.secondsWidth));
+	self:Show();
 end
 
 local function LossOfControlFrame_Unlock(self)

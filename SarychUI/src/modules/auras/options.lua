@@ -14,6 +14,11 @@ local function DB()
 	return profile and profile.modules and profile.modules[moduleName]
 end
 
+local function RulesDisabled()
+    if not (module.UsesNativeAuraRenderer and module:UsesNativeAuraRenderer()) then return false end
+    return not (module.CanUseNativeConsolidation and module:CanUseNativeConsolidation())
+end
+
 local function isEnabled()
 	local db = DB()
 	return db and db.enabled
@@ -54,6 +59,7 @@ function module:SetConsolidationException(value, enabled, listKey)
     end
     self._playerAuraBlacklistIndexes = nil
     self._consolidationExceptionIndex = nil
+    if listKey == "consolidationExceptions" and self.SyncNativeConsolidation then self:SyncNativeConsolidation(true) end
     if listKey == "groupBuffBlacklist" or listKey == "groupDebuffBlacklist" or listKey == "groupDispelExceptions" then
         SarychUI.modules.group_frames:ApplyAuraBlacklist()
         SarychUI.modules.group_frames:AutoSaveActivePreset()
@@ -660,7 +666,7 @@ function module:GetOptions()
                             exceptions = {
                                 type = "execute", name = SarychUI:T("ui.options_ea65534c79"), order = 3,
                                 desc = SarychUI:T("ui.auras.exceptions_desc"),
-                                disabled = function() return module.UsesNativeAuraRenderer and module:UsesNativeAuraRenderer() end,
+                                disabled = RulesDisabled,
                                 hidden = function()
                                     local db = DB()
                                     return GetCVar("consolidateBuffs") ~= "1" or not (db and db.consolidateForeignBuffs)
@@ -671,7 +677,7 @@ function module:GetOptions()
                                 type = "toggle", name = SarychUI:T("ui.auras.foreign_only"), order = 2,
                                 width = "full", suiFullRow = true,
                                 desc = SarychUI:T("ui.auras.foreign_only_desc"),
-                                disabled = function() return module.UsesNativeAuraRenderer and module:UsesNativeAuraRenderer() end,
+                                disabled = RulesDisabled,
                                 hidden = function() return GetCVar("consolidateBuffs") ~= "1" end,
                                 get = function() local db = DB(); return db and db.consolidateForeignBuffs == true end,
                                 set = function(_, value)
@@ -1103,11 +1109,10 @@ function module:GetOptions()
 				if preview and preview.ClearLiveValue then preview:ClearLiveValue() end
 				NotifyAurasPreview()
 				RefreshConfig()
-				if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
 			end
 			tab.args[key] = {
 				type = "group", name = title, order = order + 1,
-				suiBodyDisabled = function() return not enabled.get() end,
+				suiLiveBodyDisabled = true, suiBodyDisabled = function() return not enabled.get() end,
 				args = { enabled = enabled, settings = next(settings.args) and settings or nil },
 			}
 		end
@@ -1122,5 +1127,12 @@ function module:GetOptions()
 		{"poisonIconsBox", "showPoisonIcons"}, {"playerAuraBlacklist", "enabled"},
 		{"consolidation", "enabled"},
 	})
+    local pane = character.args.consolidation
+    local toggle = pane.args.settings.args.foreignOnly
+    toggle.suiRowHighlight, toggle.suiFadeDisabledRow = true, true
+    -- The fallback still works without the DLL. Name the Blizzard variant
+    -- explicitly so the mode link is also useful before switching it on.
+    pane.suiClientModeNote = true
+    pane.suiClientModeFeature = toggle.name .. " (" .. SarychUI:T("ui.action_bars.blizzard_interface") .. ")"
 	return options
 end

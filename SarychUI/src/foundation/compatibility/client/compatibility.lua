@@ -111,21 +111,30 @@ function Compat:NotifyDllStatusUi()
 	options:Refresh()
 end
 
+-- Only System > Debug renders the range line. Provider changes can still
+-- affect controls elsewhere and keep their own NotifyDllStatusUi path.
+local function RangeStatusChanged(self)
+	self:InvalidateDllStatusCache()
+	local options = SarychUI.OptionsCore
+	if options and options._open and options._currentId == "sui:system"
+		and options._currentTabKey == "debug" and self:GetDllRegistry() == DLL_REGISTRY then
+		self:NotifyDllStatusUi()
+	end
+end
+
 function Compat:ConfirmNameplateRangeSession()
 	if self._nameplateRangeConfirmed then return end
 	self._nameplateRangeConfirmed = true
 	self._nameplateRangeNotDetected = false
 	self:StopNameplateRangePoll()
-	self:InvalidateDllStatusCache()
-	self:NotifyDllStatusUi()
+	RangeStatusChanged(self)
 end
 
 function Compat:MarkNameplateRangeNotDetected()
 	if self._nameplateRangeConfirmed or self._nameplateRangeNotDetected then return end
 	self._nameplateRangeNotDetected = true
 	self:StopNameplateRangePoll()
-	self:InvalidateDllStatusCache()
-	self:NotifyDllStatusUi()
+	RangeStatusChanged(self)
 end
 
 function Compat:IsNameplateRangeConfirmed()
@@ -224,8 +233,8 @@ function Compat:PollNameplateRange()
 	else
 		self._nameplateVisibleMisses = 0
 	end
-	self:InvalidateDllStatusCache()
-	self:NotifyDllStatusUi()
+	-- Still waiting. A poll is not a status change: forcing SmartRefresh
+	-- here tears down the active options page every two seconds.
 end
 
 function Compat:StopNameplateRangePoll()

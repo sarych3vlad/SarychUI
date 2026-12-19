@@ -22,12 +22,10 @@ local function ClearRow(view)
     view.flashClock, view.flashAlpha = nil, nil
     for _, cell in ipairs(view.cells) do Clear(cell) end
 end
-local TIMER_STYLE = {fontSizeMultiplier=1}
 local function Timer(cell, now)
     local cc = SarychUI.modules.cc
     if module:Flag("plate", "personalAuraText", true) and cc and cc.UpdateTimerText then
-        TIMER_STYLE.fontSizeMultiplier=math.max(.5,math.min(3,module:Num("plate","personalAuraTextScale",1.6)))
-        cc:UpdateTimerText(cell.timer, cell.finish-now, cell.duration, cell, false,TIMER_STYLE)
+        cc:UpdateTimerText(cell.timer, cell.finish-now, cell.duration, cell, false, nil, cell.artwork:GetWidth())
     else cell.timer:Hide() end
 end
 local function UpdateFlashClock(view,elapsed)
@@ -82,9 +80,6 @@ local function Cell(view, index)
     -- cover the black cell surround, and text stays above the radial overlay.
     local artwork = create("Frame",nil,cell,nil,"player_resources.aura.art")
     cell.artwork = artwork
-    -- Two atlas layers give the elapsed sector about 70% darkness, while
-    -- leaving the uncovered icon and the bright sweep edge intact.
-    artwork.__suiTextureCooldownDarkenAlpha = .8
     artwork:SetSize(18,12); artwork:SetPoint("CENTER",cell,"CENTER",0,0)
     cell.icon = artwork:CreateTexture(nil,"ARTWORK")
     cell.icon:SetAllPoints(); cell.icon:SetTexCoord(.05,.95,.1,.6)
@@ -262,7 +257,7 @@ function module:GetPersonalAuraOptions()
                 local settings=module:Sub("plate")
                 for _,key in ipairs({"showPersonalAuras","personalAuraDuration","personalAuraScale",
                     "personalAuraAlignment","personalAuraCooldown","personalAuraText",
-                    "personalAuraTextScale","personalAuraFlash"}) do settings[key]=defaults[key] end
+                    "personalAuraFlash"}) do settings[key]=defaults[key] end
                 db.personalAuraBlacklist={}
                 module._personalAuraBlacklistIndex=nil
                 local auras=SarychUI.modules.auras
@@ -286,7 +281,6 @@ function module:GetPersonalAuraOptions()
                 end},
             cooldown=toggle("personalAuraCooldown","ui.personal_resources.auras_cooldown",4,true),
             text=toggle("personalAuraText","ui.personal_resources.auras_text",5,true),
-            textScale=range("personalAuraTextScale","ui.personal_resources.auras_text_scale",5.1,.5,3,.05,1.6),
             flash=toggle("personalAuraFlash","ui.personal_resources.auras_flash",6,true),
             blacklist={type="execute",name="ui.visibility.blacklist",order=7,disabled=off,
                 func=function() SarychUI.modules.auras:OpenConsolidationExceptions("personalAuraBlacklist") end},

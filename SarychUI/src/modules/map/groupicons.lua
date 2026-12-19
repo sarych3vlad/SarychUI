@@ -18,8 +18,7 @@ function groupicons:UpdateUnit(frame, unit)
         return
     end
     local _, class = UnitClass(unit)
-    local colors = CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS
-    local color = class and colors[class]
+    local color = class and ((CUSTOM_CLASS_COLORS and CUSTOM_CLASS_COLORS[class]) or RAID_CLASS_COLORS[class])
     if not color then
         -- A recycled raid marker may now represent an unknown battleground ally.
         self:ResetUnit(frame)

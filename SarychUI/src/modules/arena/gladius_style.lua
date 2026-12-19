@@ -147,6 +147,7 @@ local function bound(v, fallback, low, high)
 	return math.max(low, math.min(high, tonumber(v) or fallback))
 end
 
+local targetLayout = { width = 12, gap = 4 }
 function module:GladiusLayout(s)
 	local w = bound(s.barWidth, 165, 80, 300)
 	local hp, mp, cast = s.hpEnabled ~= false, s.mpEnabled ~= false, s.castEnabled ~= false
@@ -164,6 +165,7 @@ function module:GladiusLayout(s)
 	-- Hidden health remains the anchor for death and combat indicators.
 	if not hp then hw, hh = mp and mw or width, top end
 	return { hp=hp, mp=mp, cast=cast, hw=hw, mw=mw, hh=hh, mh=mh,
+		bodyHeight=top, targetSpace=s.showTarget and (targetLayout.width + targetLayout.gap) or 0,
 		my=hp and -hh-1 or 0, left=left, ch=ch, cw=cw, cy=left and 0 or -top-2,
 		width=width+40, height=top+2+(cast and not left and ch+1 or 0) }
 end
@@ -504,6 +506,13 @@ local function EnsureVisuals()
 	module._gladiusVisualTicker = ticker
 end
 
+local function PaintClassPortrait(portrait, class)
+	local coords = class and CLASS_BUTTONS and CLASS_BUTTONS[class]
+	if not coords then return end
+	portrait:SetTexture(CLASS_ATLAS)
+	portrait:SetTexCoord(unpack(coords))
+end
+
 function module:UpdateGladiusVisuals()
 	local modules = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
 	local db = modules and modules.arena
@@ -565,9 +574,14 @@ function module:UpdateGladiusVisuals()
 			if db.testMode and db.testMode > 0 then
 				spec, class = self:GetTestArenaSpec(i)
 			else
-				spec = self:GetArenaSpec("arena" .. i)
-				local _, detectedClass = UnitClass("arena" .. i)
-				class = detectedClass
+				spec, class = self:GetArenaSpec("arena" .. i)
+				class = class or self:GetLastArenaClass(i)
+				-- Blizzard may repaint after our event, even during lockdown.
+				-- Repair only its circular atlas without touching frame geometry.
+				local portrait = frame.classPortrait or _G[frame:GetName() .. "ClassPortrait"]
+				if portrait and portrait:GetTexture() == [[Interface\TargetingFrame\UI-Classes-Circles]] then
+					PaintClassPortrait(portrait, class)
+				end
 			end
 			if power and power._suiGladiusSpecIcon then
 				local texture = style.hpName ~= "spec" and style.showSpecText ~= false and spec
@@ -617,7 +631,7 @@ function module:UpdateGladiusVisuals()
 				-- The second test opponent also has an independently animated red bar.
 				local loss = frame.PlayerFrameHealthBarAnimatedLoss
 				if loss then
-					local alpha = style.hpEnabled == false and 0 or (style.barOpacity or 100)/100
+					local alpha = (dead or style.hpEnabled == false) and 0 or (style.barOpacity or 100)/100
 					if loss:GetAlpha() ~= alpha then loss:SetAlpha(alpha) end
 				end
 			end
@@ -661,15 +675,13 @@ function module:UpdateGladiusVisuals()
 				else power._suiGladiusSpecText:Show() end
 				power._suiGladiusSpecText:SetText(style.showSpecText ~= false and (spec or "") or "")
 			end
-			if db.testMode and db.testMode > 0 and i == 5 then
-				if health then
-					health:SetValue(0)
-					if health._suiGladiusValueText then health._suiGladiusValueText:SetText("") end
+			if dead then
+				if db.testMode and db.testMode > 0 then
+					if health then health:SetValue(0) end
+					if power then power:SetValue(0) end
 				end
-				if power then
-					power:SetValue(0)
-					if power._suiGladiusValueText then power._suiGladiusValueText:SetText("") end
-				end
+				if health and health._suiGladiusValueText then health._suiGladiusValueText:SetText("") end
+				if power and power._suiGladiusValueText then power._suiGladiusValueText:SetText("") end
 			end
 			local cast = _G[frame:GetName() .. "CastingBar"]
 			local icon = _G[frame:GetName() .. "CastingBarIcon"]
@@ -731,10 +743,13 @@ function module:UpdateGladiusVisuals()
 		if first and last and style.showDarkBackground ~= false then
 			if self._gladiusBackdropFirst ~= first or self._gladiusBackdropLast ~= last
 				or self._gladiusBackdropIcons ~= iconCount or self._gladiusBackdropPets ~= petSpace
+				or self._gladiusBackdropTarget ~= style.showTarget
 				or self._gladiusBackdropCastPos ~= style.castBarPos
 				or self._gladiusBackdropBarWidth ~= style.barWidth then
 				backdrop:ClearAllPoints()
-				backdrop:SetPoint("TOPLEFT", first, "TOPLEFT", -7.5, 6)
+				self._gladiusBackdropTarget = style.showTarget
+				local target = first._suiTargetHealth
+				backdrop:SetPoint("TOPLEFT", first, "TOPLEFT", -7.5 - (target and target.space or 0), 6)
 				backdrop:SetPoint("BOTTOMRIGHT", last, "BOTTOMRIGHT", 7.5 + iconCount * 41
 					+ (iconCount == 1 and 2 or 0),
 					-5 - petSpace)
@@ -757,10 +772,33 @@ function module:StyleGladiusSample(bar, s, w, h)
 	self:GladiusCastLabels(s,bar,bar._suiGladiusSpellText,bar._suiGladiusTimeText,w,h)
 end
 
+function module:LayoutGladiusTarget(frame, portrait, style, layout, index, factory)
+	if layout.targetSpace == 0 then
+		if frame._suiTargetHealth then SarychUI.UnitFrameLayers:HideTargetHealth(frame) end
+		return
+	end
+	local db = SarychUI.db.profile.modules.arena
+	local sample = factory or (db.testMode or 0) > 0
+	SarychUI.UnitFrameLayers:SetTargetHealth(frame, "arena"..index, portrait or frame,
+		layout.bodyHeight, self:GladiusTexture(style.barTexture), targetLayout,
+		sample and index or nil, db.smoothBars ~= false, factory)
+	frame._suiTargetHealth.view.healthbar:SetAlpha((style.barOpacity or 100)/100)
+end
+
+function module:HideGladiusTargets()
+	for i = 1, (MAX_ARENA_ENEMIES or 5) do
+		local frame = _G["ArenaEnemyFrame"..i]
+		if frame and frame._suiTargetHealth then SarychUI.UnitFrameLayers:HideTargetHealth(frame) end
+	end
+end
+
 function module:ApplyGladiusStyle()
 	local modules = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules
 	local db = modules and modules.arena
-	if not db or not db.enabled or db.frameType ~= "gladius" then return end
+	if not db or not db.enabled or db.frameType ~= "gladius" then
+		self:HideGladiusTargets()
+		return
+	end
 	if InCombatLockdown and InCombatLockdown() then return end
 	local style = self:GetStyleSettings("gladius") or {}
 	local g = self:GladiusLayout(style)
@@ -824,11 +862,9 @@ function module:ApplyGladiusStyle()
 				portrait:SetPoint("TOPLEFT", frame, "TOPLEFT", -2, 0)
 				portrait:SetSize(40, 41)
 				local _, class = UnitClass(frame.unit or ("arena" .. i))
-				if class and CLASS_BUTTONS and CLASS_BUTTONS[class] then
-					portrait:SetTexture(CLASS_ATLAS)
-					portrait:SetTexCoord(unpack(CLASS_BUTTONS[class]))
-				end
+				PaintClassPortrait(portrait, class or self:GetLastArenaClass(i))
 			end
+			self:LayoutGladiusTarget(frame, portrait, style, g, i)
 			-- Keep only the class portrait from Blizzard's original frame artwork.
 			if frame.GetRegions then
 				for _, region in ipairs({ frame:GetRegions() }) do
@@ -851,7 +887,7 @@ function module:ApplyGladiusStyle()
 			local cast = _G[name .. "CastingBar"]
 			if cast then
 				StyleBar(cast, castWidth, castHeight,
-					castLeft and (-castWidth - 11) or (castHeight - 1), g.cy, frame)
+					castLeft and (-castWidth - 11 - g.targetSpace) or (castHeight - 1), g.cy, frame)
 				cast:SetStatusBarTexture(self:GladiusTexture(style.barTexture))
 				cast:SetAlpha(g.cast and 1 or 0)
 				cast:SetStatusBarColor(1, 1, 0)

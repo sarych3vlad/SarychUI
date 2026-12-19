@@ -4,7 +4,6 @@ do
 
 local L = {
 	["ui.personal_resources.auras_alignment"] = "Alineación de las auras",
-	["ui.personal_resources.auras_text_scale"] = "Escala del texto del temporizador",
 	["ui.personal_resources.auras_flash"] = "Parpadeo de Blizzard",
 	["ui.personal_resources.auras_flash_desc"] = "Alterna la opacidad durante los últimos 31 segundos, como los beneficios de Blizzard. Independiente de la espiral y del texto.",
 	["ui.personal_resources.auras_desc"] = "Muestra beneficios sobre tu personaje lanzados por él mismo. Se usa la duración total, no el tiempo restante. Excluye efectos permanentes y ajenos. El texto usa la extensión de reutilizaciones y temporizadores.",
@@ -12,8 +11,12 @@ local L = {
 	["ui.personal_resources.auras_duration"] = "Duración inferior (s)",
 	["ui.personal_resources.auras_cooldown"] = "Espiral de reutilización",
 	["ui.personal_resources.auras_text"] = "Texto del temporizador",}
+L["ui.plates_auras.only_my_auras"] = "Mostrar solo mis auras"
+L["ui.plates_auras.only_my_auras_desc"] = "Muestra en todas las categorías solo las auras aplicadas por tu personaje. Tiene prioridad sobre los permisos para otros lanzadores y la opción «Quitar restricciones»."
 L["ui.plates_auras.unregistered_debuffs"] = "Mostrar todos los perjuicios no registrados"
-L["ui.plates_auras.unregistered_debuffs_desc"] = "Muestra las auras perjudiciales aplicadas por tu personaje que no figuren en las categorías configuradas. Los hechizos registrados, incluidos los desactivados, conservan sus propios ajustes."
+L["ui.plates_auras.unregistered_debuffs_desc"] = "Muestra tus perjuicios no registrados. Activa «Quitar restricciones» para incluir los de otros jugadores."
+L["ui.plates_auras.unregistered_others"] = "Quitar restricciones"
+L["ui.plates_auras.unregistered_others_desc"] = "Muestra los perjuicios no registrados de cualquier origen, incluidos los de otros jugadores. Los hechizos registrados conservan sus ajustes."
 L["ui.nameplates.legion_auto_name"] = "Tamaño de nombre de Legion"
 L["ui.nameplates.gcd_show_pets"] = "Mostrar en mascotas"
 L["ui.nameplates.gcd_anchor_name"] = "Anclar al nombre"
@@ -35,6 +38,7 @@ L["ui.nameplates.legion_expand_target_name"] = "Expandir el nombre del objetivo"
 L["ui.nameplates.legion_preview_cast"] = "Bola de Fuego"
 L["ui.nameplates.legion_reset"] = "Restablecer apariencia Legion"
 L["ui.player_resources.bar_texture"] = "Textura"
+L["ui.player_resources.border_intensity"] = "Intensidad del borde"
 L["ui.player_resources.texture_default"] = "Predeterminada"
 L["ui.player_resources.texture_legion"] = "Legion"
 L["ui.infinite_ignore.statistics_total"] = "Entradas totales: %d"
@@ -55,6 +59,11 @@ L["ui.infinite_ignore.already"] = "Ya estás ignorando a %s."
 L["ui.infinite_ignore.added"] = "%s añadido a la lista adicional de ignorados."
 L["ui.infinite_ignore.removed"] = "%s eliminado de la lista de ignorados."
 L["ui.infinite_ignore.missing"] = "Este jugador no está en la lista de ignorados."
+L["ui.cc.location.nameplateAuras"] = "Auras de placas de nombre"
+L["ui.cc.nameplate_auras_exempt"] = "Excepción para auras de placas de nombre"
+L["ui.cc.aura_tracking_exempt"] = "Excepción para el seguimiento de auras"
+L["ui.cc.nameplate_auras_exempt_desc"] = "Mostrar los temporizadores de las auras de placas de nombre sin aplicar el tamaño y la escala mínimos de los iconos."
+L["ui.cc.aura_tracking_exempt_desc"] = "Mostrar los temporizadores de auras rastreadas sin aplicar el tamaño y la escala mínimos de los iconos."
 L["ui.cc.personal_resources_exempt"] = "Excepción para el indicador de recursos personales"
 L["ui.cc.personal_resources_exempt_desc"] = "Mostrar temporizadores de recursos personales sin limitar el tamaño ni la escala de los iconos."
 L["ui.cc.location.personalResources"] = "Indicador de recursos personales"
@@ -94,7 +103,8 @@ L["ui.profiles.too_large"] = "El perfil supera el límite de tamaño de transfer
 
 L["ui.class_color_for_health_bar_820c8c62"] = "Color de clase para la barra de salud"
 
-L["ui.unit_frames.smoothing"] = "Barras suaves"
+L["ui.ufl.name"] = "UnitFrameLayers"
+L["ui.ufl.desc"] = "Muestra las sanaciones entrantes y cuánto daño pueden absorber los escudos. Anima la pérdida de salud."
 
 L["ui.unit_frames.resource_effects"] = "Texturas de la barra de recursos del jugador"
 
@@ -102,7 +112,7 @@ L["ui.unit_frames.player_class_color"] = "Jugador: color de clase"
 
 L["ui.announcements.party_abilities"] = "Anunciar habilidades de aliados"
 
-L["ui.announcements.party_abilities_desc"] = "Usa {SUI_MODIFIER} + clic izquierdo sobre el icono de una habilidad aliada para enviar el nombre del jugador y su estado (lista o tiempo de reutilización restante) al canal seleccionado. Los iconos de habilidades aliadas deben estar activados."
+L["ui.announcements.party_abilities_desc"] = "Usa |cFFFFD700Alt|r + clic izquierdo sobre el icono de una habilidad aliada para enviar el nombre del jugador y su estado (lista o tiempo de reutilización restante) al canal seleccionado. Los iconos de habilidades aliadas deben estar activados."
 
 L["ui.announcements.ability_ready"] = "%s de %s está lista"
 
@@ -112,6 +122,7 @@ L["ui.announcements.ability_pending"] = "%s de %s: tiempo de reutilización pend
 
 
 
+L["ui.plates_auras.spell_filter"] = "Nombre o ID"
 L["ui.search.placeholder"] = "Buscar sección…"
 
 L["ui.search.hint"] = "Acceso rápido"
@@ -158,6 +169,8 @@ L["ui.plates_auras.reset_all"] = "Restablecer todo"
 
 L["ui.nameplates.distance_reset_confirm"] = "¿Restablecer todos los ajustes de distancia de las placas para %s?\n\nLa posición, el anclaje al nombre, la fuente, el contorno y la sombra volverán a sus valores predeterminados."
 
+L["ui.plates_auras.second_control"] = "Icono de control adicional"
+L["ui.plates_auras.second_control_note"] = "Junto al icono principal se muestra el segundo efecto de control de masas por orden de prioridad."
 L["ui.plates_auras.native_colors"] = "Colores originales de los bordes"
 
 L["ui.plates_auras.native_colors_desc"] = "Usa los bordes de perjuicios de Blizzard: magia azul, maldiciones moradas, enfermedades marrones, venenos verdes y efectos sin tipo de disipación rojos. Los efectos beneficiosos no reciben este borde."
@@ -170,9 +183,15 @@ L["ui.plates_auras.position_plate"] = "anclado a la placa"
 
 L["ui.plates_auras.position_shared_note"] = "La posición se comparte con %s. Cambiar el desplazamiento mueve ambos grupos."
 
+L["ui.visibility.alt_key"] = "Tecla de Alt Mod"
+L["ui.visibility.alt_help"] = "Mantén pulsada la tecla para mostrar los elementos seleccionados. Una tecla normal sustituye su acción habitual mientras el modo esté activo. Pulsa Esc al asignarla para volver a Alt."
+L["ui.visibility.alt_text"] = "Texto de salud y maná"
+L["ui.visibility.alt_chat"] = "Barra de chat"
 L["ui.visibility.shared_key_note"] = "Asigna la misma tecla a todos los tipos de visibilidad - se alternarán juntos."
 
 L["ui.visibility.blacklist_required"] = "Requiere una lista negra de auras del personaje o del grupo activa."
+L["ui.visibility.frame_auras_desc"] = "Controla los marcos elegidos en Auras → Auras de marcos → Ocultar auras. Las auras se muestran al inicio. Pulsa una vez para ocultarlas y otra para mostrarlas. Las listas negras funcionan por separado."
+L["ui.visibility.frame_auras_required"] = "Activa Ocultar auras en Auras → Auras de marcos y elige al menos un marco."
 
 L["ui.addon_purpose.internal_cooldowns"] = "Muestra activaciones y tiempos de reutilización internos de objetos en la ventana del personaje y las barras de acción."
 
@@ -180,7 +199,10 @@ L["ui.addon_management.open"] = "Abrir complementos"
 
 L["ui.plates_auras.spell_priority_note"] = "Prioridad dentro de una categoría: 1 - la más alta"
 
-L["ui.plates_auras.change_spell_type"] = "Cambiar tipo de hechizo"
+L["ui.plates_auras.duplicate_spell_type"] = "Duplicar en otra categoría"
+L["ui.plates_auras.copy_from"] = "Copia de «%s»"
+L["ui.plates_auras.remove_copy"] = "Eliminar copia"
+L["ui.plates_auras.move_spell"] = "Mover a otra categoría"
 
 L["ui.plates_auras.custom_spell_priority"] = "Prioridad personalizada del hechizo"
 
@@ -204,6 +226,10 @@ L["ui.loot_preview.orb"] = "Orbe congelado"
 
 L["ui.automation.choose_quality"] = "Elige la calidad del objeto"
 
+L["ui.bags.quick_open"] = "Acceso rápido"
+L["ui.bags.open_all"] = "Abrir todas las bolsas"
+L["ui.bags.open_all_desc"] = "La tecla de la mochila abre y cierra todas las bolsas."
+L["ui.bindings.replace_key"] = "La tecla %s ya está asignada a «%s». ¿Quieres reasignarla?"
 L["ui.bags.search"] = "Barra de búsqueda"
 
 L["ui.bags.sorting"] = "Ordenación de bolsas"
@@ -542,15 +568,15 @@ L["Font_Flags_Desc"] = "Opciones: NONE, OUTLINE, THICKOUTLINE, MONOCHROMEOUTLINE
 
 L["Font_Size_Small"] = "Tamaño del texto (< 60s)"
 
-L["Font_Size_Small_Desc"] = "Tamaño del texto para el tiempo restante inferior a 60 segundos"
+L["Font_Size_Small_Desc"] = "Menos de 60 segundos. El tamaño corresponde a un icono de ancho 36. El texto se ajusta al tamaño del icono."
 
-L["Font_Size_Medium"] = "Tamaño del texto (1-10 min)"
+L["Font_Size_Medium"] = "Tamaño del texto (1:00–9:59)"
 
-L["Font_Size_Medium_Desc"] = "Tamaño del texto para 1:00-9:59 y >=10 minutos"
+L["Font_Size_Medium_Desc"] = "De 1:00 a 9:59. El tamaño corresponde a un icono de ancho 36. El texto se ajusta al tamaño del icono."
 
-L["Font_Size_Large"] = "Tamaño del texto (>10 min)"
+L["Font_Size_Large"] = "Tamaño del texto (10 min o más)"
 
-L["Font_Size_Large_Desc"] = "Tamaño del texto para valores en minutos >= 10"
+L["Font_Size_Large_Desc"] = "10 minutos o más. El tamaño corresponde a un icono de ancho 36. El texto se ajusta al tamaño del icono."
 
 L["Default_Color"] = "Color de texto predeterminado"
 
@@ -1388,6 +1414,8 @@ L["PA_OffsetX"] = "Desplazamiento X"
 
 L["PA_OffsetY"] = "Desplazamiento Y"
 
+L["PA_AdaptiveTwoRows"] = "Dos filas adaptables"
+L["PA_AdaptiveTwoRowsDesc"] = "Rellena cada columna de arriba abajo. Los iconos impares van en la fila superior y los pares en la inferior."
 L["PA_Size"] = "Tamaño de icono"
 
 L["PA_Spacing"] = "Espaciado"
@@ -1696,7 +1724,7 @@ M["ui.quick_actions_29fa2be4"] = "Acciones rápidas"
 
 M["Быстрые настройки Blizzard"] = "Blizzard configuración rápida"
 
-M["ui.quick_status_report_to_chat_hold_cffffd700alt_r__337ba482"] = "Informe de estado rápido para chatear: mantén presionado {SUI_MODIFIER} y haz clic izquierdo en una habilidad, HP/MP barra o aura, lo cual es útil para informarle al grupo sobre la preparación, los recursos o los efectos."
+M["ui.quick_status_report_to_chat_hold_cffffd700alt_r__337ba482"] = "Informe de estado rápido para chatear: mantén presionado |cFFFFD700Alt|r y haz clic izquierdo en una habilidad, HP/MP barra o aura, lo cual es útil para informarle al grupo sobre la preparación, los recursos o los efectos."
 
 M["Вал'анир"] = "Val'anyr"
 
@@ -2338,7 +2366,7 @@ M["Общая"] = "General"
 
 M["Общий"] = "General"
 
-M["ui.announce_with_cffffd700alt_r_left_click_a4f79170"] = "Anuncie con {SUI_MODIFIER} + Left-Click"
+M["ui.announce_with_cffffd700alt_r_left_click_a4f79170"] = "Anuncie con |cFFFFD700Alt|r + Left-Click"
 
 M["ui.announce_buffs_and_debuffs_89fe5ee8"] = "Anunciar ventajas y desventajas"
 
@@ -2522,7 +2550,7 @@ M["ui.always_show_the_wheel_e2b56611"] = "Muestra siempre la rueda."
 
 M["Показывать курсор при выборе секторов (вне центрального круга)."] = "Muestra el cursor al seleccionar sectores (fuera del círculo central)."
 
-M["ui.show_original_errors_only_with_cffffd700alt_r_496ec38a"] = "Mostrar errores originales solo con {SUI_MODIFIER}"
+M["ui.show_original_errors_only_with_cffffd700alt_r_496ec38a"] = "Mostrar errores solo con {SUI_MODIFIER}"
 
 M["ui.show_remaining_characters_in_the_chat_edit_box_b9c3b65e"] = "Mostrar los caracteres restantes en el cuadro de edición del chat"
 
@@ -2580,11 +2608,11 @@ M["ui.right_clicking_enemy_arena_frames_sets_them_as_f_cde93033"] = "Al hacer cl
 
 M["ui.prevents_accidentally_closing_the_default_option_42ff541f"] = "Evita cerrar accidentalmente la ventana de opciones predeterminadas: |cFFFFD700ESC|r guarda cambios como |cFFFFD700OK|r en lugar de cancelarlos."
 
-M["ui.with_cffffd700alt_r_left_click_on_a_player_targe_b6d4a837"] = "Con {SUI_MODIFIER} + Left-Click en un icono de jugador, objetivo o mejora de enfoque/debuff, publica el enlace del hechizo para chatear. Solo clic del mouse, no combinaciones de teclas."
+M["ui.with_cffffd700alt_r_left_click_on_a_player_targe_b6d4a837"] = "Con |cFFFFD700Alt|r + Left-Click en un icono de jugador, objetivo o mejora de enfoque/debuff, publica el enlace del hechizo para chatear. Solo clic del mouse, no combinaciones de teclas."
 
-M["ui.with_cffffd700alt_r_left_click_on_an_ability_but_5a5029ba"] = "Con {SUI_MODIFIER} + Left-Click en un botón de habilidad, publica el estado para chatear: listo / en tiempo de reutilización / recursos insuficientes. Solo clic del mouse, no combinaciones de teclas."
+M["ui.with_cffffd700alt_r_left_click_on_an_ability_but_5a5029ba"] = "Con |cFFFFD700Alt|r + Left-Click en un botón de habilidad, publica el estado para chatear: listo / en tiempo de reutilización / recursos insuficientes. Solo clic del mouse, no combinaciones de teclas."
 
-M["ui.with_cffffd700alt_r_left_click_on_player_target__8339c727"] = "Con {SUI_MODIFIER} + Left-Click en las barras de jugador, objetivo o enfoque HP/MP, publica la salud actual o el porcentaje de maná para chatear. Solo clic del mouse, no combinaciones de teclas."
+M["ui.with_cffffd700alt_r_left_click_on_player_target__8339c727"] = "Con |cFFFFD700Alt|r + Left-Click en las barras de jugador, objetivo o enfoque HP/MP, publica la salud actual o el porcentaje de maná para chatear. Solo clic del mouse, no combinaciones de teclas."
 
 M["ui.on_invites_7cf9b0df"] = "En invitaciones"
 
@@ -5348,7 +5376,6 @@ M["ui.text_position_2185be4f"] = "Posición del texto"
 
 M["ui.where_to_place_the_numbers_on_the_bar_5ff343cb"] = "Dónde colocar los números en la barra."
 
-M["ui.unitframelayers_support_2ed51314"] = "Compatibilidad con UnitFrameLayers"
 
 M["Включить анимацию"] = "Activar animación"
 
@@ -5562,7 +5589,7 @@ M["Настройки видео, кроме разрешения, оконно�
 
 M["Громкость и настройки звука, кроме устройства вывода."] = "Volúmenes y opciones de sonido excepto el dispositivo de salida."
 
-M["Вкладки чата с типами сообщений, размером шрифта и фоном, а также цвета чата. Подписки на каналы настраиваются в меню Blizzard."] = "Pestañas de chat con tipos de mensaje, tamaño de fuente, fondo y colores. Las suscripciones a canales se configuran en el menú de Blizzard."
+M["Положение и размеры окон, порядок вкладок, типы сообщений, шрифты, фон, цвета и оформление чата. Подписки на каналы остаются у персонажа."] = "Posición y tamaño de las ventanas, orden de las pestañas, tipos de mensaje, fuentes, fondos, colores y aspecto del chat. El personaje conserva sus suscripciones a canales."
 
 M["Друзья с заметками. Только добавляет друзей, никого не удаляет."] = "Amigos con notas. Solo añade amigos, no elimina a nadie."
 
@@ -5774,6 +5801,9 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.group_frames.snap_to_panel"] = "Ajustar al panel rápido",
 
+    ["ui.group_frames.only_my_timed_buffs"] = "Solo mis beneficios temporales",
+    ["ui.group_frames.show_targets"] = "Mostrar objetivos del grupo",
+    ["ui.arena.show_target"] = "Mostrar objetivo",
     ["ui.group_frames.full_health_muted"] = "Desaturar con la salud llena",
 
     ["ui.group_frames.full_health_dimming"] = "Atenuación adicional",
@@ -5808,6 +5838,7 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.cooldowns.proc_glow"] = "Brillo de activación",
 
+    ["ui.glow.start_animation"] = "Animación de inicio",
     ["ui.cooldowns.glow_cycle_duration"] = "Duración del ciclo de brillo",
 
 })
@@ -5878,8 +5909,13 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.arena.timers"] = "Temporizadores de arena",
 
+    ["ui.arena.tremor_flash"] = "Mostrar un destello en cada pulso",
+    ["ui.arena.timer_flash"] = "Mostrar un destello al terminar la cuenta atrás",
+    ["ui.cc.invite_sound_cs2"] = "Sonido como en CS2",
+    ["ui.cc.invite_sound_cs2_desc"] = "La DLL reproduce el sonido de CS2 cuando la ventana del juego parpadea en segundo plano. El sonido se detiene al volver al juego. Pulsa Probar y usa Alt+Tab en 3 segundos.",
     ["ui.arena.timer_tremor"] = "Pulsos de Tótem de Tremor",
 
+    ["ui.arena.timer_mechanics"] = "Mecánicas de arena",
     ["ui.arena.timer_eyes"] = "Cristales de visión de las Sombras",
 
     ["ui.arena.timer_move"] = "Movimiento libre",
@@ -6006,6 +6042,10 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.chat.data_bar.right"] = "Derecha",
 
+    ["ui.chat.always_show"] = "Mostrar siempre",
+    ["ui.chat.always_class_color"] = "Mostrar siempre el color de clase",
+    ["ui.chat.always_class_color_note"] = "Al activar esta opción, los nombres de los jugadores se muestran con el color de su clase en todas las pestañas y canales del chat. No puedes desactivarlo en una pestaña o canal concreto.",
+    ["ui.chat.always_class_color_desc"] = "Activa el color de clase de los remitentes en todos los canales, incluidos los nuevos. Al desactivar esta opción, se desmarcan las casillas y puedes configurarlas manualmente.",
     ["ui.chat.in_chat"] = "En el chat",
 
     ["ui.chat.data_bar.desc"] = "Tres textos de información configurables debajo del chat.",
@@ -6237,7 +6277,8 @@ SarychUI.RegisterUIMap("esES", {
 
 SarychUI.RegisterUIMap("esES", {
 
-    ["ui.cc.last_five_red"] = "Últimos |cffff00005 segundos en rojo|r",
+    ["ui.cc.last_five_red"] = "Últimos |cffff0000segundos en rojo|r",
+    ["ui.cc.red_threshold"] = "Mostrar en rojo a partir de (s)",
 
     ["ui.cc.compact_minutes"] = "Mostrar solo minutos (1–10 min)",
 
@@ -6381,6 +6422,11 @@ SarychUI.RegisterUIMap("esES", {
 
 SarychUI.RegisterUIMap("esES", {
 
+    ["ui.unit_frames.thousands_suffix"] = "Sufijo de miles",
+    ["ui.unit_frames.decimal_separator"] = "Separador decimal",
+    ["ui.unit_frames.decimal_dot"] = "Punto (36.3)",
+    ["ui.unit_frames.decimal_comma"] = "Coma (36,3)",
+    ["ui.unit_frames.short_values"] = "Valores abreviados",
     ["ui.unit_frames.display_conditions"] = "Condiciones de visualización",
 
     ["ui.unit_frames.change_text_size"] = "Cambiar tamaño del texto",
@@ -6559,6 +6605,19 @@ SarychUI.RegisterUIMap("esES", {
     ["ui.attack.style.timer"] = "Temporizador",
 
     ["ui.attack.style.icon"] = "Icono",
+    ["ui.frame.combat_timer"] = "Mostrar temporizador",
+    ["ui.frame.combat_inside"] = "Dentro del icono",
+    ["ui.frame.pseudo_title"] = "Pseudocombate",
+    ["ui.frame.pseudo_HUNTER"] = "Mascotas de %scazador%s",
+    ["ui.frame.pseudo_WARLOCK"] = "Demonios de %sbrujo%s",
+    ["ui.frame.pseudo_DEATHKNIGHT"] = "Necrófago de %scaballero de la Muerte%s",
+    ["ui.frame.pseudo_MAGE"] = "Elemental de agua de %smago%s",
+    ["ui.frame.pseudo_SHAMAN"] = "Lobos de %schamán%s",
+    ["ui.frame.pseudo_casting"] = "Incluir lanzamientos de mascotas sin objetivo visible",
+    ["ui.frame.pseudo_hint"] = "Solo en arenas. Si una mascota apunta a ti o a un aliado, Porrazo podría fallar contra su dueño aunque esté fuera de combate. Un icono semitransparente indica esa posibilidad.",
+    ["ui.frame.combat_icon_settings"] = "Ajustes del icono",
+    ["ui.frame.combat_timer_settings"] = "Ajustes del temporizador",
+    ["ui.frame.combat_timer_hint"] = "Tiempo estimado para salir del combate. Las cifras parpadean durante los últimos 3 segundos. En el estilo Icono, el icono parpadea con ellas y sigue parpadeando después de llegar a cero. El estilo Blizzard conserva su propia animación.",
 
     ["ui.attack.icon_text_color"] = "Color del texto del icono",
 
@@ -6735,6 +6794,9 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.interface_style.dark"] = "Estilo oscuro",
 
+    ["ui.interface_style.nameplate_border_color"] = "Color del borde de la placa de nombre",
+    ["ui.interface_style.nameplate_aura_borders"] = "Bordes de las auras",
+
     ["ui.interface_style.world_font_restart"] = "El texto de la interfaz cambia al instante. Para cambiar o restaurar la fuente de los números de daño y los nombres sobre las unidades, cierra el juego por completo y vuelve a abrirlo. /reload no es suficiente.",
 
     ["ui.chat.data_bar.font"] = "Fuente del panel de información",
@@ -6747,6 +6809,14 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.chat.tabs_and_input"] = "Pestañas y entrada del chat",
 
+    ["ui.chat.shorten_mode"] = "Modo de abreviación",
+    ["ui.chat.shorten_auto"] = "Automático",
+    ["ui.chat.square_brackets"] = "Activar corchetes",
+    ["ui.chat.shorten_auto_help"] = "Muestra 4. Alex o [4] [Alex]. Hermandad y grupo usan [G] y [P]. Se conservan las abreviaturas manuales.",
+    ["ui.chat.history_title"] = "Historial de mensajes",
+    ["ui.chat.history_count"] = "Número de mensajes",
+    ["ui.chat.history_help"] = "Puedes ampliar el límite predeterminado del historial de chat de 128 a 2500 mensajes.",
+    ["ui.chat.ctrl_scroll_edge"] = "|cffffffffActivar |r|cFFFFD700Ctrl|r|cffffffff para ir rápidamente al inicio o al final del chat|r",
     ["ui.chat.scroll_shortcut_note"] = "al mantener Shift |TInterface\\TUTORIALFRAME\\UI-TUTORIAL-FRAME:22:22:0:0:512:512:8:72:428:492|t",
 
     ["ui.interface_style.system_font"] = "Cambiar la fuente del sistema",
@@ -6795,6 +6865,9 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.action_bars.move_all_desc"] = "Resalta todas las barras y selecciona una con el botón izquierdo. La ventana de coordenadas sigue la selección. Los centros y bordes se ajustan entre sí y al centro de la pantalla.",
 
+    ["ui.action_bars.show_gryphons"] = "Mostrar grifos",
+    ["ui.action_bars.left_gryphon"] = "Grifo izquierdo",
+    ["ui.action_bars.right_gryphon"] = "Grifo derecho",
     ["ui.action_bars.move_all_title"] = "Mover todas las barras",
 
     ["ui.action_bars.page_eight_note"] = "Página de clase: Actitud defensiva, Árbol de vida o Danza de las Sombras.",
@@ -6846,6 +6919,8 @@ SarychUI.RegisterUIMap("esES", {
     ["ui.cooldown_tracking.by_time"] = "Por tiempo restante",
 
     ["ui.cooldown_tracking.column_direction"] = "Dirección de columnas",
+    ["ui.cooldown_tracking.column_spacing"] = "Espacio entre columnas",
+    ["ui.cooldown_tracking.row_spacing"] = "Espacio entre filas",
 
     ["ui.cooldown_tracking.cooldown_order"] = "Orden de reutilizaciones",
 
@@ -6860,6 +6935,7 @@ SarychUI.RegisterUIMap("esES", {
     ["ui.cooldown_tracking.from_center"] = "Desde el centro",
 
     ["ui.cooldown_tracking.grow_up"] = "Crecer hacia arriba",
+    ["ui.cooldown_tracking.panel"] = "Panel que configurar",
     ["ui.cooldown_tracking.center_rows"] = "Centrar filas verticalmente",
 
     ["ui.cooldown_tracking.highlight_new"] = "Resaltar nuevas reutilizaciones",
@@ -6880,6 +6956,12 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.cooldown_tracking.original_interruptbar"] = "InterruptBar original",
 
+    ["ui.cooldown_tracking.plates"] = "En placas de nombre",
+    ["ui.cooldown_tracking.plate_settings"] = "Ajustes de placas de nombre",
+    ["ui.cooldown_tracking.aura_gap"] = "Separación de auras del jugador",
+    ["ui.cooldown_tracking.audience"] = "Configurar hechizos para",
+    ["ui.cooldown_tracking.allies"] = "Aliados",
+    ["ui.cooldown_tracking.enemies"] = "Enemigos",
     ["ui.cooldown_tracking.placement"] = "Ubicación",
 
     ["ui.cooldown_tracking.separate_interrupts"] = "Visualización separada de interrupciones",
@@ -6904,7 +6986,6 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.exhaustiontick_dd2312e9"] = "Oculta el marcador de experiencia de descanso (ExhaustionTick) junto a la barra de experiencia, independientemente de sus texturas superpuestas.",
 
-    ["ui.gloss_40047f21"] = "Intensidad del brillo",
 
     ["ui.id_4a4df58f"] = "Añadir objeto (ID o enlace)",
 
@@ -7622,7 +7703,7 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.transfer_profiles.target"] = "Aplicar a la especialización actual %d. Los talentos no cambian.",
 
-    ["ui.transfer_profiles.other_class"] = "No se pueden aplicar barras de otra clase. Las macros y las teclas están disponibles.",
+    ["ui.transfer_profiles.other_class"] = "No se pueden aplicar barras de acción ni talentos de otra clase.",
 
     ["ui.transfer_profiles.combat"] = "No se pueden guardar ni aplicar perfiles de barras en combate.",
 
@@ -7932,6 +8013,7 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.arena.hide_team_counts"] = "Ocultar el número de jugadores por equipo",
 
+    ["ui.arena.team_counts_on_change"] = "Mostrar brevemente el contador al cambiar el número de jugadores",
     ["ui.arena.hide_team_counts_note"] = "Oculta los contadores de ambos equipos en la parte superior de la pantalla.",
 
     ["ui.party_abilities.trinkets_inside_frame"] = "Mostrar abalorios dentro del marco",

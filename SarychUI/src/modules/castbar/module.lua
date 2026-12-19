@@ -166,9 +166,9 @@ function module:ApplyPlayerIconBorderAlpha()
 	end
 end
 
-function module:ApplyPlayerIconCooldown()
+function module:ApplyPlayerIconCooldown(timerOnly)
 	if self.DF and self.DF.ApplyPlayerIconCooldown then
-		self.DF:ApplyPlayerIconCooldown()
+		self.DF:ApplyPlayerIconCooldown(timerOnly)
 	end
 end
 

@@ -20,9 +20,12 @@ local function resolveBuiltinProfile(name, overlay)
 	overlay = overlay or (SarychUI.BuiltinProfiles and SarychUI.BuiltinProfiles[name])
 	local defaults = SarychUI.defaults and SarychUI.defaults.profile
 	if type(defaults) == "table" then
-		return overlayProfileTable(defaults, overlay)
+		overlay = overlayProfileTable(defaults, overlay)
+	else
+		overlay = cloneProfileTable(overlay)
 	end
-	return cloneProfileTable(overlay)
+    if SarychUI.FilterProfileCapabilities then SarychUI:FilterProfileCapabilities(overlay) end
+    return overlay
 end
 
 function SarychUI:ApplySarych2KProductDefaults(profile)
@@ -307,6 +310,66 @@ local function SetENPProfileKey(profileKey)
 	end
 end
 
+-- These settings live outside AceDB. Snapshot explicit zeroes as well as
+-- enabled values. Imported profiles must not be able to set arbitrary CVars.
+local profileCVars = {
+	"cameraDistanceMax", "cameraDistanceMaxFactor",
+	"lockActionBars", "alwaysShowActionBars", "secureAbilityToggle",
+	"nameplateAllowOverlap", "nameplateShowFriends", "nameplateShowEnemies",
+	"nameplateShowFriendlyPets", "nameplateShowEnemyPets",
+	"nameplateShowFriendlyGuardians", "nameplateShowEnemyGuardians",
+	"nameplateShowFriendlyTotems", "nameplateShowEnemyTotems",
+}
+
+local function SnapshotClientSettings(self, profile)
+	if not self.enabled or self._pendingProfileRefresh then return end
+	local settings = {}
+	local visibility = self.NativeActionBarVisibility
+	if visibility then settings.bars = {visibility:Get()} end
+	for _, name in ipairs(profileCVars) do
+		local ok, value = pcall(GetCVar, name)
+		if ok and tonumber(value) then settings[name] = tostring(value) end
+	end
+	profile._clientSettings = settings
+	if self.CaptureTrufiProfile then self:CaptureTrufiProfile(profile) end
+end
+
+function SarychUI:RestoreProfileClientSettings()
+	local profile = self:GetActiveProfile()
+	if not profile or (InCombatLockdown and InCombatLockdown()) then return end
+	local settings = type(profile._clientSettings) == "table" and profile._clientSettings or {}
+	for _, name in ipairs(profileCVars) do
+		local value = tonumber(settings[name])
+		local limit = name == "cameraDistanceMax" and 50 or name == "cameraDistanceMaxFactor" and 10
+		if value and (value == 0 or value == 1 or (limit and value > 0 and value <= limit)) then
+			local ok, current = pcall(GetCVar, name)
+			if ok and current and tonumber(current) ~= value then pcall(SetCVar, name, tostring(value)) end
+		end
+	end
+	local visibility = self.NativeActionBarVisibility
+	if visibility then
+		local bars = settings.bars
+		local db = profile.modules and profile.modules.mainmenubar
+		-- Older free profiles only have panel records. Preserve unspecified flags.
+		local legacy = db and db.barStyle == "free" and db.freePanels
+		if type(bars) == "table" or type(legacy) == "table" then
+			local flags, live = {visibility:Get()}, {visibility:GetCurrent()}
+			local changed = false
+			for i, key in ipairs({"bar6", "bar5", "bar3", "bar4"}) do
+				local enabled
+				if type(bars) == "table" then enabled = bars[i]
+				elseif type(legacy[key]) == "table" then enabled = legacy[key].enabled end
+				if type(enabled) == "boolean" then
+					if enabled ~= flags[i] or enabled ~= live[i] then changed = true end
+					flags[i] = enabled
+				end
+			end
+			if changed then visibility:Save(unpack(flags, 1, 4)) end
+		end
+	end
+	if self.RestoreTrufiProfile then self:RestoreTrufiProfile(profile) end
+end
+
 function SarychUI:SnapshotLinkedAddonProfiles(intoProfile)
 	if self._suppressLinkedProfileSync then
 		return
@@ -315,6 +378,7 @@ function SarychUI:SnapshotLinkedAddonProfiles(intoProfile)
 	if type(intoProfile) ~= "table" then
 		return
 	end
+	if intoProfile == self:GetActiveProfile() then SnapshotClientSettings(self, intoProfile) end
 	local data = ReadENPActiveProfileData()
 	if not data then
 		return
@@ -576,7 +640,8 @@ function SarychUI:EnsureBuiltinProfiles()
 			local applied = SarychUIDB.global.builtinProfileRevisions[name]
 			local missing = SarychUIDB.profiles[name] == nil
 			local outdated = type(applied) ~= "number" or applied < rev
-			if missing or outdated then
+			-- Recommended is read-only. Re-resolve capabilities after a DLL change.
+            if missing or outdated or name == "Recommended" then
 				local copy = resolveBuiltinProfile(name, data)
 				-- AceDB may already have cached the active template during startup.
 				-- Keep that live reference in sync when a bundled revision changes.
@@ -1584,6 +1649,9 @@ function SarychUI:ApplyCurrentProfile(opts)
 		self:ApplySarych2KLinkedAddonDefaults(false)
 	end
 
+	-- Ordinary RefreshConfig calls must not reverse the user's latest edits.
+	if self.enabled and opts.fullProfileApply ~= false then self:RestoreProfileClientSettings() end
+
 	-- Restore ElvUI NamePlates size/layout from the active SarychUI profile.
 	if opts.applyLinkedAddons ~= false and self.ApplyLinkedAddonProfiles then
 		local key = opts.linkedProfileKey
@@ -1642,6 +1710,10 @@ end
 
 function SarychUI:OnProfileChanged(event, db, newProfileKey)
 	self._pendingProfileSelection = nil
+    -- A saved import can be selected on a different client long after decoding.
+    if newProfileKey and self.FilterProfileCapabilities and self:IsImportedProfile(newProfileKey) then
+        self:FilterProfileCapabilities(db.profile)
+    end
 	local oldSignature = self._profileSwitchOldSignature
 	self._profileSwitchOldSignature = nil
 	local newSignature = self:GetProfileReloadSignature(self:GetActiveProfile())

@@ -4,8 +4,6 @@ local module = SarychUI.modules.player_resources
 local Icons = SarychUI.ResourceIcons
 local art = Icons.RoguePointArt
 local SIZE, SURROUND_SIZE = 37, 32
--- Give the external lifetime caption a little more weight than in-icon text.
-local LIFETIME_TEXT = { fontSizeMultiplier = 1.6 }
 local BORDER = [[Interface\AddOns\SarychUI\media\unitframelayers\minimap-trackingborder.blp]]
 -- The ring occupies the top-left 40x40 of a 64x64 file. Unused canvas does
 -- not count towards its pixel cap; the 86px slash is drawn at 62 UI units.
@@ -41,7 +39,12 @@ local function Layout()
     Icons.Layout(bar,module:Sub("plate") or {},"nativeTotem",SIZE,.8,"BOTTOM",0,0,PIXELS_PER_UNIT)
     -- Reserve space for the lower lifetime label, including when anchored above PRD.
     for _,point in ipairs(bar.points) do
-        if point.pulseTracker then bar:SetHeight(SIZE+12*math.max(1,LIFETIME_TEXT.fontSizeMultiplier/1.25)); break end
+        if point.pulseTracker then
+            local timer = SarychUI.CooldownText
+            local height = timer.IconFontSize(math.max(timer.FontSizes()),point.cooldown:GetWidth())
+            bar:SetHeight(SIZE+math.ceil(height)+1)
+            break
+        end
     end
 end
 local function PulseMode(point, periodic)
@@ -93,8 +96,7 @@ local function Tick(self)
         if cc and cc.UpdateTimerText then
             -- Font sizing follows the 22-unit visible circle, not the 37-unit
             -- layout cell. Keep CC's personal-resource filters and settings.
-            cc:UpdateTimerText(point.timer,point.finish-now,point.duration,point.cooldown,false,
-                point.timerBelow and LIFETIME_TEXT or nil)
+            cc:UpdateTimerText(point.timer,point.finish-now,point.duration,point.cooldown,false)
         else point.timer:Hide() end
     end
 end
@@ -187,9 +189,6 @@ function module:DisableNativeTotems()
     bar:UnregisterAllEvents(); bar:SetScript("OnEvent",nil); bar:Hide()
 end
 function module:RefreshNativeTotems()
-    local timerScale = self:Num("plate","nativeTotemTimerScale",1.6)
-    if timerScale~=timerScale then timerScale=1.6 end
-    LIFETIME_TEXT.fontSizeMultiplier=math.max(.5,math.min(2,timerScale))
     if not self:NativeTotemsEnabled() then self:DisableNativeTotems(); return end
     Ensure(); if not bar then return end
     PulseConsumers(true)

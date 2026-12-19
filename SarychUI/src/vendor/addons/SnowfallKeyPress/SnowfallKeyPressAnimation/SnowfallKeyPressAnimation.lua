@@ -69,10 +69,28 @@ end
 --------------------------------------------------------------------------------
 -- Play an animation on the specified button
 
+-- The flash is anchored to the button but does not inherit the bar's alpha.
+local visibleAlpha = SarychUI.Frameworks.VisibleAlpha
+
+-- Track hover fades only while this pooled flash is playing.
+local function followButton(frame)
+  local group = frame.flashGroup
+  if group:IsPlaying() then
+    local alpha = visibleAlpha(frame.flashButton)
+    if alpha > 0 then
+      if frame:GetAlpha() ~= alpha then frame:SetAlpha(alpha) end
+      return
+    end
+    group:Stop()
+  end
+  frame:SetScript("OnUpdate", nil)
+  frame.flashButton = nil
+end
+
 local animationNum = 1;
 local function animate(button)
-  -- Don't animate invisible buttons
-  if (not button:IsVisible()) then
+  local alpha = visibleAlpha(button)
+  if alpha <= 0 then
     return true;
   end
 
@@ -105,6 +123,10 @@ local function animate(button)
 
   -- Play the animation from the beginning
   animationGroup:Stop();
+  frame.flashButton = button
+  frame.flashGroup = animationGroup
+  frame:SetAlpha(alpha)
+  frame:SetScript("OnUpdate", followButton)
   animationGroup:Play();
 
   -- Cycle to the next animation on the next call

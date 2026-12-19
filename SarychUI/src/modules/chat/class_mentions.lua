@@ -35,7 +35,7 @@ local function IsChatModuleEnabled()
 end
 
 local function IsMasterEnabled()
-    return IsChatModuleEnabled() and GetSetting("generalToolsEnabled", 1) == 1
+    return IsChatModuleEnabled()
         and GetSetting("classColorMentionsEnabled", 1) == 1
 end
 

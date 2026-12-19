@@ -31,8 +31,9 @@ end
 
 local Visible = SUI.WidgetAPI.SetShown
 
-local function Bar(parent, texture, value)
-	local bar = CreateFrame("StatusBar", nil, parent, nil, "cooldown_tracking.preview:1")
+-- Bars with additional regions must get the same texture slots back on reuse.
+local function Bar(parent, texture, value, role)
+	local bar = CreateFrame("StatusBar", nil, parent, nil, role or "cooldown_tracking.preview:1")
 	bar:SetStatusBarTexture(texture)
 	bar:SetMinMaxValues(0, 1)
 	bar:SetValue(value)
@@ -194,7 +195,7 @@ local function GladiusArena(parent, sample)
 	end
 	frame.name:ClearAllPoints()
 	frame.name:SetPoint("LEFT", frame.health, "LEFT", 5, 0)
-	local cast = Bar(frame, barTexture, 0.65)
+	local cast = Bar(frame, barTexture, 0.65, "cooldown_tracking.preview:gladiusCast")
 	cast:SetPoint("TOPLEFT", frame, "TOPLEFT", castHeight - 1, -43)
 	cast:SetSize(castWidth, castHeight)
 	cast:SetStatusBarColor(1, 1, 0)
@@ -226,7 +227,7 @@ local function Compact(parent, sample)
 	bg:SetTexCoord(0, 1, 0, 0.53125)
 	bg:SetAllPoints(frame)
 	local health = Bar(frame, RAID_ART .. "Raid-Bar-Hp-Fill", 0.78)
-	local power = Bar(frame, RAID_ART .. "Raid-Bar-Resource-Fill", 0.62)
+	local power = Bar(frame, RAID_ART .. "Raid-Bar-Resource-Fill", 0.62, "cooldown_tracking.preview:compactPower")
 	local powerBg = power:CreateTexture(nil, "BACKGROUND")
 	powerBg:SetTexture(RAID_ART .. "Raid-Bar-Resource-Background")
 	powerBg:SetAllPoints(power)
@@ -312,10 +313,8 @@ local function NewIcon(parent)
 	icon.texture:SetTexCoord(0, 1, 0, 1)
 	icon.cooldown = CreateFrame("Cooldown", nil, icon, "CooldownFrameTemplate", "cooldown_tracking.preview:10")
 	icon.cooldown:SetAllPoints(icon)
-	icon.cooldown:SetAlpha(0.65)
 	icon.cooldown.__sary_partyAbility = true
 	extension:PrepareIcon(icon)
-	icon:SetScript("OnHide", function(self) self._procIntroPlayed = nil end)
 	return icon
 end
 
@@ -342,23 +341,33 @@ local function IconSpan(shown, layout, kind)
             count = count + 1
         end
     end
-    local perRow = math.max(1, tonumber(layout.perRow) or 6)
-    return math.ceil(count / perRow) * (cellSize + (tonumber(layout.spacing) or 2)), cellSize
+    local rows = extension:UsesTwoRows(layout, kind) and math.min(count, 2)
+        or math.ceil(count / math.max(1, tonumber(layout.perRow) or 6))
+    return rows * (cellSize + (tonumber(layout.spacing) or 2)), cellSize
+end
+
+local function ReleaseIconCooldown(icon, force)
+	if not icon then return end
+	extension:ReleaseFrameTrinket(icon)
+	if icon.cooldown and (force or icon.timerStart) then SarychUI.CooldownSweep.Clear(icon.cooldown) end
+	icon.timerStart, icon.timerDuration, icon._cooldownEnd = nil, nil, nil
+	if icon.glowing then Glow.Stop(icon); icon.glowing, icon.glowData = nil, nil end
 end
 
 local function RefreshIcons(host, row, layout, frame, shown, cellSize, autoAnchor,
 	anchorOffsetX, anchorOffsetY, desaturateAllowed)
 	local now = GetTime()
     local kind = host._mode == "arena" and "arena" or extension:GetLayoutKind()
-    local outsideCount, outsideIndex = 0, 0
-    for _, item in ipairs(shown) do
-        if not extension:IsTrinketInsideFrame(item.id, kind) then outsideCount = outsideCount + 1 end
-    end
-    local rowCount = math.ceil(outsideCount / math.max(1, tonumber(layout.perRow) or 6))
+    local outsideIndex = 0
+    local rowCount = kind == "arena" and math.ceil(#shown / math.max(1, tonumber(layout.perRow) or 6))
 	for index, item in ipairs(shown) do
 		local icon = row.icons[index] or NewIcon(host)
 		row.icons[index] = icon
         local texture = extension:EntryIcon(item.id, item.data, item.member)
+        if icon.spellID ~= item.id then
+            if icon.glowing then Glow.Stop(icon) end
+            icon.glowing, icon.glowData, icon._procIntroPlayed = nil, nil, nil
+        end
         if icon.spellID ~= item.id or icon._texture ~= texture then
             icon.spellID, icon._texture = item.id, texture
             icon.texture:SetTexture(texture)
@@ -369,9 +378,9 @@ local function RefreshIcons(host, row, layout, frame, shown, cellSize, autoAncho
         else
             outsideIndex = outsideIndex + 1
             extension:PositionIcon(icon, frame, layout, outsideIndex, item.data, cellSize, autoAnchor, rowCount,
-                host._mode == "arena", nil, nil, anchorOffsetX, anchorOffsetY)
+                host._mode == "arena", nil, nil, anchorOffsetX, anchorOffsetY, kind)
         end
-		extension:ApplyIconAppearance(icon, layout)
+		extension:ApplyIconAppearance(icon, layout, kind ~= "arena")
 		local desaturated = desaturateAllowed
 			and layout.desaturateOnCooldown == true
 			and item.onCooldown
@@ -394,6 +403,7 @@ local function RefreshIcons(host, row, layout, frame, shown, cellSize, autoAncho
 		local when = item.data.glowWhen or "cooldown"
 		local glowNow = highlight and (when == "always" or (when == "cooldown" and item.onCooldown)
 			or (when == "ready" and not item.onCooldown) or (when == "active" and item.activeEffect))
+		if not glowNow then icon._procIntroPlayed = nil end
 		if glowNow and (host._forceGlow or not icon.glowing or icon.glowData ~= item.data) then
 			Glow.Start(icon, item.data, icon._procIntroPlayed)
 			if item.data.glowType == "proc" then icon._procIntroPlayed = true end
@@ -405,26 +415,9 @@ local function RefreshIcons(host, row, layout, frame, shown, cellSize, autoAncho
 	end
 	for index = #shown + 1, #row.icons do
 		local icon = row.icons[index]
-        extension:ReleaseFrameTrinket(icon)
 		icon:Hide()
-		if icon.timerStart and icon.cooldown then
-			CooldownFrame_SetTimer(icon.cooldown, 0, 0, 0)
-			if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(icon.cooldown, 0, 0, 0) end
-			icon.timerStart, icon.timerDuration = nil, nil
-		end
-		if icon.glowing then Glow.Stop(icon); icon.glowing, icon.glowData = nil, nil end
+		ReleaseIconCooldown(icon)
 	end
-end
-
-local function ReleaseIconCooldown(icon)
-    extension:ReleaseFrameTrinket(icon)
-	if not icon then return end
-	if icon.cooldown then
-		CooldownFrame_SetTimer(icon.cooldown, 0, 0, 0)
-		if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(icon.cooldown, 0, 0, 0) end
-	end
-	icon.timerStart, icon.timerDuration = nil, nil
-	if icon.glowing then Glow.Stop(icon); icon.glowing, icon.glowData = nil, nil end
 end
 
 function Preview:RefreshAll(forceGlow)
@@ -444,7 +437,7 @@ function Preview:ClearStickyHosts()
 			host:SetScript("OnUpdate", nil)
 			host:SetScript("OnShow", nil)
 			for _, row in ipairs(host.rows or {}) do
-				for _, icon in ipairs(row.icons) do ReleaseIconCooldown(icon) end
+				for _, icon in ipairs(row.icons) do ReleaseIconCooldown(icon, true) end
 			end
 			host:Hide()
 			host:SetParent(nil)
@@ -600,7 +593,7 @@ function Preview:Create(parent, mode)
 				end
 			end
 			local shown = ShownAbilities(kind == "arena"
-				and { spells = db.spells, displayMode = enemy.displayMode or "all", arena = true } or db, row.sample)
+				and { spells = db.enemySpells or db.spells, displayMode = enemy.displayMode or "all", arena = true } or db, row.sample)
 			if kind == "arena" then
 				local limit = row == self.rows[1] and 3
 					or math.min(8, math.max(6, (tonumber(layout.perRow) or 5) + 1))

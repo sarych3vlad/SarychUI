@@ -16,7 +16,6 @@ local unitFrames = {
 	"MiniMapBattlefieldBorder", "MiniMapLFGFrameBorder",
 	"MiniMapTrackingButtonBorder", "MiniMapWorldBorder",
 	"MiniMapMeetingStoneBorder", "MiniMapRecordingBorder",
-	"CharacterFrameTitleBg", "CharacterFrameBg",
 }
 local partyFrames = {}
 for i = 1, 4 do
@@ -77,11 +76,27 @@ local function TintPathRegions(frame, depth)
 	end
 end
 
+local classicBorders = setmetatable({}, { __mode = "k" })
+local function TintColor(region)
+	if classicBorders[region] == "nameplate" then return Style.GetNameplateBorderColor() end
+	return Style.GetColor()
+end
+
+-- The client can revive a recycled rim without calling the Lua setter.
+-- Only a live, positive alpha supersedes a cached zero. Keep the picker separate.
+local function SyncNameplateAlpha(region, state)
+	if state.color[4] ~= 0 or classicBorders[region] ~= "nameplate" then return end
+	local _, _, _, alpha = region:GetVertexColor()
+	if alpha and alpha > 0 then state.color[4] = alpha end
+end
+
 function Style:TintTexture(region)
 	if not self.enabled
 		or not region or not region.SetVertexColor or not region.GetVertexColor then return end
 	local state = tinted[region]
-	if not state then
+	if state then
+		SyncNameplateAlpha(region, state)
+	else
 		-- Exclude the toggle even when reached through a generic region scan.
 		local path = region.GetTexture and region:GetTexture()
 		if type(path) == "string" then
@@ -94,34 +109,34 @@ function Style:TintTexture(region)
 		region.SetVertexColor = function(tex, r2, g2, b2, a2)
 			state.color[1], state.color[2], state.color[3], state.color[4] = r2 or 1, g2 or 1, b2 or 1, a2 or 1
 			if Style.enabled then
-				local r, g, b, a = Style.GetColor()
+				local r, g, b, a = TintColor(tex)
 				return SarychUI.Frameworks.SetVertexColorIfChanged(tex, state.setter, r, g, b, (a2 or 1) * a)
 			end
 			return state.setter(tex, r2, g2, b2, a2)
 		end
 	end
-	local r, g, b, a = Style.GetColor()
+	local r, g, b, a = TintColor(region)
 	SarychUI.Frameworks.SetVertexColorIfChanged(region, state.setter, r, g, b, state.color[4] * a)
 end
 
 local function RestoreTint(region)
 	local state = tinted[region]
 	if not state then return end
+	SyncNameplateAlpha(region, state)
 	region.SetVertexColor = state.setter
 	state.setter(region, unpack(state.color))
 	tinted[region] = nil
 end
 
 -- Keep dynamically created borders available across style switches.
-local classicBorders = setmetatable({}, { __mode = "k" })
-function Style:SetClassicBorder(region, classic)
+function Style:SetClassicBorder(region, classic, role)
 	if not region then return end
 	if classic then
-		classicBorders[region] = true
+		classicBorders[region] = role or true
 		self:TintTexture(region)
 	elseif classicBorders[region] then
-		classicBorders[region] = nil
 		RestoreTint(region)
+		classicBorders[region] = nil
 	end
 end
 
@@ -196,7 +211,7 @@ function Style:StyleCastBarIcon(icon)
 		state.border:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 2, -2)
 		castIcons[icon] = state
 	end
-	state.iconCrop = SarychUI.Frameworks.SetIconCrop(icon, state.iconCrop, self:GetCropIcons())
+	state.iconCrop = SarychUI.Frameworks.SetIconCrop(icon, state.iconCrop, true, nil, nil, 0.08)
 	local border = state.border
 	-- Cast events only refresh changed artwork. Anchors follow the icon already.
 	if border:GetTexture() ~= self.textures.normal then border:SetTexture(self.textures.normal) end
@@ -282,15 +297,24 @@ function Style:RestoreFrames()
 	for region in pairs(tinted) do RestoreTint(region) end
 end
 
-function Style:RefreshFrameGloss()
+function Style:RefreshCastIcons()
 	if not self.enabled then return end
 	for icon in pairs(castIcons) do self:StyleCastBarIcon(icon) end
+end
+
+function Style:RefreshNameplateBorders()
+	if not self.enabled then return end
+	for region, role in pairs(classicBorders) do
+		if role == "nameplate" then self:TintTexture(region) end
+	end
 end
 
 function Style:RefreshFrames()
 	if not self.enabled then return end
 	local r, g, b, a = self.GetColor()
 	for region, state in pairs(tinted) do
-		SarychUI.Frameworks.SetVertexColorIfChanged(region, state.setter, r, g, b, state.color[4] * a)
+		if classicBorders[region] ~= "nameplate" then
+			SarychUI.Frameworks.SetVertexColorIfChanged(region, state.setter, r, g, b, state.color[4] * a)
+		end
 	end
 end

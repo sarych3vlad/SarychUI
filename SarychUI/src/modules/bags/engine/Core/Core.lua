@@ -115,8 +115,8 @@ StaticPopupDialogs.SUIBAGS_DELETE_GRAYS = {
 	button2 = NO,
 	OnAccept = function()
 		local B = E:GetModule("Bags", true)
-		if B and B.VendorGrays then
-			B:VendorGrays(true)
+		if B and B.DeleteGrays and not MerchantFrame:IsShown() then
+			B:DeleteGrays()
 		end
 	end,
 	OnShow = function(self)
@@ -358,14 +358,14 @@ E.Shutdown = E.ShutdownBagsRuntime
 
 local merchantAutoSell = CreateFrame("Frame")
 merchantAutoSell:RegisterEvent("MERCHANT_SHOW")
-merchantAutoSell:SetScript("OnEvent", function()
-	if not E:IsBagsRuntimeEnabled() then return end
+merchantAutoSell:RegisterEvent("MERCHANT_CLOSED")
+merchantAutoSell:SetScript("OnEvent", function(self, event)
+	if event == "MERCHANT_CLOSED" then self.processed = nil; return end
+	if self.processed or not E:IsBagsRuntimeEnabled() then return end
 	if not E.db or not E.db.bags or not E.db.bags.vendorGrays or not E.db.bags.vendorGrays.enable then return end
 	local B = E:GetModule("Bags", true)
-	if B and B.SellFrame and B.GetGraysInfo and B.VendorGrays then
-		if B.SellFrame:IsShown() then return end
-		-- VendorGrays consumes a prepared queue; rebuild it for this merchant visit.
-		B:GetGraysInfo()
+	if B and B.SellFrame and B.VendorGrays and not B.SellFrame:IsShown() then
+		self.processed = true
 		B:VendorGrays()
 	end
 end)

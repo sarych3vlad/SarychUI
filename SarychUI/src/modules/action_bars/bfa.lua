@@ -286,7 +286,7 @@ function BFA:ApplyAppearance()
 end
 
 function BFA:UpdatePetPositionValues()
-	return Framework:UpdateNativePetPosition(self)
+	return Framework:ComputePetPosition(self)
 end
 
 function BFA:EnablePetVisibility()
@@ -346,9 +346,10 @@ function BFA:ApplyPlayerLayout()
 	self:EnablePetVisibility()
     module:LayoutPresetSidePanels(self)
 	local petX, petY = self:UpdatePetPositionValues()
-	if PetActionBarFrame and (self.petDriverRegistered or PetActionBarFrame:IsShown()) and petX and petY
-		and PetActionBarFrame.mode ~= "show" and PetActionBarFrame.mode ~= "hide" then
-		SetPoint(PetActionBarFrame, "TOPLEFT", MainMenuBar, "BOTTOMLEFT", petX, petY)
+	local row = self._petState and self._petState.frame or PetActionBarFrame
+	if row and petX and petY and (self.petDriverRegistered or
+		(row:IsShown() and row.mode ~= "show" and row.mode ~= "hide")) then
+		SetPoint(row, "TOPLEFT", MainMenuBar, "BOTTOMLEFT", petX, petY)
 	end
 	StyleAllHotkeys()
 	self:ApplyAppearance()
@@ -394,7 +395,6 @@ function BFA:Disable()
     module:RestorePresetSidePanels(self)
 	self.active = false
 	Framework:DisablePet(self)
-	if PetActionBar_UpdatePositionValues then PetActionBar_UpdatePositionValues() end
 	self.runtime:Stop()
 	self._applyingLayout = false
 	for index = 0, 3 do
@@ -413,5 +413,5 @@ Framework:RegisterStyle(module, "bfa", BFA, {
     layout = "ApplyPlayerLayout",
     refreshVehicleHotkeys = RefreshVehicleHotkeys,
     positionMicroMenu = PositionPlayerMicroMenu,
-    petPositionValues = BFA.UpdatePetPositionValues,
+    petPositionValues = function(style) if not style._petState then style:RequestLayout() end end,
 })

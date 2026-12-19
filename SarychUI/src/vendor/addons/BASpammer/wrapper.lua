@@ -6,8 +6,8 @@ local ADDON_NAME = "BASpammer"
 local wrapper = {
 	name = ADDON_NAME,
 	title = "BASpammer",
-	author = "Bigalex + irlyhatemyselfandyou",
-	version = "1.04",
+	author = "Bigalex + irlyhatemyselfandyou + Aireagle",
+	version = "1.061-SUI",
 	loaded = false,
 	enabled = false,
 }
@@ -55,12 +55,6 @@ local function ActivateBASpammer()
 	if not CoreLoaded() then
 		return false, "requires_reload"
 	end
-	if SarychUI_InitEmbeddedBASpammer then
-		local ok, reason = SarychUI_InitEmbeddedBASpammer()
-		if not ok then
-			return false, reason
-		end
-	end
 	ApplyBASpammerRuntime(true)
 	wrapper.loaded = true
 	return true, "loaded"
@@ -107,9 +101,6 @@ function wrapper:Initialize()
 		if SarychUI and SarychUI.Print then
 			SarychUI:Print("|cffff0000Обнаружена standalone-версия BASpammer.|r Отключите её в списке аддонов, чтобы использовать встроенную версию SarychUI.")
 		end
-		if SarychUI_NeuterBASpammerFrames then
-			SarychUI_NeuterBASpammerFrames()
-		end
 		return
 	end
 
@@ -117,9 +108,6 @@ function wrapper:Initialize()
 		ActivateBASpammer()
 	else
 		ApplyBASpammerRuntime(false)
-		if not wrapper.loaded and SarychUI_NeuterBASpammerFrames then
-			SarychUI_NeuterBASpammerFrames()
-		end
 	end
 end
 
@@ -148,6 +136,11 @@ function wrapper:GetOptions()
 		name = "BASpammer",
 		order = 20,
 		args = {
+			open = {
+				type = "execute", name = "Открыть BASpammer", order = 2,
+				disabled = function() return not wrapper:IsRuntimeEnabled() or not CoreLoaded() end,
+				func = function() if CoreLoaded() then BASpammer:ToggleWindow() end end,
+			},
 			enabled = {
 				type = "toggle",
 				name = "Включить",

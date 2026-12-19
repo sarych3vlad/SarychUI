@@ -52,8 +52,10 @@ local function RefreshGCDBar()
     if castbar and castbar.ApplyAttackTimers then castbar:ApplyAttackTimers() end
 end
 
-local function SizeExempt(frame)
-    return frame and ((frame.__sary_partyAbility and getSetting("partyAbilitiesExempt", true))
+local timerContexts = setmetatable({}, { __mode = "k" })
+local function SizeExempt(frame, context)
+    return frame and (((context or timerContexts[frame]) == "auraTracking" and getSetting("auraTrackingExempt", true))
+        or (frame.__sary_partyAbility and getSetting("partyAbilitiesExempt", true))
         or (frame.__sary_personalResource and getSetting("personalResourcesExempt", true)))
 end
 
@@ -81,10 +83,9 @@ end
 -- locations are resolved by CooldownText; disabling one never hides its timer.
 module.TimerContexts = {
     "actionBars", "petBar", "forms", "spellbook", "items", "playerAuras",
-    "unitAuras", "groupAuras", "auraTracking", "trackedCooldowns", "personalResources", "arena",
+    "unitAuras", "groupAuras", "auraTracking", "nameplateAuras", "trackedCooldowns", "personalResources", "arena",
     "diminishings", "petLifetime", "internalCooldowns", "castbar", "nameplateGCD", "other",
 }
-local timerContexts = setmetatable({}, { __mode = "k" })
 function module:SetTimerContext(frame, context)
     if frame then timerContexts[frame] = context end
 end
@@ -120,11 +121,16 @@ function module:GetTimerColor(seconds, baseColor)
 end
 
 local function formatCooldownText(seconds, appearance, owner)
-    return SarychUI.CooldownText.Format(seconds, DB() or {}, appearance, module:GetTimerContext(owner))
+    local context = appearance and appearance.context or module:GetTimerContext(owner)
+    return SarychUI.CooldownText.Format(seconds, DB() or {}, appearance, context)
 end
 
 -- Shared formatting for cooldown views (bars and icon lists).
 module.FormatTime = formatCooldownText
+
+function module:GetTimerFont(size)
+    return ResolveFontPath(getSetting("font", "Friz Quadrata TT")), size or getSetting("fontSizeSmall", 14), getSetting("fontFlags", "OUTLINE")
+end
 
 -- Render into an existing native label, without registering a second cooldown
 -- overlay. The owning view controls its geometry and which auras have timers;
@@ -136,35 +142,45 @@ function module:UpdateNativeTimerText(text, remaining, appearance)
         text:Hide()
         return false
     end
-    local value, color = formatCooldownText(remaining, appearance)
+    local value, color, _, size = formatCooldownText(remaining, appearance)
     text:SetText(value)
     text:SetTextColor(color[1], color[2], color[3], color[4] or 1)
     text:Show()
-    return true
+    return true, color, size
 end
 
 -- Native bar/list views keep their text anchor but use the same timer settings.
 -- No Cooldown widget or second countdown is created for these text-only views.
-function module:UpdateTimerText(text, remaining, duration, owner, preserveAppearance, timerOptions)
+function module:UpdateTimerText(text, remaining, duration, owner, preserveAppearance, timerOptions, iconWidth)
     local size = owner:GetHeight()
     -- Periodic ticks are not cooldowns: show their short cycle through its
     -- final fraction of a second, while retaining the shared text settings.
     local periodic = timerOptions and timerOptions.periodic
+    -- Diminished control effects can be shorter than the global cooldown.
+    local context = timerOptions and timerOptions.context
     local allowed = isEnabledFlag and getSetting("enabled", true)
         and remaining > 0
         and WithinDisplayLimit(remaining)
-        and (periodic or duration > SarychUI.CooldownText.MinimumDuration(getSetting("minDuration")))
-    if allowed and not SizeExempt(owner) then
+        and (periodic or context == "auraTracking" or duration > SarychUI.CooldownText.MinimumDuration(getSetting("minDuration")))
+    local plateExempt = timerOptions and timerOptions.context == "nameplateAuras"
+        and getSetting("nameplateAurasExempt", true)
+    if allowed and not plateExempt and not SizeExempt(owner, context) then
         allowed = size >= getSetting("minIconSize", 23)
             and owner:GetEffectiveScale() / UIParent:GetEffectiveScale() >= getSetting("minScale", 0.5)
     end
     if not allowed then text:Hide(); return false end
     local value, color, _, fontSize = formatCooldownText(remaining, timerOptions, owner)
-    if not preserveAppearance then
-        local font = ResolveFontPath(getSetting("font", "Friz Quadrata TT"))
-        local flags = getSetting("fontFlags", "OUTLINE")
-        local multiplier = timerOptions and timerOptions.fontSizeMultiplier or 1
-        local adjustedSize = max(fontSize * min(size / 36, 1) * multiplier, 1)
+    if preserveAppearance and iconWidth then
+        -- Adjacent labels keep the view's typeface and color. The row can be
+        -- much wider than its icon, so the view supplies the icon width.
+        local height = SarychUI.CooldownText.IconFontSize(fontSize, iconWidth)
+        if text._ccSize ~= height then
+            text:SetTextHeight(height)
+            text._ccSize = height
+        end
+    elseif not preserveAppearance then
+        local font, _, flags = self:GetTimerFont(fontSize)
+        local adjustedSize = SarychUI.CooldownText.IconFontSize(fontSize, iconWidth or owner:GetWidth())
         if text._ccFont ~= font or text._ccSize ~= adjustedSize or text._ccFlags ~= flags then
             text:SetFont(font, adjustedSize, flags)
             text._ccFont, text._ccSize, text._ccFlags = font, adjustedSize, flags
@@ -285,7 +301,28 @@ local function ClearCountdown(state, frame)
     if state.edgeHost then state.edgeHost:Hide() end
 end
 
+-- One widget can opt out of both native capture and explicit notifications.
+-- Keep the flag off protected ActionButtonTemplate regions.
+function module:SetTimerSuppressed(frame, suppressed)
+    local state = State(frame)
+    state.timerSuppressed = suppressed
+    if suppressed then ClearCountdown(state, frame) end
+end
+
 local ensureText
+
+local function SetCountdownFont(frame, state, text, base)
+    -- Native overlays may be parented to UIParent. Convert the sweep's
+    -- width to the text host's units exactly once, including button scale.
+    local width = frame:GetWidth() * (frame:GetEffectiveScale() / state.host:GetEffectiveScale())
+    local size = SarychUI.CooldownText.IconFontSize(base, width)
+    local path, _, flags = module:GetTimerFont(base)
+    if not state.text or state.fontPath ~= path or state.fontSize ~= size or state.fontFlags ~= flags then
+        text:SetFont(path, size, flags)
+        state.fontPath, state.fontSize, state.fontFlags = path, size, flags
+    end
+end
+
 local function SyncCountdownLayer(frame, state)
     if not state.host then return end
     -- Every countdown stays in its cooldown's strata, directly above the sweep.
@@ -302,13 +339,11 @@ local function SyncCountdownLayer(frame, state)
     end
 end
 
-local function CountdownTextureAlpha(frame)
-    local owner = frame:GetParent()
-    if not owner then return 1 end
+local function CountdownTextureAlpha(frame, owner)
     -- Countdown text lives on UIParent to avoid tainting protected cooldowns.
     -- It must mirror the button's inherited alpha (including side-bar fades).
     if not (frame.__sary_partyAbility or frame.__sary_arenaTrinket or frame.__sary_arenaDR) then
-        return owner.GetEffectiveAlpha and owner:GetEffectiveAlpha() or owner:GetAlpha()
+        return SarychUI.Frameworks.VisibleAlpha(owner)
     end
     local texture = owner.texture or (owner.Icon and owner.Icon.Texture)
     if texture and texture.GetEffectiveAlpha then return texture:GetEffectiveAlpha() end
@@ -324,9 +359,10 @@ local function UpdateGCDEdge(frame, state, now)
     end
     local owner = frame:GetParent()
     local context = module:GetTimerContext(frame)
-    local visible = state.start + state.duration > now
+    local alpha = owner and SarychUI.Frameworks.VisibleAlpha(owner) or 0
+    local visible = alpha > 0 and state.start + state.duration > now
         and (context == "actionBars" or context == "petBar" or context == "forms")
-        and owner and owner:IsVisible() and frame:IsVisible()
+        and frame:IsVisible()
         and not frame.__sary_cc_noCount and not frame.__sary_controlAura
         and AddonTimerAllowed(state)
     if not visible then
@@ -344,7 +380,6 @@ local function UpdateGCDEdge(frame, state, now)
     local strata, level = frame:GetFrameStrata(), frame:GetFrameLevel() + 1
     if host:GetFrameStrata() ~= strata then host:SetFrameStrata(strata) end
     if host:GetFrameLevel() ~= level then host:SetFrameLevel(level) end
-    local alpha = CountdownTextureAlpha(frame)
     if host:GetAlpha() ~= alpha then host:SetAlpha(alpha) end
     module:PaintGCDEdge(host, host, min(1, (state.start + state.duration - now) / state.duration))
     host:Show()
@@ -361,18 +396,20 @@ local function cooldown_OnUpdate(frame, elapsed, now)
         return
     end
     local owner = frame:GetParent()
-    if not isEnabledFlag or not (owner and owner:IsVisible())
-        or (frame.IsVisible and not frame:IsVisible()) or frame.__sary_cc_noCount
+    -- A valid action slot has its own cooldown clock. The swipe can still
+    -- be hidden after a panel reveal; never Show() it from the text driver.
+    local textureAlpha = owner and (state.attached and 1 or CountdownTextureAlpha(frame, owner)) or 0
+    if not isEnabledFlag or textureAlpha <= 0 or frame.__sary_cc_noCount
+        or (not state.action and frame.IsVisible and not frame:IsVisible())
         or not AddonTimerAllowed(state)
         or not WithinDisplayLimit(remain)
         or (state.native and frame.noCooldownCount) then
-        HideCountdown(state)
+        if state.host and state.host:IsShown() then HideCountdown(state) end
         state.nextUpdate = 0
         return
     end
 
     SyncCountdownLayer(frame, state)
-    local textureAlpha = state.attached and 1 or CountdownTextureAlpha(frame)
     if state.host and state.host:GetAlpha() ~= textureAlpha then state.host:SetAlpha(textureAlpha) end
 
     state.nextUpdate = (state.nextUpdate or 0) - elapsed
@@ -404,21 +441,15 @@ local function cooldown_OnUpdate(frame, elapsed, now)
         end
     end
 
-    textObj = textObj or ensureText(frame)
-    if not textObj then
-        state.nextUpdate = 0
-        return
-    end
-
     local displayText, color, interval, fontSize = formatCooldownText(remain, nil, frame)
-
-    local fontPath = ResolveFontPath(getSetting("font", "Friz Quadrata TT"))
-    local fontFlags = getSetting("fontFlags", "OUTLINE")
-    local scale = min((frame:GetParent() and frame:GetParent():GetWidth() or 36) / 36, 1)
-    local adjustedSize = max(fontSize * scale, 1)
-    if state.fontPath ~= fontPath or state.fontSize ~= adjustedSize or state.fontFlags ~= fontFlags then
-        textObj:SetFont(fontPath, adjustedSize, fontFlags)
-        state.fontPath, state.fontSize, state.fontFlags = fontPath, adjustedSize, fontFlags
+    if textObj then
+        SetCountdownFont(frame, state, textObj, fontSize)
+    else
+        textObj = ensureText(frame, fontSize, textureAlpha)
+        if not textObj then
+            state.nextUpdate = 0
+            return
+        end
     end
     if state.displayText ~= displayText then
         textObj:SetText(displayText)
@@ -439,14 +470,12 @@ local function cooldown_OnUpdate(frame, elapsed, now)
     state.nextUpdate = interval
 end
 
-ensureText = function(frame)
+ensureText = function(frame, fontSize, textureAlpha)
     local state = State(frame)
     if state.text then return state.text end
     if frame.__sary_cc_noCount then return nil end
 
     local parent = frame:GetParent()
-    local pWidth = parent and parent:GetWidth() or 36
-    local scale = min(pWidth / 36, 1)
 
     -- Owned, unprotected icons carry text anchored to their cooldown. Parent
     -- it to the icon so hiding/dimming only the sweep (e.g. DR) does not dim
@@ -463,7 +492,7 @@ ensureText = function(frame)
     end
     host:ClearAllPoints()
     host:SetAllPoints(frame)
-    host:SetAlpha(1)
+    host:SetAlpha(state.attached and 1 or textureAlpha or 1)
     host:EnableMouse(false)
     state.host = host
     SyncCountdownLayer(frame, state)
@@ -473,17 +502,13 @@ ensureText = function(frame)
     text:SetPoint("CENTER", host, "CENTER", 0, 1)
     text:SetAlpha(1)
 
-    local fontPath = ResolveFontPath(getSetting("font", "Friz Quadrata TT"))
-    local fontFlags = getSetting("fontFlags", "OUTLINE")
-    local fontSizeLarge = getSetting("fontSizeLarge", 12)
-    local adjustedSize = max(fontSizeLarge * scale, 1)
-    text:SetFont(fontPath, adjustedSize, fontFlags)
+    SetCountdownFont(frame, state, text, fontSize)
     -- A newly created FontString has no inherited font in the 3.3.5 client.
     text:SetText("")
 
     local color = getSetting("defaultColor", {1, 1, 1, 1})
     text:SetTextColor(color[1], color[2], color[3], color[4] or 1)
-    text:SetWidth(50)
+    text:SetWidth(0) -- Let large icons display the complete value on one line.
     text:SetJustifyH("CENTER")
 
     state.text = text
@@ -495,6 +520,7 @@ local COOLDOWN_CLOCK_WRAP = 2^32 / 1000
 local function handleSetCooldown(frame, start, duration, enable, native)
 	if not frame then return end
     local state = State(frame)
+    if state.timerSuppressed then return end
     state.native = native and true or nil
     state.nativeCaptureSkipped = nil
     if enable == 0 or type(start) ~= "number" or type(duration) ~= "number"
@@ -663,6 +689,7 @@ local function CaptureCooldownSources(reconstructSpellbook)
         end
     end
     if GetInventoryItemCooldown and GetInventorySlotInfo then
+        local icd = InternalCooldownsEnabled and LibStub and LibStub("LibInternalCooldowns-1.1", true)
         for i = 1, #INVENTORY_SLOT_NAMES do
             local name = INVENTORY_SLOT_NAMES[i]
             local button = _G["Character" .. name]
@@ -674,7 +701,12 @@ local function CaptureCooldownSources(reconstructSpellbook)
                     inventorySlotIDs[name] = slotID
                 end
                 if slotID then
-                    local start, duration, enable = GetInventoryItemCooldown("player", slotID)
+                    local start, duration, enable
+                    if icd and icd.GetInventoryItemCooldown and (slotID == 13 or slotID == 14) then
+                        start, duration, enable = icd:GetInventoryItemCooldown("player", slotID)
+                    else
+                        start, duration, enable = GetInventoryItemCooldown("player", slotID)
+                    end
                     handleSetCooldown(cooldown, start, duration, enable, true)
                 end
             end

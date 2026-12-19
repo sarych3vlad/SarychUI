@@ -395,6 +395,7 @@ function module:Disable()
             if namePlate.centerContainer then 
                 namePlate.centerContainer:Hide()
                 if namePlate.controlFrame then namePlate.controlFrame:Hide() end
+                if namePlate.secondControlFrame then namePlate.secondControlFrame:Hide() end
                 if namePlate.castFrame then namePlate.castFrame:Hide() end
             end
             if namePlate.mobilityContainer then 
@@ -418,7 +419,7 @@ local SPELL_SETTING_FIELDS = {
     "type", "priority", "enabled", "highlight", "highlightColor", "glowType",
     "useGlowColor", "glowLines", "glowFrequency", "glowLength", "glowThickness",
     "glowScale", "glowBorder", "glowXOffset", "glowYOffset", "allowFromOthers",
-    "customPriority",
+    "customPriority", "duplicateType",
 }
 local defaultSpellEntries
 local function DefaultSpellEntries()
@@ -454,6 +455,31 @@ local function SyncSpellEntry(spellID, spellSettings)
     if entry.enabled ~= nil then entry.enabled = entry.enabled ~= false and entry.enabled ~= 0 end
 end
 
+-- Only fill missing ranks. Keep these links out of CanonicalSpellID so a
+-- profile switch or edit never merges or rewrites explicit per-ID settings.
+local function SyncPlayerRanks(spells)
+    local families = SarychUI.Data and SarychUI.Data.PlatePlayerRanks
+    if not families then return end
+    local data, defaults = _G.SPELL_DATA, DefaultSpellEntries()
+    local links = {}
+    for _, ranks in ipairs(families) do
+        -- Prefer the highest configured player rank for unlisted siblings.
+        for i = #ranks, 1, -1 do
+            local source = CanonicalSpellID(ranks[i])
+            local entry = data[source]
+            if entry and (entry.type == "other" or entry.duplicateType == "other") then
+                for _, id in ipairs(ranks) do
+                    if not data[id] and not defaults[id] and not spells[id] and CanonicalSpellID(id) == id then
+                        links[id] = source
+                    end
+                end
+                break
+            end
+        end
+    end
+    SarychUI.PlatePlayerRankAliases = links
+end
+
 function module:SyncSpellDataFromDB(spellID)
     local db = DB()
     if not db or not _G.SPELL_DATA then return end
@@ -473,9 +499,7 @@ function module:SyncSpellDataFromDB(spellID)
         end
         self._spellDataProfile = db
     end
-    if _G.sarPlatesAuras_RebuildSpellNameIndex then
-        _G.sarPlatesAuras_RebuildSpellNameIndex()
-    end
+    SyncPlayerRanks(db.spells)
 end
 
 -- Detached, versioned settings only. The future exporter can serialize this
@@ -484,7 +508,7 @@ function module:GetPortableSettings()
     local db = DB()
     if not db then return end
     local settings = {}
-    for _, key in ipairs({"enabled", "useAwesomeWotlk", "profileVersion", "profiles", "showUnregisteredDebuffs"}) do
+    for _, key in ipairs({"enabled", "useAwesomeWotlk", "profileVersion", "profiles", "onlyMyAuras", "showUnregisteredDebuffs", "unregisteredDebuffsFromOthers", "disabledGroups"}) do
         if db[key] ~= nil then settings[key] = CopyTable(db[key]) end
     end
     settings.spells = {}
@@ -581,7 +605,7 @@ function module:OnAuraDisplaySettingChanged(key, value)
         _G["sarPlatesAuras_SetAlpha"](value)
     elseif key == "scale" and _G["sarPlatesAuras_SetScale"] then
         _G["sarPlatesAuras_SetScale"](value)
-    elseif key == "cooldownEnabled" or key == "nativeDebuffColors" then
+    elseif key == "cooldownEnabled" or key == "nativeDebuffColors" or key == "secondControl" then
         self:DoAuraRerenderNow()
     end
 
@@ -683,6 +707,7 @@ function module:AddSpell(spellID, spellType, priority, enabled, highlight)
         db.spells[spellID] = saved
         saved.removed = nil
         saved.type = spellType or "other"
+        if saved.duplicateType == saved.type then saved.duplicateType = nil end
         saved.priority = priority or 100
         saved.enabled = enabled ~= false and enabled ~= 0
         if highlight ~= nil then saved.highlight = CopyTable(highlight) end

@@ -5,7 +5,6 @@ local MEDIA = "Interface\\AddOns\\SarychUI\\media\\components\\extensions\\talen
 local BLANK = [[Interface\BUTTONS\WHITE8X8]]
 local COOLTIP_BG = "Interface\\AddOns\\SarychUI\\media\\cooltip\\background"
 local TEX_HIGHLIGHT = MEDIA .. "Highlight.tga"
-local TEX_MELLI = MEDIA .. "Melli.tga"
 -- Default WoW UI font (not ElvUI PT Sans Narrow)
 local FONT_DEFAULT = "Fonts\\FRIZQT__.TTF"
 
@@ -432,101 +431,6 @@ local function StyleButtonText(button)
 	if fs then FontTemplate(fs, nil, BUTTON_FONT_SIZE, "") end
 end
 
-
-local function FixCheckBoxLayers(frame)
-	if not frame then return end
-	local level = frame:GetFrameLevel() or 1
-	if frame.backdrop then
-		if level > 0 then
-			frame.backdrop:SetFrameLevel(level - 1)
-		else
-			frame.backdrop:SetFrameLevel(0)
-		end
-	end
-	local checked = frame.GetCheckedTexture and frame:GetCheckedTexture()
-	if checked then
-		checked:SetDrawLayer("OVERLAY")
-		checked:SetAlpha(1)
-		if frame.backdrop then
-			checked:ClearAllPoints()
-			checked:SetPoint("TOPLEFT", frame.backdrop, "TOPLEFT", -1, 1)
-			checked:SetPoint("BOTTOMRIGHT", frame.backdrop, "BOTTOMRIGHT", 1, -1)
-		end
-	end
-end
-
--- ElvUI checkBoxSkin style (Melli check inside Default box)
-local function HandleCheckBox(frame)
-	if not frame then return end
-	if frame.talentedSkinned then
-		FixCheckBoxLayers(frame)
-		return
-	end
-
-	-- Strip only textures; keep FontString label
-	if frame.GetNumRegions then
-		for i = 1, frame:GetNumRegions() do
-			local region = select(i, frame:GetRegions())
-			if region and region.IsObjectType and region:IsObjectType("Texture") then
-				region:SetTexture(nil)
-				region:SetAlpha(0)
-			end
-		end
-	end
-	if frame.SetNormalTexture then frame:SetNormalTexture("") end
-	if frame.SetPushedTexture then frame:SetPushedTexture("") end
-	if frame.SetHighlightTexture then frame:SetHighlightTexture("") end
-
-	if not frame.backdrop then
-		local bd = CreateFrame("Frame", nil, frame)
-		bd:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -4)
-		bd:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -4, 4)
-		SetTemplate(bd, "Default")
-		frame.backdrop = bd
-	end
-
-	if frame.SetCheckedTexture then
-		frame:SetCheckedTexture(TEX_MELLI)
-		local checked = frame:GetCheckedTexture()
-		if checked then
-			checked:SetVertexColor(VALUE[1], VALUE[2], VALUE[3], 1)
-		end
-	end
-	if frame.SetDisabledCheckedTexture then
-		frame:SetDisabledCheckedTexture(TEX_MELLI)
-		local disabled = frame:GetDisabledCheckedTexture()
-		if disabled then
-			disabled:SetVertexColor(0.6, 0.6, 0.6, 0.8)
-			if frame.backdrop then
-				SetInside(disabled, frame.backdrop, 0, 0)
-			end
-		end
-	elseif frame.SetDisabledTexture then
-		frame:SetDisabledTexture("")
-	end
-
-	FixCheckBoxLayers(frame)
-
-	if frame.label then
-		frame.label:SetAlpha(1)
-		frame.label:Show()
-		if frame.label.SetDrawLayer then frame.label:SetDrawLayer("OVERLAY") end
-		FontTemplate(frame.label, nil, nil, "")
-		-- Old Ui.lua uses width 400 — that covers the box when docked right
-		frame.label:SetHeight(20)
-		frame.label:SetWidth(170)
-	end
-
-	if frame.SetNormalTexture then
-		hooksecurefunc(frame, "SetNormalTexture", function(checkbox, path)
-			if path and path ~= "" then
-				checkbox:SetNormalTexture("")
-			end
-		end)
-	end
-
-	frame.talentedSkinned = true
-end
 
 local function HandleCloseButton(f, point)
 	if not f or f.talentedSkinned then return end
@@ -2729,7 +2633,8 @@ SkinGlyphFrame = function()
 	end
 
 	if frame.checkbox then
-		HandleCheckBox(frame.checkbox)
+		FontTemplate(frame.checkbox.label, nil, nil, "")
+		frame.checkbox:FitGlyphLabel()
 		frame.checkbox:ClearAllPoints()
 		frame.checkbox:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", GLYPH_PAD_X, 8)
 	end

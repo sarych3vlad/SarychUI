@@ -38,15 +38,26 @@ end
 
 function F.Color(seconds, settings, baseColor)
     local color = baseColor or settings.defaultColor or {1, 1, 1, 1}
-    if settings.lastFiveSecondsRed and seconds > 0 and floor(seconds + .5) <= 5 then
+    if settings.lastFiveSecondsRed and seconds > 0 and seconds <= max(1, min(30, tonumber(settings.redThreshold) or 5)) then
         return {1, 0, 0, color[4] or 1}
     end
     return color
 end
 
+-- All three settings are font heights at the reference icon width.
+-- Use local UI units so a scaled parent affects its icon and label together.
+function F.IconFontSize(base, width)
+    return max(1, base * width / 36)
+end
+
+function F.FontSizes(settings)
+    settings = settings or (SarychUI.db and SarychUI.db.profile.modules.cc) or {}
+    return settings.fontSizeSmall or 14, settings.fontSizeMedium or 12, settings.fontSizeLarge or 12
+end
+
 function F.Format(seconds, settings, appearance, context)
     local color = F.Color(seconds, settings, appearance and appearance.baseColor)
-    local small, medium, large = settings.fontSizeSmall or 14, settings.fontSizeMedium or 12, settings.fontSizeLarge or 12
+    local small, medium, large = F.FontSizes(settings)
     if not F.WithinDisplayLimit(seconds, settings) then return "", color, 1, large end
     local compact = F.CompactMinutes(seconds, settings, appearance and appearance.minuteSuffix)
     if compact then
@@ -54,8 +65,6 @@ function F.Format(seconds, settings, appearance, context)
     end
     context = (appearance and appearance.context) or context or "other"
     local threshold = max(1, min(10, tonumber(settings.tenthsThreshold) or 3))
-    -- Existing compact aura/tick views keep their own precision while the
-    -- global override is off. When enabled, its threshold and exclusions win.
     local tenths = settings.showTenths and F.IsTenthsLocationEnabled(settings.tenthsLocations, context)
     if not settings.showTenths and appearance and appearance.decimalThreshold then
         threshold = appearance.decimalThreshold
@@ -66,10 +75,11 @@ function F.Format(seconds, settings, appearance, context)
         return format(" %.1f ", seconds > 0 and max(.1, seconds) or 0), color, .05, small
     end
     if appearance and appearance.compactUnits then
+        local size = seconds < 60 and small or seconds < 600 and medium or large
         if seconds <= 60 then
-            return format(" %d ", ceil(seconds)), color, .1, small
+            return format(" %d ", ceil(seconds)), color, .1, size
         elseif seconds <= 3600 then
-            return format("%d%s", ceil(seconds / 60), appearance.minuteSuffix or minute), color, 1, medium
+            return format("%d%s", ceil(seconds / 60), appearance.minuteSuffix or minute), color, 1, size
         end
         return format("%d%s", ceil(seconds / 3600), appearance.hourSuffix or hour), color, 60, large
     end

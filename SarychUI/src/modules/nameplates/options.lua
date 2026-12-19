@@ -644,12 +644,17 @@ function module:GetOptions()
 	scaleBox.args.scale.suiFadeDisabledRow = true
 	scaleBox.suiTitleAccent = true
 	scaleBox.args.scale.name = "ui.nameplates.indicator_size"
+	local function AppearanceDisabled()
+		local art = SarychUI.ClassicNameplateArt
+		return not (art and art:AppearanceBackend(GetCurrentNameplateMode(), DB()))
+	end
 	local function ClassicDetail(name, order, key, onValue, offValue)
 		return {
 			type = "toggle", name = name, order = order, width = "full",
 			get = function() local db = DB(); return db and db[key] == onValue end,
 			set = function(_, value)
 				local db = DB(); if not db then return end
+				if AppearanceDisabled() then return end
 				db[key] = value and onValue or offValue
 				SyncNameplateControls()
 				module:ApplyNameplateScale()
@@ -703,9 +708,13 @@ function module:GetOptions()
 			},
 			scaleBox = scaleBox,
 			levelBackgroundBox = {
-				type = "group", name = "ui.appearance_c407960b", order = 2, suiTitleAccent = true,
+				type = "group", order = 2, suiBodyDisabled = AppearanceDisabled,
 				hidden = function() return GetCurrentNameplateMode() ~= "classic" end,
 				args = {
+					unavailable = {
+						type = "description", order = 0, name = "ui.native.extension_unavailable", width = "full",
+						hidden = function() return not module:IsAutolosSettingsAvailable() or not AppearanceDisabled() end,
+					},
 					background = ClassicDetail("ui.nameplates.hide_level_background", 1, "classicLevelBackground", "hide", "show"),
 					elite = ClassicDetail("ui.nameplates.hide_elite_dragon", 2, "classicHideElite", true, false),
 					level = ClassicDetail("ui.nameplates.hide_level_skull", 3, "classicHideLevel", true, false),
@@ -884,15 +893,21 @@ function module:GetOptions()
 	distance.args.totemSupport = nil
 	distance.args.distancePosition.hidden = nil
 	distance.args.distanceSettings.hidden = nil
-	distance.suiTitleAccent = true
-	distance.suiBodyDisabled = function() return not module:IsAutolosSettingsAvailable() or not module:IsAutolosEnabled() end
-	distance.suiLiveBodyDisabled = true
-	distance.order = 0
-	distance.name = function()
-		return "|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates:20:20:0:0:256:128:0:38:45:81|t " .. SarychUI:T("ui.options_2ab5f13e2e")
+	local function ExtendedPage(page, title)
+		page.suiTitleAccent = true
+		page.suiLiveBodyDisabled = true
+		page.suiClientModeNote = true
+		page.suiDetailTitleHighlight = true
+		page.name = function()
+			return "|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates:20:20:0:0:256:128:0:38:45:81|t " .. SarychUI:T(title)
+		end
 	end
-	distance.suiClientModeNote = true
-	distance.suiDetailTitleHighlight = true
+	local details = settings.args.levelBackgroundBox
+	ExtendedPage(details, "ui.appearance_c407960b")
+	GuardBodyControls(details, details.args)
+	ExtendedPage(distance, "ui.options_2ab5f13e2e")
+	distance.suiBodyDisabled = function() return not module:IsAutolosSettingsAvailable() or not module:IsAutolosEnabled() end
+	distance.order = 0
 	enabled.disabled = function() return not module:IsAutolosSettingsAvailable() end
 	GuardBodyControls(distance, distance.args)
 	local function GuardDistanceWrites(args)

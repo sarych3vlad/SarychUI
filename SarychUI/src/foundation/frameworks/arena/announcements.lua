@@ -14,7 +14,7 @@ local function Normalize(text)
 end
 local starts = {}
 for _, text in ipairs({
-    "The Arena battle has begun!", "The battle has begun!", "The Arena battle has started!",
+    "The battle in the arena has begun!", "The Arena battle has begun!", "The battle has begun!", "The Arena battle has started!",
     "Бой начался!", "Бой на арене начался!", "Битва на арене началась!",
     "Сражение на арене началось!", "Битва началась!", "Сражение началось!",
     "¡La batalla en arena ha comenzado!", "Der Arenakampf hat begonnen!",
@@ -28,13 +28,21 @@ end
 
 -- Team counters are server-supplied world-state text, not localized Lua globals.
 -- Match only a numbered team/player counter, never the whole world-state frame.
+function Announcements:TeamCount(text)
+    if type(text) ~= "string" then return end
+    -- Ignore color codes and inline texture dimensions when reading the number.
+    text = Normalize((text:gsub("|T.-|t", "")))
+    local count = tonumber(text:match("%d+") or "")
+    if not count then return end
+    if text:find("player", 1, true) then
+        if text:find("gold team", 1, true) then return "gold", count end
+        if text:find("green team", 1, true) then return "green", count end
+    elseif text:find("команд", 1, true) and text:find("игрок", 1, true) then
+        if text:find("золот", 1, true) then return "gold", count end
+        if text:find("зелен", 1, true) or text:find("зелён", 1, true) then return "green", count end
+    end
+end
+
 function Announcements:IsTeamCount(text)
-    if type(text) ~= "string" then return false end
-    text = Normalize(text)
-    if not text:find("%d") then return false end
-    local english = (text:find("gold team", 1, true) or text:find("green team", 1, true))
-        and text:find("player", 1, true)
-    local russian = text:find("команд", 1, true) and text:find("игрок", 1, true)
-        and (text:find("золот", 1, true) or text:find("зелен", 1, true) or text:find("зелён", 1, true))
-    return not not (english or russian)
+    return self:TeamCount(text) ~= nil
 end

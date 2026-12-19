@@ -93,6 +93,74 @@ function module:Initialize()
     end
 end
 
+-- Blizzard stores these checkboxes by message type, shared by all windows.
+local function SyncClassColors(enabled)
+    local function apply(key)
+        local info = ChatTypeInfo[key]
+        if info and (not enabled or not info.colorNameByClass or info.colorNameByClass == 0) then
+            SetChatColorNameByClass(key, enabled)
+        end
+    end
+    for _, row in ipairs(CHAT_CONFIG_CHAT_LEFT) do
+        if not row.noClassColor then
+            local events = ChatTypeGroup[row.type]
+            if events then
+                for _, event in ipairs(events) do
+                    local key = event:match("^CHAT_MSG_(.+)$")
+                    if key then apply(key) end
+                end
+            else
+                apply(row.type)
+            end
+        end
+    end
+    -- Include unused slots so joining or renumbering channels inherits the setting.
+    for key in pairs(ChatTypeInfo) do
+        if key:match("^CHANNEL%d+$") then apply(key) end
+    end
+    if ChatConfigFrame and ChatConfigFrame:IsShown() and ChatConfig_UpdateChatSettings then
+        ChatConfig_UpdateChatSettings()
+    end
+end
+
+local function RecheckClassColors(frame)
+    frame:SetScript("OnUpdate", nil)
+    SyncClassColors(true)
+end
+
+function module:ApplyAlwaysClassColor(enabled)
+    local frame = self.classColorEvents
+    if not enabled then
+        -- Clear once on transition only. Later profile refreshes preserve manual edits.
+        if frame and frame.active then
+            frame.active = nil
+            frame:UnregisterAllEvents()
+            frame:SetScript("OnUpdate", nil)
+            SyncClassColors(false)
+        end
+        return
+    end
+    if not (SetChatColorNameByClass and ChatTypeInfo and ChatTypeGroup and CHAT_CONFIG_CHAT_LEFT) then return end
+    if not frame then
+        frame = CreateFrame("Frame")
+        self.classColorEvents = frame
+        frame:SetScript("OnEvent", function(owner, event, _, checked)
+            if event == "UPDATE_CHAT_COLOR_NAME_BY_CLASS" and checked and checked ~= 0 then return end
+            -- Let Blizzard finish updating ChatTypeInfo before restoring unchecked boxes.
+            owner:SetScript("OnUpdate", RecheckClassColors)
+        end)
+    end
+    if not frame.active then
+        frame.active = true
+        frame:RegisterEvent("UPDATE_CHAT_COLOR_NAME_BY_CLASS")
+        frame:RegisterEvent("UPDATE_CHAT_WINDOWS")
+        frame:RegisterEvent("CHANNEL_UI_UPDATE")
+        frame:RegisterEvent("CHAT_MSG_CHANNEL_NOTICE")
+        frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    end
+    SyncClassColors(true)
+end
+
 -- Channel notices can arrive before the joined-channel list is updated.
 -- Coalesce notifications, read on the next frame, then retry once after 0.5s.
 function module:EnableChannelOptionsUpdates()
@@ -155,6 +223,7 @@ end
 
 -- Disable module
 function module:Disable()
+    self:DisableChatHistoryLimit()
     if SarychUI.ChatEdgeLayout then SarychUI.ChatEdgeLayout:Disable() end
     self:DisableChatFont()
     if self.channelOptionsEvents then
@@ -298,6 +367,7 @@ end
 function module:ApplyAllSettings()
     if SarychUI.ChatEdgeLayout then SarychUI.ChatEdgeLayout:Apply() end
     self:ApplyChatFontSettings()
+    self:ApplyChatHistoryLimit()
     local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName]
     if not db or not db.enabled then 
         -- Если модуль отключен, принудительно отключаем все функции
@@ -356,6 +426,7 @@ function module:ApplyAllSettings()
 
     -- Apply emotion icons + picker settings
     self:ApplyEmotionSettings()
+    self:ApplyAlwaysClassColor(db.alwaysClassColor == true)
     self:ApplyClassMentions()
     
     -- Apply Fast Scroll settings
@@ -415,12 +486,105 @@ end
 -- Only the message font face changes; each window keeps its size and flags.
 local originalChatFonts = {}
 local chatFontActive = false
-local chatFontEvents
-local chatFontHooksInstalled = false
+local historyLimitActive = false
+local windowEvents, windowHooksInstalled
+local originalLimits = {}
+
+local function ForChatWindows(apply)
+    for i = 1, (NUM_CHAT_WINDOWS or 10) do apply(_G["ChatFrame" .. i]) end
+    for _, name in pairs(CHAT_FRAMES or {}) do
+        local index = name:match("^ChatFrame(%d+)$")
+        if not index or tonumber(index) > (NUM_CHAT_WINDOWS or 10) then apply(_G[name]) end
+    end
+end
+
+local function RefreshChatWindows()
+    if chatFontActive then module:ApplyChatFontSettings() end
+    if historyLimitActive then module:ApplyChatHistoryLimit() end
+end
+
+local function WatchChatWindows()
+    if not chatFontActive and not historyLimitActive then
+        if windowEvents then windowEvents:UnregisterAllEvents() end
+        return
+    end
+    if not windowEvents then
+        windowEvents = CreateFrame("Frame")
+        windowEvents:SetScript("OnEvent", RefreshChatWindows)
+    end
+    windowEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
+    windowEvents:RegisterEvent("UPDATE_CHAT_WINDOWS")
+    windowEvents:RegisterEvent("UPDATE_FLOATING_CHAT_WINDOWS")
+    if not windowHooksInstalled then
+        windowHooksInstalled = true
+        for _, name in ipairs({ "FCF_OpenNewWindow", "FCF_OpenTemporaryWindow" }) do
+            if type(_G[name]) == "function" then hooksecurefunc(name, RefreshChatWindows) end
+        end
+    end
+end
+
+-- Some clients empty the message buffer on SetMaxLines. Keep only the newest
+-- entries that fit and replay them only if the client discarded the buffer.
+local function ResizeHistory(frame, limit)
+    local count = frame:GetNumMessages()
+    local saved = {}
+    for i = math.max(1, count - limit + 1), count do
+        saved[#saved + 1] = {frame:GetMessageInfo(i)}
+    end
+    frame:SetMaxLines(limit)
+    if #saved == 0 or frame:GetNumMessages() > 0 then return end
+    -- Bypass per-window formatting hooks for messages already formatted.
+    local meta = getmetatable(frame)
+    local methods = type(meta) == "table" and meta.__index
+    local add = type(methods) == "table" and methods.AddMessage or frame.AddMessage
+    for _, message in ipairs(saved) do
+        local text, access, line, extra = unpack(message, 1, 4)
+        if text then
+            local kind = extra and ChatHistory_GetChatType and ChatHistory_GetChatType(extra)
+            local color = kind and ChatTypeInfo and ChatTypeInfo[kind]
+            add(frame, text, color and color.r or 1, color and color.g or 1, color and color.b or 1,
+                line, false, access, extra)
+        end
+    end
+end
+
+function module:DisableChatHistoryLimit()
+    if not historyLimitActive then return end
+    historyLimitActive = false
+    WatchChatWindows()
+    for frame, state in pairs(originalLimits) do
+        if frame:GetMaxLines() == state.applied and state.original ~= state.applied then
+            ResizeHistory(frame, state.original)
+        end
+        originalLimits[frame] = nil
+    end
+end
+
+function module:ApplyChatHistoryLimit()
+    local profile = SarychUI.db and SarychUI.db.profile
+    local db = profile and profile.modules and profile.modules.chat
+    if not db or not db.enabled
+        or db.historyLimitEnabled ~= true then
+        self:DisableChatHistoryLimit()
+        return
+    end
+    local limit = math.max(128, math.min(2500, math.floor(tonumber(db.historyLimit) or 128)))
+    historyLimitActive = true
+    ForChatWindows(function(frame)
+        if not frame or not frame.GetMaxLines or not frame.SetMaxLines then return end
+        local current = frame:GetMaxLines()
+        if not current or current == limit then return end
+        local state = originalLimits[frame] or { original = current }
+        originalLimits[frame] = state
+        ResizeHistory(frame, limit)
+        state.applied = frame:GetMaxLines()
+    end)
+    WatchChatWindows()
+end
 
 function module:DisableChatFont()
     chatFontActive = false
-    if chatFontEvents then chatFontEvents:UnregisterAllEvents() end
+    WatchChatWindows()
     for frame, original in pairs(originalChatFonts) do
         local _, size, flags = frame:GetFont()
         frame:SetFont(original, size, flags)
@@ -449,29 +613,8 @@ function module:ApplyChatFontSettings()
         if not originalChatFonts[frame] then originalChatFonts[frame] = current end
         if current ~= font then frame:SetFont(font, size, flags) end
     end
-    for i = 1, (NUM_CHAT_WINDOWS or 10) do Apply(_G["ChatFrame" .. i]) end
-    -- Temporary whisper/conversation windows can exceed NUM_CHAT_WINDOWS.
-    for _, name in pairs(CHAT_FRAMES or {}) do Apply(_G[name]) end
-
-    if not chatFontEvents then
-        chatFontEvents = CreateFrame("Frame")
-        chatFontEvents:SetScript("OnEvent", function()
-            if chatFontActive then module:ApplyChatFontSettings() end
-        end)
-    end
-    chatFontEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
-    chatFontEvents:RegisterEvent("UPDATE_CHAT_WINDOWS")
-    chatFontEvents:RegisterEvent("UPDATE_FLOATING_CHAT_WINDOWS")
-    if not chatFontHooksInstalled then
-        chatFontHooksInstalled = true
-        for _, name in ipairs({ "FCF_OpenNewWindow", "FCF_OpenTemporaryWindow" }) do
-            if type(_G[name]) == "function" then
-                hooksecurefunc(name, function()
-                    if chatFontActive then module:ApplyChatFontSettings() end
-                end)
-            end
-        end
-    end
+    ForChatWindows(Apply)
+    WatchChatWindows()
 end
 
 -- Reset all module functionality
@@ -500,7 +643,7 @@ function module:ApplyHotkeysSettings()
     
     -- Используем GetSetting для получения значения с дефолтом, если настройка не установлена
     local chatHotkeysEnabled = GetSetting("chatHotkeysEnabled", 1)
-    if db.generalToolsEnabled ~= 0 and db.generalToolsEnabled ~= false and chatHotkeysEnabled == 1 then
+    if chatHotkeysEnabled == 1 then
         self:EnableHotkeys()
     else
         self:DisableHotkeys()
@@ -613,7 +756,7 @@ function module:ApplyChatCopyingSettings()
     local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName]
     if not db then return end
     
-    if db.generalToolsEnabled ~= 0 and db.generalToolsEnabled ~= false and db.copyOnCtrlClickEnabled == 1 then
+    if db.copyOnCtrlClickEnabled == 1 then
         self:EnableChatCopying()
     else
         self:DisableChatCopying()
@@ -647,8 +790,7 @@ function module:ApplyUrlCopyingSettings()
     local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName]
     if not db then return end
     
-    if db.generalToolsEnabled ~= 0 and db.generalToolsEnabled ~= false
-        and db.copyOnCtrlClickEnabled == 1 and db.urlCopyingEnabled == 1 then
+    if db.copyOnCtrlClickEnabled == 1 and db.urlCopyingEnabled == 1 then
         self:EnableUrlCopying()
     else
         self:DisableUrlCopying()
@@ -687,7 +829,7 @@ function module:ApplyFastScrollSettings()
     local db = SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.modules and SarychUI.db.profile.modules[moduleName]
     if not db then return end
     
-    if db.generalToolsEnabled ~= 0 and db.generalToolsEnabled ~= false and db.fastScrollEnabled == 1 then
+    if db.fastScrollEnabled == 1 then
         self:EnableFastScroll()
     else
         self:DisableFastScroll()
@@ -726,7 +868,7 @@ end
 
 function module:ApplyForeignFactionFilterSettings()
     local db = SarychUI:GetModuleProfile(moduleName)
-    if db and db.enabled and db.generalToolsEnabled ~= 0 and db.generalToolsEnabled ~= false
+    if db and db.enabled
         and db.messageToolsEnabled ~= 0 and db.messageToolsEnabled ~= false
         and db.foreignFactionFilterEnabled == 1 then
         self:EnableForeignFactionFilter()
@@ -1018,6 +1160,7 @@ function module:ApplyClassMentions()
 end
 
 function module:DisableClassMentions()
+    self:ApplyAlwaysClassColor(false)
     if _G.ApplyClassMentions then
         _G.ApplyClassMentions()
     end

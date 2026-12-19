@@ -242,6 +242,11 @@ function SarychUI:StopOptionsTests()
 		local ok, err = pcall(module[method], module, ...)
 		if not ok then geterrorhandler()(err) end
 	end
+	if modules.cc and modules.cc.countdownTesting then Stop(modules.cc, "StopCountdownTest") end
+	local loot = _G.LootAlertFrame
+	if loot and loot.IsPreviewActive and loot:IsPreviewActive() then
+		Stop(loot, "SetPreview", false)
+	end
 	local floating = modules.floating_text
 	local raidRoll = _G.SarychUI_RaidRollTest
 	if raidRoll and raidRoll:IsTestModeEnabled() then
@@ -259,6 +264,11 @@ function SarychUI:StopOptionsTests()
 	if groups and (groups.testCount or groups.pendingTestCount or groups.pendingTest) then
 		Stop(groups, "StopTestMode")
 	end
+	local tracker = (self.extensions and self.extensions.party_abilities) or modules.party_abilities
+	local views = tracker and tracker.Standalone
+	if views and views.testing then Stop(views, "StopPreview", true) end
+	local timers = modules.arena and modules.arena.ArenaTimers
+	if timers and timers.testing then Stop(timers, "StopTestMode") end
 	local arena = profiles.arena
 	if arena and (tonumber(arena.testMode) or 0) > 0 then
 		Stop(modules.arena, "StopTestMode")

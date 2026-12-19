@@ -5,7 +5,7 @@ local SuiTimer = select(2, ...).Compat.Timer
 -- Импорт функций
 local tinsert, tremove = table.insert, table.remove
 local gsub, format = string.gsub, string.format
-local floor, max, min = math.floor, math.max, math.min
+local max, min = math.max, math.min
 local tconcat = table.concat
 
 -- Доступ к сохранённым настройкам (привязано к базе SarychUI)
@@ -54,8 +54,7 @@ local function ApplyHotkeyIfNeeded(editBox)
             return
     end
     
-    local hotkeysOn = sarChat_GetSetting and (sarChat_GetSetting("generalToolsEnabled", 1) == 1)
-        and (sarChat_GetSetting("chatHotkeysEnabled", 1) == 1)
+    local hotkeysOn = sarChat_GetSetting and (sarChat_GetSetting("chatHotkeysEnabled", 1) == 1)
     if not hotkeysOn then 
         return 
     end
@@ -213,53 +212,6 @@ function chatModule:GetChannelOverride(name)
     return ""
 end
 
--- Функция получения сокращения канала (ADAPTIVE)
-local function GetChannelAbbreviation(channelName, channelNumber)
-    if not channelName then return "" end
-    
-    -- Проверяем статус модуля
-    if not SarychUI or not SarychUI.db or not SarychUI.db.profile or not SarychUI.db.profile.modules or not SarychUI.db.profile.modules.chat or not SarychUI.db.profile.modules.chat.enabled then
-        return ""
-    end
-    
-    -- Проверяем, включены ли сокращения
-    local shorteningEnabled = sarChat_GetSetting and (sarChat_GetSetting("channelShorteningEnabled", 1) == 1)
-    if not shorteningEnabled then return "" end
-    
-    if channelNumber then
-        local abbreviation = chatModule:GetChannelOverride(channelName)
-        return (abbreviation:gsub("%%1", function() return tostring(channelNumber) end))
-    end
-
-    -- Для каналов без номера (Guild, Officer, Party, Raid, etc.)
-    local staticChannels = {
-        ["GUILD"] = "abbrGuild",
-        ["OFFICER"] = "abbrOfficer",
-        ["PARTY"] = "abbrParty",
-        ["PARTY_LEADER"] = "abbrPartyLeader",
-        ["PARTY_GUIDE"] = "abbrPartyGuide",
-        ["SAY"] = "abbrSay", ["YELL"] = "abbrYell",
-        ["WHISPER"] = "abbrWhisper", ["WHISPER_INFORM"] = "abbrWhisperInform",
-        ["RAID"] = "abbrRaid",
-        ["RAID_LEADER"] = "abbrRaidLeader",
-        ["RAID_WARNING"] = "abbrRaidWarning",
-        ["BATTLEGROUND"] = "abbrBattleground",
-        ["BATTLEGROUND_LEADER"] = "abbrBattlegroundLeader"
-    }
-    
-    for msgType, settingKey in pairs(staticChannels) do
-        if channelName == msgType or channelName == "CHAT_MSG_" .. msgType then
-            return sarChat_GetSetting and sarChat_GetSetting(settingKey, "") or ""
-        end
-    end
-    
-    return ""
-end
-
--- Let Blizzard format the prefix from the message type. No text from the
--- player's message is searched or replaced for SAY, YELL, GUILD, etc.
-local channelShorteningCache = { active = false }
-local channelFormats = {}
 local channelFormatKeys = {
     GUILD = "abbrGuild", OFFICER = "abbrOfficer",
     PARTY = "abbrParty", PARTY_LEADER = "abbrPartyLeader", PARTY_GUIDE = "abbrPartyGuide",
@@ -269,6 +221,35 @@ local channelFormatKeys = {
     WHISPER = "abbrWhisper", WHISPER_INFORM = "abbrWhisperInform",
 }
 
+local automaticTags = {
+    SAY = "", YELL = "", AFK = "", DND = "",
+    MONSTER_SAY = "", MONSTER_YELL = "", MONSTER_WHISPER = "",
+    GUILD = "[G]", OFFICER = "[O]", PARTY = "[P]", PARTY_LEADER = "[PL]", PARTY_GUIDE = "[DG]",
+    RAID = "[R]", RAID_LEADER = "[RL]", RAID_WARNING = "[RW]",
+    BATTLEGROUND = "[BG]", BATTLEGROUND_LEADER = "[BL]",
+    WHISPER = "[W:From]", WHISPER_INFORM = "[W:To]",
+    BN_WHISPER = "[BN:From]", BN_WHISPER_INFORM = "[BN:To]",
+}
+
+local function GetChannelAbbreviation(channelName, channelNumber)
+    if not channelName or not sarChat_GetSetting("enabled", false)
+        or sarChat_GetSetting("channelShorteningEnabled", 1) ~= 1 then return "" end
+    local auto = sarChat_GetSetting("channelShorteningMode", "manual") == "auto"
+    if channelNumber then
+        if auto then return tostring(channelNumber) end
+        local abbreviation = chatModule:GetChannelOverride(channelName)
+        return (abbreviation:gsub("%%1", function() return tostring(channelNumber) end))
+    end
+    local chatType = channelName:gsub("^CHAT_MSG_", "")
+    if auto then return automaticTags[chatType] or "" end
+    local key = channelFormatKeys[chatType]
+    return key and sarChat_GetSetting(key, "") or ""
+end
+
+-- Let Blizzard format the prefix from the message type. No text from the
+-- player's message is searched or replaced for SAY, YELL, GUILD, etc.
+local channelShorteningCache = { active = false }
+local channelFormats = {}
 chatModule.channelFormatKeys = channelFormatKeys
 
 function chatModule:GetChannelFormatLabel(chatType)
@@ -291,6 +272,7 @@ local function RestoreChannelFormats()
     end
     channelFormats = {}
     channelShorteningCache.active = false
+    channelShorteningCache.auto = false
 end
 _G.RestoreChannelShorteningFormats = RestoreChannelFormats
 
@@ -300,6 +282,23 @@ local function RefreshChannelShorteningCache()
     channelShorteningCache.active = (db.enabled == true or db.enabled == 1)
         and sarChat_GetSetting("channelShorteningEnabled", 1) == 1
     if not channelShorteningCache.active then return end
+    if db.channelShorteningMode == "auto" then
+        channelShorteningCache.auto = true
+        channelShorteningCache.brackets = db.channelSquareBrackets == true
+        for chatType, tag in pairs(automaticTags) do
+            local name = "CHAT_" .. chatType .. "_GET"
+            local original = _G[name]
+            if type(original) == "string" then
+                -- Leader and guide links target the parent channel.
+                local link = original:match("(|Hchannel:[^|]+|h)")
+                local label = link and (link .. tag .. "|h") or tag
+                local prefix = (tag ~= "" and label .. " " or "") .. "%s: "
+                channelFormats[name] = { original = original, applied = prefix }
+                _G[name] = prefix
+            end
+        end
+        return
+    end
     for chatType, key in pairs(channelFormatKeys) do
         local rep = ResolveChannelAbbrev(key)
         local name = "CHAT_" .. chatType .. "_GET"
@@ -320,6 +319,7 @@ local function RefreshChannelShorteningCache()
 end
 
 -- Функция применения сокращений к сообщению чата (locale-aware via Blizzard / CHATBAR_*)
+local stampFormat, stampSecond, stampPrefix
 local function ApplyChannelShortening(message, chatType, channelName, channelNumber)
     if not message or message == "" then return message end
 
@@ -328,6 +328,35 @@ local function ApplyChannelShortening(message, chatType, channelName, channelNum
     end
 
     local text = tostring(message)
+    -- FrameXML already prepends BetterDate. Reset to the channel color before the body.
+    local fmt = CHAT_TIMESTAMP_FORMAT
+    if fmt and text:find("^%d%d:") then
+        local now = time()
+        if fmt ~= stampFormat or now ~= stampSecond then
+            stampFormat, stampSecond, stampPrefix = fmt, now, BetterDate(fmt, now)
+        end
+        if stampPrefix ~= "" and text:sub(1, #stampPrefix) == stampPrefix then
+            text = "|cff909090" .. stampPrefix .. "|r" .. text:sub(#stampPrefix + 1)
+        end
+    end
+
+    local body
+    if channelShorteningCache.auto then
+        -- Only remove a status immediately before the sender, never in the message.
+        local sender = text:find("|H[B]?N?player:")
+        if sender then
+            body, text = text:sub(sender), text:sub(1, sender - 1)
+            -- Blizzard already encloses the colored sender in brackets.
+            if not channelShorteningCache.brackets then
+                body = body:gsub("^(|H[B]?N?player:[^|]+|h)%[([^%]]+)%](|h:)", "%1%2%3", 1)
+            end
+            if CHAT_FLAG_AFK and text:sub(-#CHAT_FLAG_AFK) == CHAT_FLAG_AFK then
+                text = text:sub(1, -#CHAT_FLAG_AFK - 1)
+            elseif CHAT_FLAG_DND and text:sub(-#CHAT_FLAG_DND) == CHAT_FLAG_DND then
+                text = text:sub(1, -#CHAT_FLAG_DND - 1)
+            end
+        end
+    end
 
     -- Replace only channel hyperlink labels, never matching text in the message body.
     -- Ordinary chat uses channel:channel:N; Blizzard's channel lists use
@@ -335,6 +364,10 @@ local function ApplyChannelShortening(message, chatType, channelName, channelNum
     text = text:gsub("(|Hchannel:([^|]+)|h)(.-)(|h)", function(link, target, label, close)
         local number = target:match("^%d+$") or target:lower():match("^channel:(%d+)$")
         if not number then return link .. label .. close end
+        if channelShorteningCache.auto then
+            local display = channelShorteningCache.brackets and ("[" .. number .. "]") or (number .. ".")
+            return link .. display .. close
+        end
         local id, name = GetChannelName(tonumber(number))
         if not id or id == 0 or not name then return link .. label .. close end
         local abbreviation = chatModule:GetChannelOverride(name)
@@ -343,7 +376,7 @@ local function ApplyChannelShortening(message, chatType, channelName, channelNum
         return link .. abbreviation .. close
     end)
 
-    return text
+    return body and (text .. body) or text
 end
 
 local function PrepareChatCopyText(msg)
@@ -396,24 +429,6 @@ local function CreateChatCopyWindow()
         tinsert(_G.UISpecialFrames, "SarychUI_ChatCopyFrame")
     end
 
-    -- Define centralized cleanup logic
-    local function PerformChatCopyFrameCleanup()
-        local editorToClose = _G.SarychUI_ChatCopyEdit
-        if editorToClose then
-            if editorToClose:IsShown() and editorToClose:HasFocus() then
-                editorToClose:ClearFocus()
-            end
-            editorToClose:SetText("")
-            editorToClose:Hide()
-            if _G.SarychUI_ChatCopyScroll and _G.SarychUI_ChatCopyScroll:GetScrollChild() == editorToClose then
-                _G.SarychUI_ChatCopyScroll:SetScrollChild(nil)
-            end
-        end
-        _G.SarychUI_ChatCopyEdit = nil
-    end
-
-    frame:SetScript("OnHide", PerformChatCopyFrameCleanup)
-
     ----------------------------------------
     -- 2) Title bar (drag/resize/close) --
     ----------------------------------------
@@ -430,7 +445,8 @@ local function CreateChatCopyWindow()
     title.count = title:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     title.count:SetPoint("LEFT", 9, 0)
     title.count:SetFont(title.count:GetFont(), 16)
-    title.count:SetText(L and (L["Messages"] or "Сообщения: 0") or "Сообщения: 0")
+    local countFormat = L and L["Messages"] or "Сообщения: %d"
+    title.count:SetText(countFormat:format(0))
 
     -- drag-to-size & close hint
     title.hint = title:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
@@ -440,10 +456,7 @@ local function CreateChatCopyWindow()
     title.hint:SetWidth(600 - title.count:GetStringWidth() - 30)
     title.hint:SetJustifyH("RIGHT")
 
-    -- Forward declare functions
-    local Close, ShowChatbox, ResizeEdit, ScrollToBottomReliable
-
-    Close = function()
+    local function Close()
         if frame:IsShown() then
             frame:Hide()
         end
@@ -464,8 +477,8 @@ local function CreateChatCopyWindow()
             frame:SetSize(600, 170)
             frame:ClearAllPoints()
             frame:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 130)
-    end
-end)
+        end
+    end)
 
     ----------------------------------------
     -- 3) ScrollFrame (ElvUI)           --
@@ -479,226 +492,428 @@ end)
     sb:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 3, -16)
     sb:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 3, 16)
 
-    -- right-click to close on all areas
-    frame:HookScript("OnMouseDown", function(_, btn)
-        if btn == "RightButton" then
-            Close()
-        end
-    end)
-    scroll:HookScript("OnMouseDown", function(_, btn)
-        if btn == "RightButton" then
-            Close()
-        end
-    end)
+    local canvas = CreateFrame("Frame", nil, scroll)
+    local width = 600 - 26 - 34
+    canvas:SetWidth(width)
+    canvas:SetHeight(1)
+    scroll:SetScrollChild(canvas)
 
-    -- dynamically resize edit-box height
-    ResizeEdit = function(count)
-        local currentEdit = _G.SarychUI_ChatCopyEdit
-        if not currentEdit then return end
-        local _, size = currentEdit:GetFont()
-        local needed = count * (size + 2)
-        currentEdit:SetHeight(max(needed, scroll:GetHeight()))
+    local scheduler = SarychUI.UpdateScheduler
+    local pool, history, cached = {}, nil, nil
+    local batchSize = 24
+
+    local function CloseOnRightClick(_, button)
+        if button == "RightButton" then Close() end
     end
+    frame:HookScript("OnMouseDown", CloseOnRightClick)
+    scroll:HookScript("OnMouseDown", CloseOnRightClick)
 
-    -- scroll with mouse-wheel
-    scroll:SetScript("OnMouseWheel", function(self, delta)
-        local currentEdit = _G.SarychUI_ChatCopyEdit
-        local maxScrollRange = self:GetVerticalScrollRange()
-        if not maxScrollRange or maxScrollRange <= 0 then return end
-        local currentScroll = self:GetVerticalScroll()
-        local viewHeight = self:GetHeight()
-        local stepAmount
-        if IsAltKeyDown() then
-            stepAmount = viewHeight
-        else
-            local fontHeight = 14
-            if currentEdit and currentEdit:IsShown() then
-                local _, fh = currentEdit:GetFont()
-                if fh and fh > 0 then
-                    fontHeight = fh
-                end
-            end
-            local linesToScroll = 3
-            stepAmount = fontHeight * linesToScroll
-        end
-        local newScrollPosition
-        if delta > 0 then
-            newScrollPosition = IsShiftKeyDown() and 0 or (currentScroll - stepAmount)
-        else
-            newScrollPosition = IsShiftKeyDown() and maxScrollRange or (currentScroll + stepAmount)
-        end
-        newScrollPosition = max(0, newScrollPosition)
-        newScrollPosition = min(newScrollPosition, maxScrollRange)
-        self:SetVerticalScroll(newScrollPosition)
-    end)
-
-    ----------------------------------------
-    -- 4) Populate on Ctrl+Click tabs    --
-    ----------------------------------------
     local chatTypeIndexToName = {}
     for chatType in pairs(ChatTypeInfo) do
         chatTypeIndexToName[GetChatTypeIndex(chatType)] = chatType
     end
 
-    local function SnapScrollToBottom(scrollInstance)
-        if not scrollInstance or not scrollInstance:IsShown() then
-            return 0
+    local function MessageColor(colors, lineID)
+        local info = ChatTypeInfo[chatTypeIndexToName[lineID]]
+        if not info then return "|cffffffff" end
+        if not colors[info] then
+            colors[info] = format("|cff%02x%02x%02x", (info.r or 1) * 255, (info.g or 1) * 255, (info.b or 1) * 255)
         end
-        local range = scrollInstance:GetVerticalScrollRange() or 0
-        if range < 0 then
-            range = 0
-        end
-        scrollInstance:SetVerticalScroll(range)
-        local sb = scrollInstance.ScrollBar or _G.SarychUI_ChatCopyScrollScrollBar
-        if sb and sb.SetMinMaxValues and sb.SetValue then
-            sb:SetMinMaxValues(0, range)
-            sb:SetValue(range)
-        end
-        return range
+        return colors[info]
     end
 
-    -- Content height / scroll range settle after Show(); keep snapping to bottom until stable.
-    ScrollToBottomReliable = function(scrollInstance, editInstance, maxAttempts)
-        maxAttempts = maxAttempts or 30
-        local lastHeight, lastRange = -1, -1
-        local attempts = 0
-        local function tryScroll()
-            attempts = attempts + 1
-            if not scrollInstance or not frame:IsShown() then
-                return
-            end
-            if editInstance and editInstance:IsShown() then
-                local curHeight = editInstance:GetHeight() or 0
-                local range = SnapScrollToBottom(scrollInstance)
-                local stillGrowing = (curHeight ~= lastHeight) or (range ~= lastRange)
-                lastHeight, lastRange = curHeight, range
-                if stillGrowing and attempts < maxAttempts then
-                    After(0.02, tryScroll)
-                elseif attempts < 3 then
-                    -- One extra push after layout finishes (ScrollFrame often resets to top once).
-                    After(0.02, tryScroll)
-                end
-            elseif attempts < maxAttempts then
-                After(0.02, tryScroll)
-            end
+    local function FormatLines(h, first, last)
+        local lines = {}
+        for i = first, last do
+            local msg = PrepareChatCopyText(h.messages[i])
+            local hex = h.colors[i]
+            if msg:find("|r", 1, true) then msg = msg:gsub("|r", "|r" .. hex) end
+            lines[#lines + 1] = hex .. msg .. "|r"
         end
-        tryScroll()
+        return tconcat(lines, "\n")
     end
 
-    -- When scroll range changes after SetText, Blizzard resets to top - snap back down while opening.
+    local function DistanceFromBottom(h)
+        return h.pending or max(0, scroll:GetVerticalScrollRange() - scroll:GetVerticalScroll())
+    end
+
+    local function ScrollTo(offset)
+        local value = max(0, min(scroll:GetVerticalScrollRange(), offset))
+        if scroll:GetVerticalScroll() ~= value then scroll:SetVerticalScroll(value) end
+    end
+
+    -- Adjacent editors share a native anchor. Their positions never depend
+    -- on a guessed line count or on a cached offset in the scrollbar.
+    local function Layout(h, distance)
+        local height = 0
+        for i = 1, #h do
+            height = height + h[i]:GetHeight()
+        end
+        h.view = scroll:GetHeight()
+        canvas:SetHeight(max(1, height))
+        scroll:UpdateScrollChildRect()
+        local range = scroll:GetVerticalScrollRange()
+        h.range = range
+        h.pending = math.abs(range - max(0, height - scroll:GetHeight())) > 0.5 and distance or nil
+        ScrollTo(h.toTop and 0 or range - distance)
+    end
+
     scroll:HookScript("OnScrollRangeChanged", function(self)
-        if frame._suiSnapToBottom and frame:IsShown() then
-            SnapScrollToBottom(self)
-        end
+        local h = history
+        if not h or h.busy then return end
+        local range = self:GetVerticalScrollRange()
+        local distance = h.pending
+        if not distance and h.range and self:GetVerticalScroll() >= h.range - 0.5 then distance = 0 end
+        h.range, h.pending = range, nil
+        if distance then ScrollTo(h.toTop and 0 or range - distance) end
     end)
 
-    ShowChatbox = function(chatFrame)
-        -- Clean up previous edit box if one exists
-        if _G.SarychUI_ChatCopyEdit then
-            local oldEdit = _G.SarychUI_ChatCopyEdit
-            oldEdit:Hide()
-            oldEdit:SetText("")
-            if _G.SarychUI_ChatCopyScroll and _G.SarychUI_ChatCopyScroll:GetScrollChild() == oldEdit then
-                _G.SarychUI_ChatCopyScroll:SetScrollChild(nil)
-            end
-        end
-        _G.SarychUI_ChatCopyEdit = nil
-
-        local edit = CreateFrame("EditBox", nil, scroll)
-        edit:SetFontObject(ChatFontNormal)
-        edit:SetMultiLine(true)
-        edit:SetMaxLetters(0)
-        edit:SetAutoFocus(false)
-        edit:EnableMouse(true)
-        edit:EnableMouseWheel(true)
-        edit:SetPoint("TOPLEFT", scroll, "TOPLEFT", 0, 0)
-        edit:SetWidth(scroll:GetWidth())
-        scroll:SetScrollChild(edit)
-        _G.SarychUI_ChatCopyEdit = edit
-
-        edit:HookScript("OnCursorChanged", function(self_hooked_edit)
-            if not IsMouseButtonDown("LeftButton") and not IsMouseButtonDown("RightButton") then
-                After(0.02, function()
-                    local currentEdit = _G.SarychUI_ChatCopyEdit
-                    local currentScroll = _G.SarychUI_ChatCopyScroll
-                    if not currentEdit or not currentEdit:IsShown() or currentEdit ~= self_hooked_edit then return end
-                    local fontHeight = select(2, currentEdit:GetFont()) or 14
-                    local cursorPos = currentEdit:GetCursorPosition()
-                    local text = currentEdit:GetText()
-                    local n = 0
-                    for i = 1, cursorPos do
-                        if text:sub(i, i) == "\n" then
-                            n = n + 1
-            end
+    local function FreeBox(box)
+        box:ClearFocus()
+        box:Hide()
+        box:ClearAllPoints()
+        box:SetText("")
+        box.mark = nil
     end
-                    local line = n + 1
-                    local totalLines = 1
-                    for _ in text:gmatch("\n") do
-                        totalLines = totalLines + 1
-                    end
-                    local scrollMax = currentScroll:GetVerticalScrollRange()
-                    if line == totalLines then
-                        currentScroll:SetVerticalScroll(scrollMax)
-                    else
-                        local scrollMin = currentScroll:GetVerticalScroll()
-                        local scrollHeight = currentScroll:GetHeight()
-                        local minLine = floor(scrollMin / fontHeight + 1.5)
-                        local maxLine = floor((scrollMin + scrollHeight) / fontHeight + 0.5)
-                        if line < minLine then
-                            currentScroll:SetVerticalScroll((line - 1) * fontHeight)
-                        elseif line > maxLine then
-                            currentScroll:SetVerticalScroll(max(0, (line - floor(scrollHeight / fontHeight)) * fontHeight))
-                        end
-                    end
-                end)
+
+    -- A hidden document is inert. Keep only the last tab and resume an
+    -- interrupted fill on the next click if its snapshot is still valid.
+    local function Suspend()
+        local h = history
+        if not h then return end
+        scheduler:CancelQueued(frame)
+        history, cached = nil, h
+        h.drag, h.home, h.toTop = nil, nil, nil
+        for i = 1, #h do
+            local box = h[i]
+            if box:HasFocus() or box == _G.SarychUI_ChatCopyEdit then
+                box:ClearFocus()
+                box:HighlightText(0, 0)
             end
-        end)
+            box.mark = nil
+        end
+    end
+    frame:SetScript("OnHide", Suspend)
 
-        edit:HookScript("OnMouseDown", function(_, btn)
-            if btn == "RightButton" then
-                Close()
-            end
-        end)
-        edit:SetScript("OnEscapePressed", Close)
+    local function Discard(keepFirst)
+        if not cached then return end
+        for i = #cached, 1, -1 do
+            local box = cached[i]
+            if not keepFirst or box ~= pool[1] then FreeBox(box) end
+        end
+        cached = nil
+        _G.SarychUI_ChatCopyEdit = pool[1]
+    end
 
-        edit:ClearFocus()
-        edit:SetText("")
-        local num = chatFrame:GetNumMessages()
+    function frame:ResetCopy()
+        Close()
+        Discard(false)
+        _G.SarychUI_CurrentChatSource = nil
+    end
 
-        if num == 0 then
-            title.count:SetText(L and (L["Messages"] or "Сообщения: 0") or "Сообщения: 0")
-            ResizeEdit(0)
-            frame:Show()
+    -- Only a selection spanning editors needs a continuous native buffer.
+    -- Keep the editor that owns the focus and the mouse drag.
+    local function JoinForSelection(box, all)
+        local h = history
+        if not h or h.busy then return end
+        if #h == 1 and h.remaining == 0 then
+            if all then box:HighlightText() end
             return
         end
+        scheduler:CancelQueued(frame)
+        local distance = DistanceFromBottom(h)
+        local cursor = box:GetCursorPosition()
+        local anchor = box.mark or cursor
+        local parts, prefix = {}, 0
+        h.busy, h.toTop, h.home = true, nil, nil
+        if h.remaining > 0 then
+            parts[1] = FormatLines(h, 1, h.remaining)
+            prefix = #parts[1] + 1
+        end
+        local before = true
+        for i = #h, 1, -1 do
+            local other = h[i]
+            local text = other:GetText()
+            parts[#parts + 1] = text
+            if other == box then before = false end
+            if before then prefix = prefix + #text + 1 end
+            if other ~= box then FreeBox(other) end
+            h[i] = nil
+        end
+        h[1], h.remaining, h.joined = box, 0, true
+        box:ClearAllPoints()
+        box:SetPoint("BOTTOMLEFT", canvas, "BOTTOMLEFT", 0, 0)
+        box:SetText(tconcat(parts, "\n"))
+        Layout(h, distance)
+        if all then
+            box:HighlightText()
+        else
+            box.mark = prefix + anchor
+            box:SetCursorPosition(prefix + cursor)
+            box:HighlightText(prefix + min(anchor, cursor), prefix + max(anchor, cursor))
+        end
+        _G.SarychUI_ChatCopyEdit = box
+        h.busy = nil
+    end
 
-        local lines, count = {}, 0
-        for i = 1, num do
-            local msg, _, lineID = chatFrame:GetMessageInfo(i)
+    local function FocusEdge(h, top)
+        local box = top and h[#h] or h[1]
+        box:SetFocus()
+        box:SetCursorPosition(top and 0 or #box:GetText())
+        _G.SarychUI_ChatCopyEdit = box
+        ScrollTo(top and 0 or scroll:GetVerticalScrollRange())
+    end
+
+    local function ScrollMessages(_, delta)
+        local h = history
+        if not h then return end
+        if h.drag and h.drag.mark and IsMouseButtonDown("LeftButton") then
+            JoinForSelection(h.drag, false)
+        end
+        h.pending, h.home, h.toTop = nil, nil, nil
+        if IsShiftKeyDown() then
+            h.toTop = delta > 0 and h.remaining > 0
+            ScrollTo(delta > 0 and 0 or scroll:GetVerticalScrollRange())
+            return
+        end
+        local _, fontHeight = h[1]:GetFont()
+        local step = IsAltKeyDown() and scroll:GetHeight() or (fontHeight or 14) * 3
+        ScrollTo(scroll:GetVerticalScroll() + (delta > 0 and -step or step))
+    end
+    scroll:SetScript("OnMouseWheel", ScrollMessages)
+
+    local function KeyDown(self, key)
+        local h = history
+        if not h or not IsControlKeyDown() then return end
+        if key == "A" then
+            JoinForSelection(self, true)
+        elseif key == "HOME" or key == "END" then
+            local top = key == "HOME"
+            h.home, h.toTop = top and h.remaining > 0, top and h.remaining > 0
+            FocusEdge(h, top)
+        end
+    end
+
+    local function CursorChanged(self, _, y, _, height)
+        local h = history
+        if not h or h.busy or not self:HasFocus() or IsMouseButtonDown("LeftButton") or IsMouseButtonDown("RightButton") then return end
+        local cursor = -y
+        for i = #h, 1, -1 do
+            if h[i] == self then break end
+            cursor = cursor + h[i]:GetHeight()
+        end
+        local top = scroll:GetVerticalScroll()
+        if cursor < top then
+            ScrollTo(cursor)
+        elseif cursor + height > top + scroll:GetHeight() then
+            ScrollTo(cursor + height - scroll:GetHeight())
+        end
+    end
+
+    local function SizeChanged()
+        local h = history
+        if not h or h.busy then return end
+        h.busy = true
+        Layout(h, DistanceFromBottom(h))
+        h.busy = nil
+    end
+
+    local function GetBox(index)
+        if pool[index] then return pool[index] end
+        local box = CreateFrame("EditBox", nil, canvas)
+        pool[index] = box
+        box:SetFontObject(ChatFontNormal)
+        box:SetMultiLine(true)
+        box:SetMaxLetters(0)
+        box:SetAutoFocus(false)
+        box:SetWidth(width)
+        box:EnableMouse(true)
+        box:EnableMouseWheel(true)
+        box:SetScript("OnMouseWheel", ScrollMessages)
+        box:SetScript("OnEscapePressed", Close)
+        box:SetScript("OnCursorChanged", CursorChanged)
+        box:SetScript("OnSizeChanged", function()
+            if cached and not history then cached.resize = true end
+            SizeChanged()
+        end)
+        box:SetScript("OnTextChanged", function(_, userInput)
+            if userInput and history then history.edited = true end
+        end)
+        box:HookScript("OnKeyDown", KeyDown)
+        box:HookScript("OnMouseDown", function(self, button)
+            if button == "LeftButton" and history then
+                history.drag, self.mark = self, self:GetCursorPosition()
+                _G.SarychUI_ChatCopyEdit = self
+            end
+            CloseOnRightClick(self, button)
+        end)
+        box:HookScript("OnMouseUp", function(self)
+            self.mark = nil
+            if history then history.drag = nil end
+        end)
+        box:HookScript("OnLeave", function(self)
+            if self.mark and IsMouseButtonDown("LeftButton") then JoinForSelection(self, false) end
+        end)
+        return box
+    end
+
+    _G.SarychUI_ChatCopyEdit = GetBox(1)
+    pool[1]:Hide()
+
+    local function AddBlock(h, amount)
+        local last = h.remaining
+        local first = max(1, last - amount + 1)
+        local previous = h[#h]
+        local box = GetBox(#h + 1)
+        h[#h + 1], h.remaining = box, first - 1
+        box:SetPoint("BOTTOMLEFT", previous or canvas, previous and "TOPLEFT" or "BOTTOMLEFT", 0, 0)
+        box.lines = last - first + 1
+        box:SetText(FormatLines(h, first, last))
+        box:HighlightText(0, 0)
+        box:Show()
+    end
+
+    -- A bounded slice of the existing scheduler. No scroll or selection
+    -- event needs to refill an editor that was already displayed.
+    local function LoadEarlier(h)
+        if h ~= history or not frame:IsShown() then return end
+        local distance = DistanceFromBottom(h)
+        local started = debugprofilestop()
+        h.busy = true
+        for i = 1, 4 do
+            AddBlock(h, batchSize)
+            if h.remaining == 0 or debugprofilestop() - started >= 1.5 then break end
+        end
+        Layout(h, distance)
+        h.busy = nil
+        if h.remaining > 0 then
+            scheduler:Queue(frame, LoadEarlier, h)
+        elseif h.home then
+            h.home = nil
+            FocusEdge(h, true)
+        end
+    end
+
+    local function NewSnapshot(old, prefix)
+        local h = {messages = {}, colors = {}}
+        for i = 1, prefix do
+            h.messages[i], h.colors[i] = old.messages[i], old.colors[i]
+        end
+        return h
+    end
+
+    -- Count alone misses a full rolling chat buffer. Check the actual rows
+    -- and their colours, without formatting or allocating a second copy on a hit.
+    local function Snapshot(source, old)
+        local count, palette, h = 0, {}, old
+        for i = 1, source:GetNumMessages() do
+            local msg, _, lineID = source:GetMessageInfo(i)
             if msg then
-                msg = PrepareChatCopyText(msg)
-                local info = ChatTypeInfo[chatTypeIndexToName[lineID]]
-                local r, g, b = (info and info.r) or 1, (info and info.g) or 1, (info and info.b) or 1
-                local hex = format("|cff%02x%02x%02x", r * 255, g * 255, b * 255)
-                msg = hex .. msg:gsub("|r", "|r" .. hex) .. "|r"
-                tinsert(lines, msg)
                 count = count + 1
+                local color = MessageColor(palette, lineID)
+                if h == old and (not old or old.messages[count] ~= msg or old.colors[count] ~= color) then
+                    h = NewSnapshot(old, count - 1)
+                end
+                if h ~= old then h.messages[count], h.colors[count] = msg, color end
             end
         end
+        if not h or count < #h.messages then h = NewSnapshot(old, count) end
+        return h, count
+    end
 
-        title.count:SetText((L and (L["Messages"] or "Сообщения: %d") or "Сообщения: %d"):format(count))
-        edit:SetText(tconcat(lines, "\n"))
-        ResizeEdit(count)
-        frame._suiSnapToBottom = true
-        frame:Show()
-        SnapScrollToBottom(scroll)
-        ScrollToBottomReliable(scroll, edit, 30)
-        After(0.15, function()
-            if frame:IsShown() then
-                SnapScrollToBottom(scroll)
+    -- Find the old suffix retained at the start of the new snapshot. Verify
+    -- the entire candidate (duplicate lines, colours, clears and filter changes).
+    local function Overlap(old, h, count)
+        local last = #old.messages
+        for n = min(count, last), 1, -1 do
+            local drop = last - n
+            if old.messages[drop + 1] == h.messages[1] and old.messages[last] == h.messages[n] then
+                for i = 1, n do
+                    if old.messages[drop + i] ~= h.messages[i] or old.colors[drop + i] ~= h.colors[i] then
+                        return 0
+                    end
+                end
+                return n
             end
-            frame._suiSnapToBottom = nil
-        end)
+        end
+        return 0
+    end
+
+    -- Preserve the middle editors. Only the newest and oldest blocks can
+    -- change on append/eviction. A large backlog uses the bounded loader.
+    local function ReuseBlocks(old, h, count, initial)
+        if count - #old.messages >= initial + batchSize then return false end
+        local common = Overlap(old, h, count)
+        local added = count - common
+        if common == 0 or added >= initial + batchSize then return false end
+        local newest = min(common, old[1].lines) + added
+        local second
+        if newest >= initial + batchSize then
+            -- Rotate one spare editor to the bottom. Keep the rest anchored.
+            local index = #old + 1
+            local box = GetBox(index)
+            tremove(pool, index)
+            tinsert(pool, 1, box)
+            box:SetPoint("BOTTOMLEFT", canvas, "BOTTOMLEFT", 0, 0)
+            old[1]:ClearAllPoints()
+            old[1]:SetPoint("BOTTOMLEFT", box, "TOPLEFT", 0, 0)
+            newest = added >= initial and added or newest - batchSize
+            second = old[1].lines - (newest - added)
+            box.lines = 0
+            tinsert(old, 1, box)
+        end
+        local last = count
+        for i = 1, #old do
+            local box = old[i]
+            if last == 0 then
+                FreeBox(box)
+            else
+                local length = i == 1 and newest or min(last, box.lines)
+                if i == 2 and second then length = min(length, second) end
+                if length ~= box.lines or (i == 1 and added > 0) then
+                    box:SetText(FormatLines(h, last - length + 1, last))
+                    box:HighlightText(0, 0)
+                    box:Show()
+                    box.lines = length
+                end
+                h[i], last = box, last - length
+            end
+        end
+        h.remaining = last
+        return true
+    end
+
+    local function ShowChatbox(chatFrame)
+        Suspend()
+        local icons = sarChat_GetSetting("emotionIcons", 1)
+        local old = cached
+        if old and (old.source ~= chatFrame or old.icons ~= icons or old.edited) then old = nil end
+        local h, count = Snapshot(chatFrame, old)
+        h.source, h.icons, h.busy = chatFrame, icons, true
+        history = h
+        if h ~= old then
+            local _, size = pool[1]:GetFont()
+            local initial = max(batchSize, math.ceil(scroll:GetHeight() / max(1, size or 14)) + 6)
+            if not old or old.joined or not ReuseBlocks(old, h, count, initial) then
+                Discard(true)
+                h.remaining = count
+                AddBlock(h, initial)
+            end
+            title.count:SetText(countFormat:format(count))
+        end
+        cached = nil
+        _G.SarychUI_ChatCopyEdit = h[1]
+        -- Position the hidden document before showing it. Reopening at the
+        -- bottom does not need another scroll range calculation.
+        if h ~= old or h.resize or h.pending or h.view ~= scroll:GetHeight() then
+            h.resize = nil
+            Layout(h, 0)
+        else
+            ScrollTo(scroll:GetVerticalScrollRange())
+        end
+        h.busy = nil
+        frame:Show()
+        if h.remaining > 0 then scheduler:Queue(frame, LoadEarlier, h) end
     end
 
     -- Store references
@@ -713,6 +928,7 @@ end
 local function EnableChatCopying(enabled)
     if not enabled then 
         _G.SarychUI_ChatCopyingEnabled = false
+        if _G.SarychUI_ChatCopyFrame then _G.SarychUI_ChatCopyFrame:ResetCopy() end
         return 
     end
     
@@ -737,8 +953,7 @@ local function EnableChatCopying(enabled)
                 end
                 
                 -- Проверяем настройку
-                local copyEnabled = sarChat_GetSetting and (sarChat_GetSetting("generalToolsEnabled", 1) == 1)
-                    and (sarChat_GetSetting("copyOnCtrlClickEnabled", 1) == 1)
+                local copyEnabled = sarChat_GetSetting and (sarChat_GetSetting("copyOnCtrlClickEnabled", 1) == 1)
                 if not copyEnabled then
                     return
                 end
@@ -776,7 +991,7 @@ local function DisableChatCopying()
     
     -- Скрываем окно копирования
     if _G.SarychUI_ChatCopyFrame then
-        _G.SarychUI_ChatCopyFrame:Hide()
+        _G.SarychUI_ChatCopyFrame:ResetCopy()
     end
 end
 
@@ -838,16 +1053,20 @@ function makeClickable(self, event, msg, ...)
     return false, msg, ...
 end
 
--- Функция обработки клика по URL
-local SetItemRef_orig = SetItemRef
-function ClickURL_SetItemRef(link, text, button)
-    if link:sub(1, 3) == "url" then
-        local url = link:sub(5)
-        -- Проверяем настройку
-        if sarChat_GetSetting and sarChat_GetSetting("copyLinksEnabled", 1) ~= 1 then
-            return SetItemRef_orig(link, text, button)
+-- Подмена SetItemRef лишает меню игрока защищённого контекста (UnitPopup TARGET).
+-- Только ссылки url: доходят до нашей ветки в подсказке. Обёртку ставим один раз.
+local urlHandlerInstalled = false
+local function InstallUrlHandler()
+    if urlHandlerInstalled or not ItemRefTooltip or not ItemRefTooltip.SetHyperlink then return end
+    local previous = ItemRefTooltip.SetHyperlink
+    ItemRefTooltip.SetHyperlink = function(self, link, ...)
+        if type(link) ~= "string" or link:sub(1, 4) ~= "url:" then
+            return previous(self, link, ...)
         end
-        -- Вставляем URL в поле ввода чата
+        HideUIPanel(self)
+        -- Ссылки из истории остаются после отключения фильтра.
+        if not _G.SarychUI_UrlCopyingEnabled or sarChat_GetSetting("copyLinksEnabled", 1) ~= 1 then return end
+        local url = link:sub(5)
         local editBox = (ChatEdit_ChooseBoxForSend and ChatEdit_ChooseBoxForSend()) or _G["ChatFrame1EditBox"]
         if editBox then
             if ChatEdit_ActivateChat then
@@ -861,11 +1080,10 @@ function ClickURL_SetItemRef(link, text, button)
             end
             editBox:SetFocus()
         end
-    else
-        SetItemRef_orig(link, text, button)
-                end
-            end
-            
+    end
+    urlHandlerInstalled = true
+end
+
 -- Функция включения/отключения URL копирования
 local urlFiltersRegistered = false
 
@@ -883,9 +1101,8 @@ local function EnableUrlCopying(enabled)
     
     _G.SarychUI_UrlCopyingEnabled = true
     
-    -- Устанавливаем обработчик клика по URL
-    SetItemRef = ClickURL_SetItemRef
-    
+    InstallUrlHandler()
+
     if urlFiltersRegistered then
         return
     end
@@ -901,9 +1118,6 @@ end
 local function DisableUrlCopying()
     -- Отключаем глобальный флаг
     _G.SarychUI_UrlCopyingEnabled = false
-    
-    -- Восстанавливаем оригинальный SetItemRef
-    SetItemRef = SetItemRef_orig
     
     if not urlFiltersRegistered then
         return
@@ -933,39 +1147,38 @@ local function EnableFastScroll(enabled)
     _G.SarychUI_FastScrollEnabled = true
 end
 
--- Хукаем FloatingChatFrame_OnMouseScroll для быстрой прокрутки (EXACT COPY FROM sarChat)
--- Этот хук устанавливается сразу при загрузке, как в оригинале
+-- The native wheel handler has already scrolled one line.
 do
-    local IsShiftKeyDown = IsShiftKeyDown
     local orig = FloatingChatFrame_OnMouseScroll
-    local function FloatingChatFrame_OnMouseScroll_hk(...)
-        -- ПРОВЕРЯЕМ СТАТУС МОДУЛЯ ПЕРВЫМ ДЕЛОМ!
-        if not SarychUI or not SarychUI.db or not SarychUI.db.profile or not SarychUI.db.profile.modules or not SarychUI.db.profile.modules.chat or not SarychUI.db.profile.modules.chat.enabled then
+    hooksecurefunc("FloatingChatFrame_OnMouseScroll", function(frame, delta, ...)
+        local shift, ctrl = IsShiftKeyDown(), IsControlKeyDown()
+        if not (shift or ctrl) or not frame or not delta or delta == 0 then return end
+        local profile = SarychUI and SarychUI.db and SarychUI.db.profile
+        local db = profile and profile.modules and profile.modules.chat
+        if not db or not db.enabled
+            or sarChat_GetSetting("fastScrollEnabled", 1) ~= 1 then return end
+
+        if ctrl and db.ctrlScrollToEdge == 1 then
+            if delta < 0 then
+                frame:ScrollToBottom()
+                return
+            end
+            -- Follow the wheel's own upper limit, including wrapped lines.
+            -- ScrollToTop can leave a partly empty page on this client.
+            local offset = frame:GetCurrentScroll()
+            while not frame:AtTop() do
+                frame:ScrollUp()
+                local nextOffset = frame:GetCurrentScroll()
+                if nextOffset <= offset then break end
+                offset = nextOffset
+            end
             return
         end
-        
-        if not IsShiftKeyDown() then
-            return
+        if shift then
+            local steps = math.max(1, tonumber(sarChat_GetSetting("fastScrollSteps", 5)) or 5)
+            for i = 1, steps do orig(frame, delta, ...) end
         end
-        local enabled = true
-        if sarChat_GetSetting then
-            enabled = sarChat_GetSetting("generalToolsEnabled", 1) == 1
-                and sarChat_GetSetting("fastScrollEnabled", 1) == 1
-        end
-        if not enabled then
-            return
-        end
-        local steps = 5
-        if sarChat_GetSetting then
-            local v = sarChat_GetSetting("fastScrollSteps", 5)
-            steps = tonumber(v) or 5
-        end
-        if steps < 1 then steps = 1 end
-        for i = 1, steps do
-            orig(...)
-        end
-    end
-    hooksecurefunc("FloatingChatFrame_OnMouseScroll", FloatingChatFrame_OnMouseScroll_hk)
+    end)
 end
 
 -- Функция отключения быстрой прокрутки
@@ -1122,6 +1335,127 @@ local function ApplyClearChatSlashCommands(forceEnabled)
     end
 end
 
+-- Chat player target fallback
+-- A third-party hyperlink handler can make UnitPopup omit TARGET. Never parent
+-- or anchor a protected button to the shared dropdown, even outside combat.
+do
+    local targetButton, layout
+
+    local function RestoreRows()
+        local saved = layout
+        if not saved then return end
+        layout = nil
+        local list = saved.list
+        for _, slot in ipairs(saved) do
+            slot.row:SetPoint("TOPLEFT", list, "TOPLEFT", slot.x, slot.y)
+        end
+        list:SetHeight(saved.height)
+    end
+
+    -- UnitPopup_OnUpdate addresses rows by index. Only move their anchors,
+    -- never insert into the shared menu tables or renumber Blizzard buttons.
+    local function FindTargetSlot(list)
+        if list:IsProtected() or list:GetNumPoints() ~= 1 then return end
+        local order, target = {}
+        for i, key in ipairs(UnitPopupMenus.FRIEND) do
+            order[key] = i
+            if key == "TARGET" then target = i end
+        end
+        if not target then return end
+        local saved = { list = list, height = list:GetHeight() }
+        local previous = 0
+        for i = 2, list.numButtons do
+            local row = _G["DropDownList1Button"..i]
+            local index = row and order[row.value]
+            if not index or index <= previous or index == target then return end
+            previous = index
+            if index > target then
+                if row:IsProtected() or row:GetNumPoints() ~= 1 then return end
+                local point, parent, relative, x, y = row:GetPoint()
+                if point ~= "TOPLEFT" or parent ~= list or relative ~= "TOPLEFT" then return end
+                saved[#saved+1] = {row = row, x = x, y = y}
+            end
+        end
+        if saved[1] then return saved end
+    end
+
+    local function CreateTargetButton(list)
+        local button = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
+        button:Hide()
+        button:SetNormalFontObject(GameFontHighlightSmallLeft)
+        button:SetHighlightFontObject(GameFontHighlightSmallLeft)
+        button:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+        button:SetText(TARGET)
+        local label = button:GetFontString()
+        label:ClearAllPoints()
+        label:SetPoint("LEFT", button, "LEFT", 0, 0)
+        button:RegisterForClicks("LeftButtonUp")
+        button:SetAttribute("type1", "macro")
+        button:SetScript("OnEnter", function()
+            CloseDropDownMenus(2)
+            UIDropDownMenu_StopCounting(list)
+        end)
+        button:SetScript("OnHide", RestoreRows)
+        button:SetScript("OnLeave", function() UIDropDownMenu_StartCounting(list) end)
+        button:SetScript("PostClick", function() CloseDropDownMenus() end)
+        list:HookScript("OnHide", function()
+            RestoreRows()
+            if not InCombatLockdown() and button:IsShown() then button:Hide() end
+        end)
+        RegisterStateDriver(button, "visibility", "[combat] hide")
+        return button
+    end
+
+    local function ShowChatTarget(name, connected, lineID, chatType, chatFrame)
+        if InCombatLockdown() or not connected or not (chatFrame or lineID) then return end
+        local enabled = sarChat_GetSetting("enabled", false)
+        if not enabled or enabled == 0 then return end
+        local list = DropDownList1
+        if not list or not list:IsShown() or UIDROPDOWNMENU_OPEN_MENU ~= FriendsDropDown
+            or FriendsDropDown.which ~= "FRIEND" then return end
+        -- Only a literal player name (optionally with realm) may enter macro text.
+        if type(name) ~= "string" or not name:match("^[%a\128-\255][%a%d\128-\255%-']*$") then return end
+        if layout or not UnitPopupMenus or not UnitPopupMenus.FRIEND then return end
+        local saved = FindTargetSlot(list)
+        if not saved then return end
+        local slot = saved[1]
+        local step = UIDROPDOWNMENU_BUTTON_HEIGHT
+        local scale = list:GetEffectiveScale() / UIParent:GetEffectiveScale()
+        local anchor = list:GetPoint()
+        local top, left = list:GetTop(), list:GetLeft()
+        if not top or not left then return end
+        if anchor == "BOTTOMLEFT" or anchor == "BOTTOMRIGHT" then
+            top = top + step
+            if top * scale > UIParent:GetHeight() then return end
+        elseif anchor == "TOPLEFT" or anchor == "TOPRIGHT" then
+            if list:GetBottom() < step then return end
+        else
+            return
+        end
+
+        targetButton = targetButton or CreateTargetButton(list)
+        targetButton:SetFrameStrata(list:GetFrameStrata())
+        targetButton:SetFrameLevel(slot.row:GetFrameLevel() + 1)
+        targetButton:SetScale(scale)
+        targetButton:SetWidth(slot.row:GetWidth())
+        targetButton:SetHeight(slot.row:GetHeight())
+        targetButton:ClearAllPoints()
+        targetButton:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left + slot.x, top + slot.y)
+        layout = saved
+        list:SetHeight(saved.height + step)
+        for _, entry in ipairs(saved) do
+            entry.row:SetPoint("TOPLEFT", list, "TOPLEFT", entry.x, entry.y - step)
+        end
+        targetButton:SetAttribute("macrotext1", "/targetexact "..name)
+        targetButton:Show()
+    end
+
+    if hooksecurefunc and FriendsFrame_ShowDropdown and RegisterStateDriver then
+        hooksecurefunc("FriendsFrame_ShowDropdown", ShowChatTarget)
+    end
+end
+-- End chat player target fallback
+
 -- Экспортируем функции для использования в модуле
 _G.ApplyHotkeyIfNeeded = ApplyHotkeyIfNeeded
 _G.HookHotkeys = HookHotkeys
@@ -1159,7 +1493,7 @@ local function IsChatModuleEnabled()
 end
 
 local function IsChatTabFontSizeMenuEnabled()
-    return IsChatModuleEnabled() and sarChat_GetSetting("generalToolsEnabled", 1) == 1
+    return IsChatModuleEnabled()
         and sarChat_GetSetting("chatBasicsEnabled", 1) == 1
         and sarChat_GetSetting("enableChatTabFontSizeMenu", 1) == 1
 end
@@ -1277,7 +1611,7 @@ local sarychChatCharCountEventFrame = nil
 local sarychChatCharCountTempHooked = false
 
 local function IsChatCharCountEnabled()
-    return IsChatModuleEnabled() and sarChat_GetSetting("generalToolsEnabled", 1) == 1
+    return IsChatModuleEnabled()
         and sarChat_GetSetting("chatBasicsEnabled", 1) == 1
         and sarChat_GetSetting("enableChatCharCount", 1) == 1
 end
@@ -1611,7 +1945,7 @@ function historyModule:DisableShiftHistory()
 end
 function historyModule:ApplyShiftHistorySettings()
     local db = SarychUI:GetModuleProfile("chat")
-    if not db or not db.enabled or db.generalToolsEnabled == 0 or db.generalToolsEnabled == false
+    if not db or not db.enabled
         or db.messageToolsEnabled == 0 or db.messageToolsEnabled == false
         or not db.shiftHistoryEnabled then self:DisableShiftHistory(); return end
     historyEnabled = true

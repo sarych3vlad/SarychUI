@@ -256,13 +256,12 @@ function module:GetOptions()
                 end
                 RefreshNativeMap()
                 RefreshMapOptions()
-                if SarychUI.OptionsCore then SarychUI.OptionsCore:ScheduleSmartRefresh(true) end
             end,
         }
         options.args[key] = {
             type = "group", name = title, order = order + 10,
             suiDetailTitleSuffix = key == "panning" and "|TInterface\\TUTORIALFRAME\\UI-TUTORIAL-FRAME:22:22:0:0:512:512:8:80:122:203|t" or nil,
-            suiBodyDisabled = function() return not enabled.get() end,
+            suiLiveBodyDisabled = true, suiBodyDisabled = function() return not enabled.get() end,
             args = { enabled = enabled, settings = body },
         }
         if key == "zoneTooltip" then

@@ -52,6 +52,10 @@ end
 function Data.Diff(base, value, checkpoint)
 	if checkpoint then checkpoint() end
 	if type(base) ~= "table" or type(value) ~= "table" then
+        -- Older exports round numbers through Lua 5.1 tostring. Do not send
+        -- hundreds of unrepresentable colour/anchor differences back out.
+        if base ~= value and type(base) == "number" and type(value) == "number"
+            and tostring(base) == tostring(value) then return nil end
 		if base ~= value then return { "set", Data.Copy(value, checkpoint) } end
 		return nil
 	end

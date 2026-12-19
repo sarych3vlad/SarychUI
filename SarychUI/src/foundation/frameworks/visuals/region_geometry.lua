@@ -9,3 +9,16 @@ function SarychUI.Frameworks.RegionEffectiveScale(region)
         region = region.GetParent and region:GetParent()
     end
 end
+
+-- Detached overlays must follow the actual button, including fading parents.
+function SarychUI.Frameworks.VisibleAlpha(button)
+  if not button:IsVisible() then return 0 end
+  local effective = button.GetEffectiveAlpha and button:GetEffectiveAlpha()
+  if effective then return effective end
+  local alpha = 1
+  while button do
+    alpha = alpha * (button.GetAlpha and button:GetAlpha() or 1)
+    button = button.GetParent and button:GetParent()
+  end
+  return alpha
+end

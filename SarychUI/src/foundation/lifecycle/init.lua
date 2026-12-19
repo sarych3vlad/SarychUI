@@ -323,6 +323,7 @@ function SarychUI:OnEnable()
 		self.EnsureWritableProfile(self, true)
 	end
 	
+	if self.RestoreProfileClientSettings then self:RestoreProfileClientSettings() end
 	if self.ApplyFeatureCoordination then
 		self.ApplyFeatureCoordination(self, { startup = true })
 	end

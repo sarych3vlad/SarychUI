@@ -324,13 +324,13 @@ local function CollectUnitInfo(unitID)
 end
 
 -- PlateBuffs:AddOurStuffToPlate
-local function AddOurStuffToPlate(plate)
+local function AddOurStuffToPlate(plate, force)
 	local GUID, unitID = GetDirectPlateGUID(plate)
 	if not GUID then
 		GUID = GetPlateGUID(plate)
 	end
 	if GUID and type(GUID) == "string" then
-		AddBuffsToPlate(plate, GUID, unitID or GetDirectPlateUnit(plate, GUID))
+		AddBuffsToPlate(plate, GUID, unitID or GetDirectPlateUnit(plate, GUID), force)
 		return
 	end
 
@@ -339,7 +339,7 @@ local function AddOurStuffToPlate(plate)
 		nametoGUIDs[plateName] = FindKnownPlayerGUIDByName(plateName)
 	end
 	if nametoGUIDs[plateName] and (GetPlateType(plate) == "PLAYER" or PlateIsBoss(plate)) then
-		AddBuffsToPlate(plate, nametoGUIDs[plateName], GetDirectPlateUnit(plate, nametoGUIDs[plateName]))
+		AddBuffsToPlate(plate, nametoGUIDs[plateName], GetDirectPlateUnit(plate, nametoGUIDs[plateName]), force)
 		return
 	end
 
@@ -438,9 +438,9 @@ _G.sarPlatesAuras_UpdatePlateByGUID = function(guid)
 end
 
 _G.sarPlatesAuras_CollectUnitInfo = CollectUnitInfo
-_G.sarPlatesAuras_OnNonAwesomePlate = function(plate)
+_G.sarPlatesAuras_OnNonAwesomePlate = function(plate, force)
 	if UseAwesomeWotlk() or not IsModuleEnabled() then
 		return
 	end
-	AddOurStuffToPlate(plate)
+	AddOurStuffToPlate(plate, force)
 end

@@ -464,7 +464,56 @@ end
 
 
 
+-- The override owner belongs only to Blizzard bags. GetBindingKey reads
+-- the saved actions, so a temporary override never replaces a user's keys.
+local bagBindings
+local function UpdateBagBindings(owner, event)
+    if event == "UPDATE_BINDINGS" then
+        local core = SarychUI.OptionsCore
+        if core and core._currentId == "sui:modules/bags" then core:ScheduleSmartRefresh() end
+    end
+    if not owner.redirect and #owner.keys == 0 then
+        owner:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    if InCombatLockdown() then
+        owner:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    owner:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    local keys = owner.redirect and {GetBindingKey("TOGGLEBACKPACK")} or {}
+    local previous = owner.keys
+    if #keys == #previous then
+        local same = true
+        for i, key in ipairs(keys) do
+            if key ~= previous[i] then same = false; break end
+        end
+        if same then return end
+    end
+    owner.keys = keys
+    if #previous > 0 then ClearOverrideBindings(owner) end
+    for _, key in ipairs(keys) do
+        SetOverrideBinding(owner, false, key, "OPENALLBAGS")
+    end
+end
+
+function module:ApplyBagControls(disable)
+    local db = DB()
+    local enabled = not disable and self:IsEnabled() and self:IsDefaultMode() and db.bagControlsEnabled ~= false
+    if not bagBindings then
+        if not enabled then return end
+        bagBindings = CreateFrame("Frame")
+        bagBindings.keys = {}
+        bagBindings:SetScript("OnEvent", UpdateBagBindings)
+    end
+    bagBindings.redirect = enabled and db.openAllOnBackpack == true
+    if enabled then bagBindings:RegisterEvent("UPDATE_BINDINGS")
+    else bagBindings:UnregisterEvent("UPDATE_BINDINGS") end
+    UpdateBagBindings(bagBindings)
+end
+
 function module:EnableDefaultHandlers()
+    self:ApplyBagControls()
 
 	if SarychUI_BagSort_RegisterEvents then
 
@@ -483,6 +532,7 @@ end
 
 
 function module:DisableDefaultHandlers()
+    self:ApplyBagControls(true)
 
 	if SarychUI_BagSort_UnregisterEvents then
 

@@ -24,6 +24,9 @@ lib.cooldownDurations = lib.cooldownDurations or {};
 lib.callbacks = lib.callbacks or CallbackHandler:New(lib);
 lib.cooldowns = lib.cooldowns or nil;
 lib.hooks = lib.hooks or {};
+-- FrameXML reads this before writing hasItem and building the equipment flyout.
+-- Keep the client API untouched. Only addon displays request merged timers.
+lib.hooks.GetInventoryItemCooldown = lib.hooks.GetInventoryItemCooldown or _G.GetInventoryItemCooldown
 -- Кулдауны на уровне слотов
 lib.slotCooldownStartTimes = lib.slotCooldownStartTimes or {};
 lib.slotCooldownDurations = lib.slotCooldownDurations or {};
@@ -102,7 +105,6 @@ local slots = {
 
 function lib:PLAYER_ENTERING_WORLD()
 	playerGUID = UnitGUID("player")	
-	self:Hook("GetInventoryItemCooldown")
 	self:Hook("GetActionCooldown")
 	self:Hook("GetItemCooldown")
 

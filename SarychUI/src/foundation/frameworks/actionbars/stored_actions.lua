@@ -342,8 +342,7 @@ function F:CreateStoredButton(name, parent, get, set)
     self.storedButtons[button] = state
     function button:UpdateCooldown()
         local start, duration, enabled = F:GetButtonCooldown(self)
-        CooldownFrame_SetTimer(self.cooldown, start or 0, duration or 0, enabled or 0)
-        if SarychUI_NotifyCooldown then SarychUI_NotifyCooldown(self.cooldown, start or 0, duration or 0, enabled or 0, "actionBars") end
+        SarychUI.CooldownSweep.Set(self.cooldown, start or 0, duration or 0, enabled or 0, "actionBars")
     end
     local function Receive()
         if InCombatLockdown() or not state.enabled then return false end

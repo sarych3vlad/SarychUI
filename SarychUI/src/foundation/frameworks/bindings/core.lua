@@ -49,6 +49,34 @@ function Mode:ApplyBindings(desired)
     return true
 end
 
+-- Edit a single native binding outside the hover editor. Only an explicit
+-- key edit persists the active account/character set. Override keys are
+-- deliberately excluded from conflict detection.
+function Mode:SetCommandKey(command, index, key)
+    if self.session or InCombatLockdown() then return end
+    local set = GetCurrentBindingSet()
+    if set ~= 1 and set ~= 2 then return end
+    local old = select(index, GetBindingKey(command))
+    local bound = key and GetBindingAction(key) or ""
+    if old == key or bound == command then return end
+    local function Commit()
+        if self.session or InCombatLockdown() or GetCurrentBindingSet() ~= set
+            or select(index, GetBindingKey(command)) ~= old
+            or (key and (GetBindingAction(key) or "") ~= bound) then return end
+        if old and not SetBinding(old) then return SUI:Print(SUI:T("ui.bindings.failed")) end
+        if key and not SetBinding(key, command) then
+            if old then SetBinding(old, command) end
+            return SUI:Print(SUI:T("ui.bindings.failed"))
+        end
+        SaveBindings(set)
+    end
+    if bound ~= "" then
+        SUI:ShowReloadPopup(SUI:T("ui.bindings.replace_key", key, _G["BINDING_NAME_" .. bound] or bound), nil, Commit)
+    else
+        Commit()
+    end
+end
+
 function Mode:GetKeys(entry)
     local session, keys = self.session, {}
     if not session then return keys end

@@ -12,6 +12,7 @@ function extension:IsEnabled()
 end
 
 function extension:RefreshConfig()
+	if SarychUI.AltMode then SarychUI.AltMode:ApplySettings() end
 	local modules = SarychUI.modules
 	if not modules then return end
 	for _, spec in ipairs({
@@ -20,6 +21,7 @@ function extension:RefreshConfig()
 		{ "minimap", "ApplyVisibilitySettings" },
 		{ "mainmenubar", "ApplyBarVisibilitySettings" },
         { "auras", "ApplyBlacklistVisibilitySettings" },
+        { "auras", "ApplyFrameAuraVisibilitySettings" },
 	}) do
 		local module = modules[spec[1]]
 		if module and module[spec[2]] then module[spec[2]](module) end

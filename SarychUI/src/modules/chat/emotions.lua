@@ -9,6 +9,7 @@ local MEDIA_PATH = "Interface\\AddOns\\SarychUI\\media\\chat_emojis\\"
 local TEXTURE_SIZE = ":16:16"
 
 local Smileys = {}
+local plainByTexture
 local PickerEntries = {}
 local emotionFilterRegistered = false
 local emotionIconsCacheActive = false
@@ -127,12 +128,13 @@ local function AddSmiley(key, textureFile)
 	end
 	textureFile = NormalizeTextureFile(textureFile)
 	Smileys[key] = format("|T%s%s%s|t", MEDIA_PATH, textureFile, TEXTURE_SIZE)
-
+	plainByTexture = nil
 end
 
 local function RemoveSmiley(key)
 	if key and type(key) == "string" then
 		Smileys[key] = nil
+		plainByTexture = nil
 	end
 end
 
@@ -181,13 +183,31 @@ local function GetSmileyReplacementText(msg)
 	return outstr
 end
 
+local function IndexSmileyTextures()
+	local index = {}
+	-- The old gsub loop used the first alias encountered by pairs and
+	-- interpreted escapes in its replacement string (e.g. ":%)" became ":)").
+	for code, tag in pairs(Smileys) do
+		if not index[tag] then
+			index[tag] = gsub(code, "%%(.)", "%1")
+		end
+	end
+	plainByTexture = index
+end
+
+local function DecodeTexture(tag)
+	return plainByTexture[tag] or ""
+end
+
 local function GetSmileyPlainText(msg)
 	if not msg then return msg end
-	for code, textureTag in pairs(Smileys) do
-		msg = gsub(msg, EscapeString(textureTag), code)
+	if find(msg, "|T", 1, true) then
+		if not plainByTexture then IndexSmileyTextures() end
+		msg = gsub(msg, "|T.-|t", DecodeTexture)
 	end
-	msg = gsub(msg, "|T.-|t", "")
-	msg = gsub(msg, "|A.-|a", "")
+	if find(msg, "|A", 1, true) then
+		msg = gsub(msg, "|A.-|a", "")
+	end
 	return msg
 end
 
@@ -223,6 +243,7 @@ local function RegisterPickerEntry(key, textureFile)
 end
 
 local function DefaultSmileys()
+	plainByTexture = nil
 	if next(Smileys) then
 		wipe(Smileys)
 	end
@@ -267,11 +288,7 @@ local function DefaultSmileys()
 		end
 	end
 
-	local count = 0
-	for _ in pairs(Smileys) do
-		count = count + 1
-	end
-
+	IndexSmileyTextures()
 end
 
 local PICKER_BUTTON_TEXTURE = MEDIA_PATH .. "emoticons.dxt5.blp"

@@ -274,6 +274,34 @@ function module:GetArenaAnnouncementOptions(order)
 	}
 end
 
+function module:TextScaleOptions(key, hidden, disabled, onChange)
+    local flag = key .. "Enabled"
+    local function Enabled() return DB()[flag] == true end
+    local function Changed()
+        if onChange then onChange(module) end
+        NotifyCombatPreview(key, nil, true)
+    end
+    return {
+        type = "group", inline = true, order = 2, name = "ui.unit_frames.change_text_size",
+        suiHeaderToggleKey = "enabled", hidden = hidden, disabled = disabled,
+        args = {
+            enabled = {
+                type = "toggle", name = "ui.enable_a54eaf37", order = 0, disabled = disabled,
+                get = Enabled,
+                set = function(_, value) DB()[flag] = value == true; Changed() end,
+            },
+            scale = {
+                type = "range", name = "ui.unit_frames.status_text_scale", order = 1,
+                min = 0.5, max = 1.5, step = 0.05, isPercent = true, width = "full",
+                hidden = function() return not Enabled() end, disabled = disabled,
+                suiPreviewKey = key,
+                get = function() return DB()[key] or 1 end,
+                set = function(_, value) DB()[key] = value; Changed() end,
+            },
+        },
+    }
+end
+
 function module:GetOptions()
 	local options = {
 		type = "group",
@@ -1192,17 +1220,19 @@ function module:GetOptions()
         preview = { type = "description", name = "", order = 0, suiPreview = "CombatTextPreview" },
     }
     for order, entry in ipairs({
-        {"plusBox", "ui.floating_text.healing"},
-        {"minusBox", "ui.floating_text.damage"},
-        {"lessBox", "ui.floating_text.procs"},
+        {"plusBox", "ui.floating_text.healing", "healPlusScale"},
+        {"minusBox", "ui.floating_text.damage", "healMinusScale"},
+        {"lessBox", "ui.floating_text.procs", "healLessScale"},
     }) do
         local body = incoming[entry[1]]
         body.name, body.order, body.hidden = "", 1, nil
         body.suiBodyDisabled = function() return not isOn("enableHealCombatTextAdjust") end
+        local hideSize = entry[1] == "lessBox" and body.args.healLessX.hidden or nil
         combatTabs[entry[1]] = {
             type = "group", name = entry[2], order = order,
             args = {
                 settings = body,
+                textSize = self:TextScaleOptions(entry[3], hideSize, body.suiBodyDisabled),
             },
         }
     end

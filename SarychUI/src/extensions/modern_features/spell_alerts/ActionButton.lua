@@ -75,7 +75,20 @@ local numOverlays = 0;
 local glowWatch = CreateFrame("Frame");
 glowWatch:Hide();
 
-local procGlow = { highlight = true, glowType = "proc", useGlowColor = false };
+local glowSettings = { highlight = true, useGlowColor = false, highlightColor = { 1, 0.82, 0, 1 } };
+
+local function FitActionBorder(overlay)
+	if not overlay.border then
+		local border = overlay:CreateTexture(nil, "OVERLAY")
+		border:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+		border:SetBlendMode("ADD")
+		border:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+		border:SetPoint("CENTER", overlay, "CENTER", 0.4, 0.5)
+		overlay.border = border
+	end
+	local width, height = overlay:GetSize()
+	overlay.border:SetSize(width * 1.67, height * 1.67)
+end
 
 function CheeseActionButton_GetOverlayGlow()
 	local overlay = tremove(unusedOverlayGlows);
@@ -95,7 +108,7 @@ function CheeseActionButton_UpdateOverlayGlow(self)
 	end
 	local globalID = ButtonSpellID(self);
 	if ( globalID and Cheese_IsSpellOverlayed(globalID) ) then
-		CheeseActionButton_ShowOverlayGlow(self);
+		CheeseActionButton_ShowOverlayGlow(self, globalID);
 	else
 		CheeseActionButton_HideOverlayGlow(self);
 	end
@@ -116,7 +129,7 @@ local function PlaceOverlay(overlay, button)
 	overlay.actionButton = button;
 end
 
-function CheeseActionButton_ShowOverlayGlow(self)
+function CheeseActionButton_ShowOverlayGlow(self, globalID)
 	if not self:IsVisible() then
 		CheeseActionButton_HideOverlayGlow(self);
 		return;
@@ -127,7 +140,14 @@ function CheeseActionButton_ShowOverlayGlow(self)
 		glowByButton[self] = overlay;
 	end
 	PlaceOverlay(overlay, self);
-	SarychUI.PlatesAurasGlow.Start(overlay, procGlow);
+	local cfg = SarychUI.db.profile.addons.Cheese
+	glowSettings.glowType = cfg.glowType or "proc"
+	glowSettings.glowStartAnim = cfg.glowStartAnim ~= false
+	if glowSettings.glowType == "border" then FitActionBorder(overlay) end
+	if overlay.spellID and overlay.spellID ~= globalID then SarychUI.PlatesAurasGlow.Stop(overlay) end
+	overlay.spellID = globalID
+	local skipOpening = Cheese_SeenGlowActivation(globalID, self)
+	SarychUI.PlatesAurasGlow.Start(overlay, glowSettings, skipOpening)
 	overlay:Show();
 	glowWatch:Show();
 end
@@ -138,7 +158,7 @@ function CheeseActionButton_HideOverlayGlow(self)
 	SarychUI.PlatesAurasGlow.Stop(overlay);
 	overlay:Hide();
 	glowByButton[self] = nil;
-	overlay.actionButton = nil;
+	overlay.actionButton, overlay.spellID = nil, nil;
 	tinsert(unusedOverlayGlows, overlay);
 	if not next(glowByButton) then glowWatch:Hide(); end
 end
@@ -175,7 +195,7 @@ end);
 function CheeseActionButton_OnEventOverlayGlowShow(self, arg1)
 	local globalID = ButtonSpellID(self);
 	if ( globalID == arg1 ) then
-		CheeseActionButton_ShowOverlayGlow(self);
+		CheeseActionButton_ShowOverlayGlow(self, globalID);
 	end
 end
 

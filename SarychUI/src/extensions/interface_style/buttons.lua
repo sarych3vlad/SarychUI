@@ -1,6 +1,5 @@
 local Style = SarychUI_InterfaceStyle
 local states = setmetatable({}, { __mode = "k" })
-local backgrounds = setmetatable({}, { __mode = "k" })
 
 local original = {
 	normal = {
@@ -18,9 +17,9 @@ local function TextureKey(path)
 	return path:gsub("/", "\\"):lower():gsub("%.blp$", ""):gsub("%.tga$", "")
 end
 
-local glossKey = TextureKey(Style.textures.normal)
-local function IsGloss(path)
-	return path == Style.textures.normal or TextureKey(path) == glossKey
+local buttonBorderKey = TextureKey(Style.normalTexture)
+local function IsButtonBorder(path)
+	return path == Style.normalTexture or TextureKey(path) == buttonBorderKey
 end
 
 local function IsOriginal(path, kind)
@@ -50,9 +49,9 @@ local function SaveRegion(state, region)
 end
 
 -- Keep the action icon below the rim and leave text/flash above both.
--- Item slots have their own quality and equipment layers.
+-- Leave separate item quality and status overlays alone.
 local function ActionLayer(state, region, layer)
-	if state.preserveColor or not region.GetDrawLayer or not region.SetDrawLayer then return end
+	if not region.GetDrawLayer or not region.SetDrawLayer then return end
 	local current, sub = region:GetDrawLayer()
 	if not current then return end
 	local saved = state.regions[region]
@@ -61,10 +60,12 @@ local function ActionLayer(state, region, layer)
 end
 
 local function NormalColor(state, region, preserveOriginal)
-	local color = state.lastNormalColors[region]
-	local preserve = preserveOriginal or state.preserveColor
-	local r, g, b, a = Style:GetBorderColor(preserve and color or nil)
-	if not preserve and Style:GetTextureMode() == "classic" then
+	local r, g, b, a = Style:GetButtonBorderColor()
+	if state.mode == "classic" then
+		local color = state.lastNormalColors[region]
+		if preserveOriginal or state.isBagButton then
+			return SarychUI.Frameworks.ModulateTextureColor(r, g, b, a, 1, color)
+		end
 		a = a * (color[4] or 1)
 	end
 	return r, g, b, a
@@ -139,8 +140,8 @@ local function ApplyNormal(button, state)
 	local styled = false
 	local function Paint(region, namedRegion)
 		if region and ((not black and namedRegion) or IsOriginal(region:GetTexture(), "normal")
-			or IsGloss(region:GetTexture())
-			or (not state.preserveColor and namedRegion and not region:GetTexture())) then
+			or IsButtonBorder(region:GetTexture())
+			or (not state.isBagButton and namedRegion and not region:GetTexture())) then
 			if (not state.originalNormal or (state.nativePet and region == normal)) and IsOriginal(region:GetTexture(), "normal") then
 				state.originalNormal = region:GetTexture()
 			end
@@ -149,14 +150,13 @@ local function ApplyNormal(button, state)
 			HoldNormalColor(state, region)
 			if black or state.manageBorderAlpha then HoldNormalAlpha(state, region) end
 			if black then
-				if not IsGloss(region:GetTexture()) then region:SetTexture(Style.textures.normal) end
-				ActionLayer(state, region, "BORDER")
+				if not IsButtonBorder(region:GetTexture()) then region:SetTexture(Style.normalTexture) end
+				ActionLayer(state, region, "OVERLAY")
 				if not SarychUI.Frameworks.TextureCoordsMatch(region, 0, 1, 0, 1) then
 					region:SetTexCoord(0, 1, 0, 1)
 				end
 				SarychUI.Frameworks.SetRegionInset(region, button, 0)
 			end
-			-- Keep Blizzard's item-state hue on equipment slots.
 			PaintNormal(state, region)
 			styled = true
 		end
@@ -179,6 +179,9 @@ local function ApplyParts(button, state)
 		if region and (IsOriginal(region:GetTexture(), kind) or region:GetTexture() == Style.textures[kind]) then
 			SaveRegion(state, region)
 			if region:GetTexture() ~= Style.textures[kind] then region:SetTexture(Style.textures[kind]) end
+			-- Keep native hover and press feedback inside the dark rim.
+			local inset = Style:ButtonCrop(button)
+			SarychUI.Frameworks.SetRegionInset(region, button, inset)
 		end
 	end
 	local name = button.GetName and button:GetName()
@@ -196,62 +199,19 @@ local function ApplyIcon(button, state)
 	SaveRegion(state, icon)
 	state.iconRegions[icon] = true
 	ActionLayer(state, icon, "BACKGROUND")
-	state.iconCrop = SarychUI.Frameworks.SetIconCrop(icon, state.iconCrop, Style:GetCropIcons(), button)
-end
-
-local function ShadowMatches(back, r, g, b, a)
-	if not back.GetBackdropBorderColor then
-		return back.tintR == r and back.tintG == g and back.tintB == b and back.tintA == a
+	Style:FitMatte(button, icon, NormalAlpha(state))
+	-- A child cooldown draws above all its parent's textures. Confine the
+	-- sweep to the artwork so it cannot cover the rim or the slot text.
+	local swipe = name and _G[name .. "Cooldown"]
+	if swipe and swipe.GetNumPoints and not (swipe.IsProtected and swipe:IsProtected()) then
+		if not state.swipe then
+			state.swipe = swipe
+			state.swipePoints = {}
+			for i = 1, swipe:GetNumPoints() do state.swipePoints[i] = { swipe:GetPoint(i) } end
+		end
+		SarychUI.Frameworks.SetRegionInset(swipe, button, Style:ButtonCrop(button))
 	end
-	local x, y, z, w = back:GetBackdropBorderColor()
-	-- The client can return channels rounded to 8 bits.
-	local eps = 1 / 255
-	return x and y and z and w and math.abs(x-r) < eps and math.abs(y-g) < eps
-		and math.abs(z-b) < eps and math.abs(w-a*.9) < eps
-end
-
-local function ShowBackground(button)
-	local back = backgrounds[button]
-	if not back then
-		back = CreateFrame("Frame", nil, button)
-		back:ClearAllPoints()
-		back:SetPoint("TOPLEFT", button, "TOPLEFT", -4, 4)
-		back:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 4, -4)
-		back.fill = back:CreateTexture(nil, "BACKGROUND")
-		back.fill:SetTexture(Style.textures.background)
-		back.fill:SetAllPoints(button)
-		back:SetBackdrop({
-			bgFile = "", edgeFile = Style.textures.shadow,
-			tile = false, tileSize = 32, edgeSize = 5,
-			insets = { left = 5, right = 5, top = 5, bottom = 5 },
-		})
-		backgrounds[button] = back
-	end
-	local r, g, b, a = Style:GetBackgroundColor()
-	SarychUI.Frameworks.SetVertexColorIfChanged(back.fill, back.fill.SetVertexColor, r, g, b, a * 0.7)
-	if not ShadowMatches(back, r, g, b, a) then
-		back:SetBackdropBorderColor(r, g, b, a * 0.9)
-		back.tintR, back.tintG, back.tintB, back.tintA = r, g, b, a
-	end
-	local level = math.max(0, button:GetFrameLevel() - 1)
-	if (back.GetFrameLevel and back:GetFrameLevel() or back.styleLevel) ~= level then back:SetFrameLevel(level); back.styleLevel = level end
-	if not back:IsShown() then back:Show() end
-end
-
-function Style:StylePreviewBackground(button)
-	if self.enabled and self:GetTextureMode() == "black" then
-		ShowBackground(button)
-		backgrounds[button].isStylePreview = true
-	elseif backgrounds[button] then
-		backgrounds[button]:Hide()
-	end
-end
-
-function Style:RefreshBackgrounds()
-	if not self.enabled or self:GetTextureMode() ~= "black" then return end
-	for button, back in pairs(backgrounds) do
-		if back.isStylePreview or (states[button] and states[button].styled) then ShowBackground(button) end
-	end
+	state.iconCrop = SarychUI.Frameworks.SetIconCrop(icon, state.iconCrop, true, button, Style:ButtonCrop(button))
 end
 
 local StyleButton
@@ -266,15 +226,13 @@ local function InstallSetters(button, state)
 		if Style.enabled and IsOriginal(path, "normal") then
 			state.originalNormal = path
 			local result = normalSetter(self,
-				Style:GetTextureMode() == "black" and Style.textures.normal or path, ...)
+				Style:GetTextureMode() == "black" and Style.normalTexture or path, ...)
 			-- Stored actions can change slots without an ActionButton_Update.
-			-- The parent may have moved to another frame level since styling.
 			if state.styled and state.mode == "black" then
 				ApplyNormal(self, state)
 				ApplyIcon(self, state)
-				ShowBackground(self)
 			else
-				StyleButton(self, state.preserveColor)
+				StyleButton(self, state.isBagButton)
 			end
 			return result
 		end
@@ -297,36 +255,29 @@ local function InstallSetters(button, state)
 	end
 end
 
-StyleButton = function(button, isItem)
+StyleButton = function(button, isBagButton)
 	if not Style.enabled or not button or not button.GetNormalTexture then return end
-	-- TalentButtonTemplate inherits ItemButtonTemplate and uses the same global
-	-- item-update helpers. Both native talent panels own all of their artwork.
-	-- Resolve ancestry at call time: TalentUI and InspectUI load on demand.
-	-- Exclude the inspect talent subtree, not its sibling equipment slots.
+	-- Explicit callers must also leave talent artwork alone.
 	local owner = button
 	while owner do
 		if owner == _G.PlayerTalentFrame or owner == _G.InspectTalentFrame then return end
 		owner = owner.GetParent and owner:GetParent()
 	end
-	-- LargeItemButtonTemplate includes both an icon and a text label. Its full
-	-- rectangle is not an icon slot and must not receive square-slot artwork.
-	if isItem and button:GetWidth() > button:GetHeight() + 1 then return end
 	local state = states[button]
 	if not state then
 		local name = button.GetName and button:GetName() or ""
 		state = {
 			regions = {}, normalRegions = {}, iconRegions = {},
 			colorSetters = {}, lastNormalColors = {},
-			alphaSetters = {}, lastNormalAlphas = {}, preserveColor = isItem,
+			alphaSetters = {}, lastNormalAlphas = {}, isBagButton = isBagButton,
 			mode = Style:GetTextureMode(),
 			nativePet = name:match("^PetActionButton%d+$") ~= nil,
-			manageBorderAlpha = not isItem or name == "MainMenuBarBackpackButton"
-				or name:match("^CharacterBag%dSlot$") ~= nil,
+			manageBorderAlpha = not isBagButton or name ~= "KeyRingButton",
 		}
 		states[button] = state
 	end
 	-- Empty action slots may get their first native texture only after creation.
-	if not isItem and not state.setters then
+	if not isBagButton and not state.setters then
 		local normal = button:GetNormalTexture()
 		if not normal or not normal:GetTexture() or normal:GetTexture() == "" then InstallSetters(button, state) end
 	end
@@ -336,12 +287,7 @@ StyleButton = function(button, isItem)
 	if styled then
 		InstallSetters(button, state)
 		ApplyIcon(button, state)
-		if state.mode == "black" then
-			ShowBackground(button)
-			ApplyParts(button, state)
-		end
-	elseif backgrounds[button] then
-		backgrounds[button]:Hide()
+		if state.mode == "black" then ApplyParts(button, state) end
 	end
 end
 
@@ -349,29 +295,40 @@ function Style.StyleActionButton(button)
 	StyleButton(button, false)
 end
 
-function Style.StyleItemButton(button)
-	StyleButton(button, true)
+local function RefreshBackpack(button)
+	local state = Style.enabled and states[button]
+	if not state or not state.styled then return end
+	local normal = button:GetNormalTexture()
+	if normal and state.normalRegions[normal] and IsButtonBorder(normal:GetTexture()) then
+		PaintNormal(state, normal)
+	else
+		StyleButton(button, true)
+	end
 end
 
-local itemSlots = {
-	"Head", "Neck", "Shoulder", "Back", "Chest", "Shirt", "Tabard",
-	"Wrist", "Hands", "Waist", "Legs", "Feet", "Finger0", "Finger1",
-	"Trinket0", "Trinket1", "MainHand", "SecondaryHand", "Ranged", "Ammo",
-}
-
-function Style:ApplyItemButtons()
-	self.StyleItemButton(_G.MainMenuBarBackpackButton)
-	self.StyleItemButton(_G.KeyRingButton)
-	for i = 0, 3 do self.StyleItemButton(_G["CharacterBag" .. i .. "Slot"]) end
-	for _, slot in ipairs(itemSlots) do self.StyleItemButton(_G["Character" .. slot .. "Slot"]) end
-	for frame = 1, (NUM_CONTAINER_FRAMES or 13) do
-		for slot = 1, 36 do
-			self.StyleItemButton(_G["ContainerFrame" .. frame .. "Item" .. slot])
-		end
+local function ApplyBagBar()
+	local backpack = _G.MainMenuBarBackpackButton
+	StyleButton(backpack, true)
+	if backpack and backpack.HookScript and not backpack._suiRimHooked then
+		backpack:HookScript("OnEvent", RefreshBackpack)
+		backpack:HookScript("OnShow", RefreshBackpack)
+		backpack._suiRimHooked = true
 	end
-	for i = 1, 28 do self.StyleItemButton(_G["BankFrameItem" .. i]) end
-	for i = 1, 7 do self.StyleItemButton(_G["BankFrameBag" .. i]) end
-	for i = 1, 12 do self.StyleItemButton(_G["MerchantItem" .. i .. "ItemButton"]) end
+	StyleButton(_G.KeyRingButton, true)
+	for i = 0, 3 do StyleButton(_G["CharacterBag" .. i .. "Slot"], true) end
+end
+
+local function ApplySeries(prefix, count)
+	for i = 1, count do Style.StyleActionButton(_G[prefix .. i]) end
+end
+
+local function ApplyPet() ApplySeries("PetActionButton", NUM_PET_ACTION_SLOTS or 10) end
+local function ApplyStance() ApplySeries("ShapeshiftButton", NUM_SHAPESHIFT_SLOTS or 10) end
+local function ApplyPossess() ApplySeries("PossessButton", POSSESS_SLOTS or 2) end
+local function ApplyTotems()
+	ApplySeries("MultiCastActionButton", 12)
+	Style.StyleActionButton(_G.MultiCastSummonSpellButton)
+	Style.StyleActionButton(_G.MultiCastRecallSpellButton)
 end
 
 function Style:ApplyButtons()
@@ -380,20 +337,17 @@ function Style:ApplyButtons()
 		"ActionButton", "BonusActionButton", "MultiBarBottomLeftButton",
 		"MultiBarBottomRightButton", "MultiBarRightButton", "MultiBarLeftButton",
 	}
-	for i = 1, 12 do
-		for _, prefix in ipairs(prefixes) do self.StyleActionButton(_G[prefix .. i]) end
-	end
-	for i = 1, (NUM_PET_ACTION_SLOTS or 10) do self.StyleActionButton(_G["PetActionButton" .. i]) end
-	for i = 1, (NUM_SHAPESHIFT_SLOTS or 10) do self.StyleActionButton(_G["ShapeshiftButton" .. i]) end
-	for i = 1, (POSSESS_SLOTS or 2) do self.StyleActionButton(_G["PossessButton" .. i]) end
-	for i = 1, 12 do self.StyleActionButton(_G["MultiCastActionButton" .. i]) end
-	self.StyleActionButton(_G.MultiCastSummonSpellButton)
-	self.StyleActionButton(_G.MultiCastRecallSpellButton)
+	for _, prefix in ipairs(prefixes) do ApplySeries(prefix, 12) end
+	ApplyPet()
+	ApplyStance()
+	ApplyPossess()
+	ApplyTotems()
+	ApplyBagBar()
 	local bars = SarychUI and SarychUI.FrostAtomBars
 	if bars and bars.IsActive and bars.IsActive() and bars.ForEachStyledButton then
 		bars.ForEachStyledButton(self.StyleActionButton)
 	end
-	for i = 1, 120 do self.StyleActionButton(_G["SarychUIActionButton" .. i]) end
+	ApplySeries("SarychUIActionButton", 120)
 	for _, button in ipairs(SarychUI.ActionBars and SarychUI.ActionBars.extraButtons or {}) do self.StyleActionButton(button) end
 end
 
@@ -401,20 +355,25 @@ function Style:RefreshButtonAppearance()
 	self:ApplyButtons()
 end
 
-function Style:RefreshGloss()
+function Style:RefreshIconStyle()
 	if not self.enabled then return end
 	for button, state in pairs(states) do
 		-- Use the same eligibility checks as the initial application. Merely
 		-- seeing an item button does not mean its artwork belongs to this skin.
-		StyleButton(button, state.preserveColor)
+		StyleButton(button, state.isBagButton)
 	end
 	if self.RefreshAuras then self:RefreshAuras() end
-	if self.RefreshFrameGloss then self:RefreshFrameGloss() end
+	if self.RefreshCastIcons then self:RefreshCastIcons() end
+	self:RefreshAbilityBorders()
 end
 
 function Style:RestoreButtons()
-	for _, back in pairs(backgrounds) do if back.isStylePreview then back:Hide() end end
 	for button, state in pairs(states) do
+		Style:HideMatte(button)
+		if state.swipe then
+			state.swipe:ClearAllPoints()
+			for _, point in ipairs(state.swipePoints) do state.swipe:SetPoint(unpack(point)) end
+		end
 		state.iconCrop = SarychUI.Frameworks.SetIconCrop(nil, state.iconCrop, false)
 		if state.setters then
 			for method, setter in pairs(state.setters) do button[method] = setter end
@@ -422,7 +381,7 @@ function Style:RestoreButtons()
 		for region, setter in pairs(state.colorSetters) do region.SetVertexColor = setter end
 		for region, setter in pairs(state.alphaSetters) do region.SetAlpha = setter end
 		local normal = button:GetNormalTexture()
-		if normal and IsGloss(normal:GetTexture()) and state.originalNormal then
+		if normal and IsButtonBorder(normal:GetTexture()) and state.originalNormal then
 			button:SetNormalTexture(state.originalNormal)
 		end
 		for region, saved in pairs(state.regions) do
@@ -431,7 +390,7 @@ function Style:RestoreButtons()
 				else region:SetDrawLayer(saved.layer) end
 			end
 			if state.normalRegions[region] then
-				if IsGloss(region:GetTexture()) then
+				if IsButtonBorder(region:GetTexture()) then
 					region:SetTexture(state.originalNormal or saved.texture)
 				end
 			elseif not state.iconRegions[region] then
@@ -450,7 +409,6 @@ function Style:RestoreButtons()
 				region:SetSize(saved.width, saved.height)
 			end
 		end
-		if backgrounds[button] then backgrounds[button]:Hide() end
 		states[button] = nil
 	end
 end
@@ -458,29 +416,23 @@ end
 function Style:InstallButtonHooks()
 	if self.buttonHooksInstalled or not hooksecurefunc then return end
 	self.buttonHooksInstalled = true
-	if ActionButton_Update then hooksecurefunc("ActionButton_Update", self.StyleActionButton) end
-	for _, name in ipairs({ "PetActionBar_Update", "ShapeshiftBar_Update", "PossessBar_Update",
-		"MultiCastActionBarFrame_Update", "MultiCastSummonSpellButton_Update", "MultiCastRecallSpellButton_Update" }) do
+	-- Only refresh known bar buttons. Item and equipment windows stay native.
+	if ActionButton_Update then
+		hooksecurefunc("ActionButton_Update", function(button)
+			if Style.enabled and states[button] then Style.StyleActionButton(button) end
+		end)
+	end
+	local function HookBar(name, refresh)
 		if _G[name] then
 			hooksecurefunc(name, function()
-				if Style.enabled then Style:ApplyButtons() end
+				if Style.enabled then refresh() end
 			end)
 		end
 	end
-	if SetItemButtonTexture then
-		hooksecurefunc("SetItemButtonTexture", function(button)
-			if Style.enabled then Style.StyleItemButton(button) end
-		end)
-	end
-	if SetItemButtonNormalTextureVertexColor then
-		hooksecurefunc("SetItemButtonNormalTextureVertexColor", function(button)
-			if Style.enabled then Style.StyleItemButton(button) end
-		end)
-	end
-	local events = CreateFrame("Frame")
-	events:RegisterEvent("PLAYER_ENTERING_WORLD")
-	events:RegisterEvent("ADDON_LOADED")
-	events:SetScript("OnEvent", function()
-		Style:QueueLoadedArtwork()
-	end)
+	HookBar("PetActionBar_Update", ApplyPet)
+	HookBar("ShapeshiftBar_Update", ApplyStance)
+	HookBar("PossessBar_Update", ApplyPossess)
+	HookBar("MultiCastActionBarFrame_Update", ApplyTotems)
+	HookBar("MultiCastSummonSpellButton_Update", ApplyTotems)
+	HookBar("MultiCastRecallSpellButton_Update", ApplyTotems)
 end

@@ -124,9 +124,8 @@ function module:GetOptions()
         set = function(_, value)
             module:GetDB().enabled = value and true or false
             module:RefreshConfig()
-            module:RefreshOptions()
         end,
     }
     return { type = "group", name = "ui.tooltip.control_title", args = args, childGroups = "tab",
-        suiBodyDisabled = function() return not module:IsEnabled() end }
+        suiLiveBodyDisabled = true, suiBodyDisabled = function() return not module:IsEnabled() end }
 end

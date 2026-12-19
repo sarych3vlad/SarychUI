@@ -60,11 +60,10 @@ end
 
 local function Restore()
 	if not state.hidden then return end
-	local restoreStance, restorePet = false, false
+	local restoreStance = false
 	state.hidden = false
 	for frame, group in pairs(state.selected) do
 		if group == "stance" then restoreStance = true end
-		if group == "pet" then restorePet = true end
 		if state.alphaHidden[frame] then
 			frame:SetAlpha(state.wasAlpha[frame] or 1)
 		elseif state.wasShown[frame] then
@@ -75,26 +74,13 @@ local function Restore()
 	state.wasShown = {}
 	state.wasAlpha = {}
 	state.alphaHidden = {}
-	if (restoreStance or restorePet) and not (InCombatLockdown and InCombatLockdown()) then
+	if restoreStance and not (InCombatLockdown and InCombatLockdown()) then
 		local module = SarychUI and SarychUI.modules and SarychUI.modules.mainmenubar
 		local style = module and SarychUI.ActionBars and SarychUI.ActionBars:GetActiveStyle(module)
 		if style and style.UpdatePetAndStance then
 			style:UpdatePetAndStance()
-		else
-			if restoreStance and _G.ShapeshiftBar_Update then
-				_G.ShapeshiftBar_Update()
-			end
-			if restorePet and _G.PetActionBarFrame and _G.PetActionBar_Update then
-				_G.PetActionBar_Update(_G.PetActionBarFrame)
-				if _G.PetActionBarFrame.showgrid == 0 then
-					if _G.PetHasActionBar and _G.PetHasActionBar()
-						and _G.UnitIsVisible and _G.UnitIsVisible("pet") then
-						if _G.ShowPetActionBar then _G.ShowPetActionBar(true) end
-					else
-						_G.PetActionBarFrame:Hide()
-					end
-				end
-			end
+		elseif _G.ShapeshiftBar_Update then
+			_G.ShapeshiftBar_Update()
 		end
 	end
 end
@@ -122,7 +108,7 @@ local function Hide(settings)
 				Guard(frame)
 				state.selected[frame] = entry.group
 				state.wasShown[frame] = frame:IsShown() and true or false
-				if frame.IsProtected and frame:IsProtected() then
+				if entry.group == "pet" or (frame.IsProtected and frame:IsProtected()) then
 					state.alphaHidden[frame] = true
 					state.wasAlpha[frame] = frame:GetAlpha()
 				end

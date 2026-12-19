@@ -1895,7 +1895,7 @@ local function InstallColorPickerActions(picker)
 	end)
 end
 
-function W:ColorPicker(parent, text, get, set, hasAlpha, tooltipFn, previewKey)
+function W:ColorPicker(parent, text, get, set, hasAlpha, tooltipFn, previewKey, resetColor)
 	local row = CreateFrame("Frame", nil, parent, nil, "widgets:16")
 	local released = false
 	if SUI.OptionsPool then
@@ -1962,6 +1962,25 @@ function W:ColorPicker(parent, text, get, set, hasAlpha, tooltipFn, previewKey)
 		elseif confirmed then
 			SafeCall(set, r, g, b, a)
 		end
+	end
+
+	local reset
+	if resetColor then
+		reset = W:Button(row, TUI("ui.common.reset"), function()
+			if released or row._disabled then return end
+			-- Discard any unconfirmed color before committing through the normal setter.
+			if ColorPickerFrame and ColorPickerFrame._suiOwner == row then
+				ClearOwnedColorPicker(ColorPickerFrame)
+				HideUIPanel(ColorPickerFrame)
+			end
+			ColorCallback(resetColor[1], resetColor[2], resetColor[3], resetColor[4], true)
+		end)
+		reset:SetHeight(18)
+		reset.label:SetFontObject(T.fonts.nav)
+		reset:SetWidth(math.ceil(reset.label:GetStringWidth()) + 18)
+		reset:SetPoint("RIGHT", swatch, "LEFT", -6, 0)
+		label:SetPoint("RIGHT", reset, "LEFT", -8, 0)
+		row.resetButton = reset
 	end
 
 	swatch:SetScript("OnClick", function()
@@ -2037,6 +2056,7 @@ function W:ColorPicker(parent, text, get, set, hasAlpha, tooltipFn, previewKey)
 	row.SetDisabled = function(self, disabled)
 		self._disabled = disabled and true or false
 		T:SetTextColor(label, disabled and "disabled" or "text")
+		if reset then reset:SetDisabled(disabled) end
 		local border = disabled and T.colors.disabled or T.colors.border
 		T:ApplyFlat(swatch, T.colors.inputBg, border)
 	end
@@ -2073,12 +2093,13 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 	if not hasLabel then label:Hide() end
 	local titleWidth = label:GetStringWidth() or 0
 
-	-- On 3.3.5 the scroll child does not paint native EditBox text correctly.
-	-- Keep the EditBox on UIParent from creation so focus and selection survive.
+	-- The visible value owns its hit rect inside the scroll child. Only
+	-- show the native UIParent editor while typing (3.3.5 text clipping).
 	local editW = 56
 	local ac = T.colors.accent
 	local box = CreateFrame("Frame", nil, row, nil, "widgets:19")
 	box:SetSize(editW, 16)
+	box:EnableMouse(true)
 	box:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
 	box:SetFrameLevel((row:GetFrameLevel() or 0) + 6)
 	T:ApplyFlat(box, T.colors.inputBg, T.colors.borderSoft)
@@ -2106,20 +2127,25 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 
 	local edit = CreateFrame("EditBox", nil, UIParent, nil, "widgets:20", row)
 	row.edit = edit
-	edit:SetAllPoints(box)
+	edit:Hide()
 	edit:SetFrameStrata("FULLSCREEN_DIALOG")
 	edit:SetAutoFocus(false)
 	edit:SetFontObject(T.fonts.small)
 	edit:SetJustifyH("RIGHT")
 	edit:SetTextInsets(2, 4, 0, 0)
 	edit:SetNumeric(false)
-	edit:SetTextColor(ac[1], ac[2], ac[3], 0)
+	edit:SetTextColor(ac[1], ac[2], ac[3], 1)
 	-- The FontString shows the idle value; focused editing uses native text and selection.
 	if edit.SetHighlightColor then
 		edit:SetHighlightColor(ac[1], ac[2], ac[3], 0.25)
 	end
-	edit:SetScript("OnTextChanged", function(self)
-		valueFS:SetText(self:GetText() or "")
+	box:SetScript("OnMouseDown", function(_, button)
+		if button ~= "LeftButton" or row._disabled or row._dragging or edit:HasFocus() then return end
+		edit:ClearAllPoints()
+		edit:SetAllPoints(box)
+		edit:Show()
+		edit:SetFocus()
+		if edit:HasFocus() then edit:HighlightText() else edit:Hide() end
 	end)
 
 	-- Visual Slider only - native thumb drag on 3.3.5 snaps back when capture
@@ -2190,8 +2216,10 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 		row._suppress = true
 		slider:SetValue(v)
 		-- Must be AND: never clobber the edit box while the user is typing.
-		if (not skipEdit) and (not edit:HasFocus()) then
-			edit:SetText(FormatValue(v))
+		if not skipEdit and not edit:HasFocus() then
+			local text = FormatValue(v)
+			edit:SetText(text)
+			valueFS:SetText(text)
 		end
 		row._suppress = nil
 	end
@@ -2221,12 +2249,14 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 		SetVisual(v)
 	end
 
-	row.RefreshExternal = function(self)
+	local function ClearInput()
 		row._externalSync = true
-		if edit:HasFocus() then
-			edit:ClearFocus()
-		end
+		if edit:HasFocus() then edit:ClearFocus() end
 		row._externalSync = nil
+	end
+
+	row.RefreshExternal = function(self)
+		ClearInput()
 		local v = tonumber(SafeCall(get)) or minV
 		v = Clamp(Round(v))
 		SetVisual(v)
@@ -2263,7 +2293,8 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 			return
 		end
 		n = Clamp(Round(n))
-		SetVisual(n)
+		edit:SetText(FormatValue(n))
+		SetVisual(n, true)
 		SafeCall(set, n)
 		row._committing = nil
 	end
@@ -2359,18 +2390,18 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 
 	edit:SetScript("OnEditFocusGained", function()
 		valueFS:Hide()
-		edit:SetTextColor(ac[1], ac[2], ac[3], 1)
 		BeginOptionsTextEdit()
 	end)
 	edit:SetScript("OnEnterPressed", function()
 		CommitTyped()
-		edit:ClearFocus()
+		ClearInput()
 	end)
 	edit:SetScript("OnEditFocusLost", function()
 		if not row._externalSync and not (row._disabled or row._committing or row._dragging) then
 			CommitTyped()
 		end
-		edit:SetTextColor(ac[1], ac[2], ac[3], 0)
+		edit:Hide()
+		valueFS:SetText(edit:GetText())
 		valueFS:Show()
 		EndOptionsTextEdit()
 	end)
@@ -2379,12 +2410,14 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 		local v = tonumber(SafeCall(get)) or minV
 		v = Clamp(Round(v))
 		edit:SetText(FormatValue(v))
-		self:ClearFocus()
+		ClearInput()
 	end)
 
 	row.SetDisabled = function(self, disabled)
 		self._disabled = disabled
+		box:EnableMouse(not disabled)
 		if disabled then
+			if edit:HasFocus() then self:RefreshExternal() end
 			if row._dragging then
 				StopDrag()
 			end
@@ -2392,13 +2425,11 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 			SetEditBoxEnabled(edit, false)
 			T:SetTextColor(label, "disabled")
 			valueFS:SetTextColor(0.45, 0.45, 0.45, 1)
-			edit:SetTextColor(0.45, 0.45, 0.45, 0)
 		else
 			hit:Enable()
 			SetEditBoxEnabled(edit, true)
 			T:SetTextColor(label, "text")
 			valueFS:SetTextColor(ac[1], ac[2], ac[3], 1)
-			edit:SetTextColor(ac[1], ac[2], ac[3], edit:HasFocus() and 1 or 0)
 		end
 	end
 
@@ -2408,29 +2439,94 @@ function W:Slider(parent, text, minV, maxV, step, get, set, previewKey, tooltipF
 		row:Refresh()
 		row._sizing = nil
 	end
-	-- SetText while the row is still being placed does not draw. Reapply once
-	-- the edit box is actually on screen (glow-type changes rebuild this page).
-	edit:SetScript("OnShow", RefreshShownValue)
+	-- Re-read the current setting after a retained page becomes visible.
 	row:SetScript("OnSizeChanged", function(_, width)
 		if not width or width < 20 then return end
 		PlaceHelpAfterLabel()
 		RefreshShownValue()
 	end)
 	row:SetScript("OnShow", function()
-		if edit:GetParent() ~= UIParent then edit:SetParent(UIParent) end
-		edit:Show()
 		PlaceHelpAfterLabel()
+		RefreshShownValue()
 	end)
 	row:SetScript("OnHide", function()
-		row._externalSync = true
-		if edit:HasFocus() then edit:ClearFocus() end
-		row._externalSync = nil
+		ClearInput()
 		edit:Hide()
-		edit:SetParent(nil)
 	end)
 	PlaceHelpAfterLabel()
 	row:Refresh()
 	return row
+end
+
+-- Header filter stays mounted as the inline tab contents change underneath.
+function W:TabFilter(parent, placeholder, get, change)
+	local edit = CreateFrame("EditBox", nil, parent, nil, "widgets:tabFilter")
+	edit:SetSize(174, 16)
+	edit:SetAutoFocus(false)
+	edit:SetFontObject(T.fonts.normal)
+	edit:SetMaxLetters(80)
+	edit:SetAltArrowKeyMode(false)
+	edit:SetTextInsets(24, 21, 0, 0)
+	T:ApplyFlat(edit, T.colors.inputBg, T.colors.borderSoft)
+	edit:SetBackdropBorderColor(0, 0, 0, 0)
+	local icon = edit:CreateTexture(nil, "ARTWORK")
+	icon:SetTexture([[Interface\Common\UI-Searchbox-Icon]])
+	icon:SetSize(12, 12)
+	icon:SetPoint("LEFT", 6, 0)
+	local line = edit:CreateTexture(nil, "OVERLAY")
+	line:SetTexture(T.textures.flat)
+	line:SetHeight(1)
+	line:SetPoint("BOTTOMLEFT", 3, 0)
+	line:SetPoint("BOTTOMRIGHT", -3, 0)
+	local hint = MakeLabel(edit, placeholder)
+	hint:SetPoint("LEFT", 24, 0)
+	T:SetTextColor(hint, "textDim")
+	local clear = CreateFrame("Button", nil, edit, nil, "widgets:tabFilterClear")
+	clear:SetSize(20, 16)
+	clear:SetPoint("RIGHT", -1, 0)
+	local cross = MakeLabel(clear, "X")
+	cross:SetPoint("CENTER")
+	cross:SetAlpha(.45)
+	local focused, hovered
+	local function Paint()
+		local active = focused or edit:GetText() ~= ""
+		line:SetVertexColor(unpack(active and T.colors.accent or T.colors.textDim))
+		line:SetAlpha(active and .75 or (hovered and .4 or .16))
+		icon:SetVertexColor(unpack(focused and T.colors.text or T.colors.textDim))
+		if not focused and edit:GetText() == "" then hint:Show() else hint:Hide() end
+	end
+	local function Update()
+		local value = edit:GetText() or ""
+		if value == "" then clear:Hide() else clear:Show() end
+		Paint()
+		if value ~= get() then change(value) end
+	end
+	edit:SetText(get() or "")
+	Update()
+	edit:SetScript("OnTextChanged", Update)
+	edit:SetScript("OnEnter", function() hovered = true; Paint() end)
+	edit:SetScript("OnLeave", function() hovered = false; Paint() end)
+	edit:SetScript("OnEditFocusGained", function()
+		focused = true
+		SUI.WindowChrome:WatchOutsideClick(edit)
+		Paint()
+		BeginOptionsTextEdit()
+	end)
+	edit:SetScript("OnEditFocusLost", function()
+		edit:SetScript("OnUpdate", nil)
+		focused = false
+		Paint()
+		EndOptionsTextEdit()
+	end)
+	edit:SetScript("OnHide", function() if focused then edit:ClearFocus() end end)
+	edit:SetScript("OnEnterPressed", function() edit:ClearFocus() end)
+	edit:SetScript("OnEscapePressed", function() edit:SetText(""); edit:ClearFocus() end)
+	clear:SetScript("OnEnter", function() cross:SetAlpha(.95) end)
+	local function DimCross() cross:SetAlpha(.45) end
+	clear:SetScript("OnLeave", DimCross)
+	clear:SetScript("OnHide", DimCross)
+	clear:SetScript("OnClick", function() edit:SetText(""); edit:SetFocus() end)
+	return edit
 end
 
 function W:Input(parent, text, get, set)
@@ -2790,7 +2886,7 @@ function W:CloseOpenDropdown(opts)
 end
 
 -- One-row: select (left) + edit box + action button (right).
-function W:SelectInputButton(parent, selectLabel, valuesFn, getType, setType, inputLabel, getInput, setInput, buttonText, onDraft)
+function W:SelectInputButton(parent, selectLabel, valuesFn, getType, setType, inputLabel, getInput, setInput, buttonText, onDraft, inputSearch)
 	local row = CreateFrame("Frame", nil, parent, nil, "widgets:33")
 	row:SetHeight(40)
 
@@ -2798,23 +2894,17 @@ function W:SelectInputButton(parent, selectLabel, valuesFn, getType, setType, in
 	local btnW = 90
 	local gap = 6
 
-	local typeLabel = MakeLabel(row, selectLabel or TUI("ui.type_d4a6795c"))
-	typeLabel:SetPoint("TOPLEFT", 0, 0)
-
-	local typeBtn = CreateFrame("Button", nil, row, nil, "widgets:34")
-	typeBtn:SetHeight(T.sizes.controlH or 20)
-	typeBtn:SetWidth(typeW)
-	typeBtn:SetPoint("TOPLEFT", typeLabel, "BOTTOMLEFT", 0, -2)
-	T:ApplyFlat(typeBtn, T.colors.buttonBg, T.colors.borderSoft)
-	local typeText = MakeLabel(typeBtn, "")
-	typeText:SetPoint("LEFT", 6, 0)
-	typeText:SetPoint("RIGHT", -16, 0)
-	local typeArrow = MakeLabel(typeBtn, "v", T.fonts.small)
-	typeArrow:SetPoint("RIGHT", -4, 0)
-	T:SetTextColor(typeArrow, "accent")
+	-- Keep the selector's scrolling popup independent of the spell results.
+	local selector
+	if valuesFn then
+		selector = self:Dropdown(row, selectLabel or TUI("ui.type_d4a6795c"), valuesFn, getType, setType)
+		selector:SetWidth(typeW)
+		selector:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+		selector.btn:SetHeight(T.sizes.controlH or 20)
+		row.selector = selector
+	end
 
 	local idLabel = MakeLabel(row, inputLabel or "ID")
-	idLabel:SetPoint("TOPLEFT", typeLabel, "TOPRIGHT", gap + 20, 0)
 
 	local addBtn = CreateFrame("Button", nil, row, nil, "widgets:35")
 	addBtn:SetHeight(T.sizes.controlH or 20)
@@ -2827,7 +2917,12 @@ function W:SelectInputButton(parent, selectLabel, valuesFn, getType, setType, in
 	local edit = CreateFrame("EditBox", nil, row, nil, "widgets:36")
 	edit:SetAutoFocus(false)
 	edit:SetHeight(T.sizes.controlH or 20)
-	edit:SetPoint("TOPLEFT", typeBtn, "TOPRIGHT", gap, 0)
+	if selector then
+		edit:SetPoint("TOPLEFT", selector.btn, "TOPRIGHT", gap, 0)
+	else
+		idLabel:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+		edit:SetPoint("TOPLEFT", idLabel, "BOTTOMLEFT", 0, -2)
+	end
 	edit:SetPoint("RIGHT", row, "RIGHT", -(btnW + gap), 0)
 	edit:SetFontObject(T.fonts.normal)
 	T:ApplyFlat(edit, T.colors.inputBg, T.colors.borderSoft)
@@ -2836,8 +2931,7 @@ function W:SelectInputButton(parent, selectLabel, valuesFn, getType, setType, in
 	addBtn:SetPoint("LEFT", edit, "RIGHT", gap, 0)
 	addBtn:SetPoint("TOP", edit, "TOP", 0, 0)
 
-	idLabel:ClearAllPoints()
-	idLabel:SetPoint("BOTTOMLEFT", edit, "TOPLEFT", 0, 2)
+	if selector then idLabel:SetPoint("BOTTOMLEFT", edit, "TOPLEFT", 0, 2) end
 
 	local list = CreateFrame("Frame", nil, UIParent, nil, "widgets:37", row)
 	list:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -2847,109 +2941,80 @@ function W:SelectInputButton(parent, selectLabel, valuesFn, getType, setType, in
 	list:Hide()
 	list:EnableMouse(true)
 
-	local function ResolveValues()
-		local v = valuesFn
-		if type(v) == "function" then
-			local ok, res = pcall(v)
-			v = (ok and type(res) == "table") and res or {}
-		elseif type(v) ~= "table" then
-			v = {}
-		end
-		return v
-	end
-
-	local function LabelFor(key, map)
-		if key == nil then return "-" end
-		if type(map) == "table" and map[key] ~= nil then
-			return tostring(map[key])
-		end
-		return tostring(key)
-	end
-
-	local function RefreshType()
-		local map = ResolveValues()
-		local cur = SafeCall(getType)
-		typeText:SetText(LabelFor(cur, map))
-	end
-
 	local function CloseList()
 		W:CloseOpenDropdown()
 	end
 
-	local function OpenList()
-		if openDropdown == row and list:IsShown() then
-			CloseList()
-			return
-		end
-		local map = ResolveValues()
-		local keys = {}
-		local seen = {}
-		if type(map.__order) == "table" then
-			for _, key in ipairs(map.__order) do
-				if map[key] ~= nil then tinsert(keys, key); seen[key] = true end
+	local function ShowChoices(anchor, keys, label, choose, limit)
+		local offset = 0
+		limit = limit or 8
+		local function Paint()
+			local y = -4
+			list._items = list._items or {}
+			for _, item in ipairs(list._items) do
+				item:Hide()
 			end
-		end
-		local rest = {}
-		for key in pairs(map) do
-			if key ~= "__order" and not seen[key] then tinsert(rest, key) end
-		end
-		sort(rest, function(a, b)
-			return tostring(LabelFor(a, map)) < tostring(LabelFor(b, map))
-		end)
-		for _, key in ipairs(rest) do tinsert(keys, key) end
-		local y = -4
-		list._items = list._items or {}
-		for _, item in ipairs(list._items) do
-			item:Hide()
-		end
-		for i, key in ipairs(keys) do
-			local item = list._items[i]
-			if not item then
-				item = CreateFrame("Button", nil, list, nil, "widgets:38")
-				item:SetHeight(20)
-				local fs = MakeLabel(item, "", T.fonts.small)
-				fs:SetPoint("LEFT", 4, 0)
-				fs:SetPoint("RIGHT", -4, 0)
-				item.label = fs
-				list._items[i] = item
+			for i = 1, math.min(#keys - offset, limit) do
+				local key = keys[offset + i]
+				local item = list._items[i]
+				if not item then
+					item = CreateFrame("Button", nil, list, nil, "widgets:38")
+					item:SetHeight(20)
+					local fs = MakeLabel(item, "", T.fonts.small)
+					fs:SetPoint("LEFT", 4, 0)
+					fs:SetPoint("RIGHT", -4, 0)
+					item.label = fs
+					list._items[i] = item
+				end
+				item:ClearAllPoints()
+				item:SetPoint("TOPLEFT", 4, y)
+				item:SetPoint("TOPRIGHT", -4, y)
+				item.label:SetText(label(key))
+				item._value = key
+				EnsureDropdownItemHighlight(item):Hide()
+				item:SetScript("OnEnter", DropdownItem_OnEnter)
+				item:SetScript("OnLeave", DropdownItem_OnLeave)
+				item:SetScript("OnClick", function(self)
+					local value = self._value
+					CloseList()
+					choose(value)
+				end)
+				item:Show()
+				y = y - 20
 			end
-			item:ClearAllPoints()
-			item:SetPoint("TOPLEFT", 4, y)
-			item:SetPoint("TOPRIGHT", -4, y)
-			item.label:SetText(LabelFor(key, map))
-			item._value = key
-			EnsureDropdownItemHighlight(item):Hide()
-			item:SetScript("OnEnter", DropdownItem_OnEnter)
-			item:SetScript("OnLeave", DropdownItem_OnLeave)
-			item:SetScript("OnClick", function(self)
-				SafeCall(setType, self._value)
-				RefreshType()
-				CloseList()
-			end)
-			item:Show()
-			y = y - 20
+			list:SetHeight(math.max(28, -y + 4))
 		end
-		list:SetHeight(math.max(28, -y + 4))
-		row.list = list
-		OpenDropdownList(row, list, typeBtn)
+		list:EnableMouseWheel(#keys > limit)
+		list:SetScript("OnMouseWheel", #keys > limit and function(_, delta)
+			offset = math.max(0, math.min(#keys - limit, offset - delta))
+			Paint()
+		end or nil)
+		Paint()
+		OpenDropdownList(row, list, anchor)
 	end
 
-	typeBtn:SetScript("OnClick", function()
-		if row._disabled then return end
-		OpenList()
-	end)
-	typeBtn:SetScript("OnEnter", function(self)
-		if row._disabled then return end
-		T:ApplyFlat(self, T.colors.buttonHover, T.colors.accent)
-	end)
-	typeBtn:SetScript("OnLeave", function(self)
-		T:ApplyFlat(self, T.colors.buttonBg, T.colors.borderSoft)
-	end)
+	local lookup = inputSearch and inputSearch()
+	local step, results, requested, submitted
+	local function StopLookup()
+		if step then addLabel:SetText(buttonText or TUI("ui.options_559a87f7cc")) end
+		row:SetScript("OnUpdate", nil)
+		step, results, requested, submitted = nil, nil, nil, nil
+		if openDropdown == row then CloseList() end
+	end
+
+	if selector then
+		local openSelector = selector.btn:GetScript("OnClick")
+		selector.btn:SetScript("OnClick", function(self, ...)
+			if row._disabled then return end
+			StopLookup()
+			openSelector(self, ...)
+		end)
+	end
 
 	row.edit = edit
 
 	row.Refresh = function(self)
-		RefreshType()
+		if selector then selector:Refresh() end
 		if edit:HasFocus() then
 			return
 		end
@@ -2967,21 +3032,86 @@ function W:SelectInputButton(parent, selectLabel, valuesFn, getType, setType, in
 		end
 	end
 
-	local function Commit()
-		local value = edit:GetText()
+	local function Save(value)
+		StopLookup()
 		row._draft = nil
-		-- Drop the typing guard first so Add/Enter can rebuild the spell list now.
 		SUI._optionsTextEditing = nil
-		SafeCall(setInput, value)
 		edit:SetText("")
+		edit:ClearFocus()
+		SafeCall(setInput, tostring(value))
+	end
+
+	local function Pick(found, key)
+		local text = found.draft and found.draft(key) or tostring(key)
+		StopLookup()
+		RememberDraft(text)
+		edit:SetText(text)
 		edit:ClearFocus()
 	end
 
+	local function Suggestions(found)
+		ShowChoices(edit, found.keys, found.label, function(key) Pick(found, key) end, 8)
+	end
+
+	local function ShowResults()
+		if submitted and results.choice then
+			if submitted == "add" then return Save(results.choice) end
+			return Pick(results, results.choice)
+		end
+		submitted = nil
+		if #results.keys == 0 then
+			ShowChoices(edit, {false}, function() return TUI("ui.search.empty") end, function() end)
+		else
+			Suggestions(results)
+		end
+	end
+
+	local function SearchInput(text, submit)
+		if requested == text then
+			submitted = submit
+			if results then ShowResults() end
+			return true
+		end
+		StopLookup()
+		step = lookup(text)
+		if not step then return false end
+		requested, submitted = text, submit
+		local delay, loading = 0.15, false
+		row:SetScript("OnUpdate", function(self, elapsed)
+			delay = delay - elapsed
+			if delay > 0 and not submitted then return end
+			if not submitted and not edit:HasFocus() then return StopLookup() end
+			local quick
+			results, quick = step()
+			if quick then Suggestions(quick) end
+			if not results then
+				if not loading then
+					loading = true
+					addLabel:SetText(TUI("ui.search.loading"))
+				end
+				return
+			end
+			addLabel:SetText(buttonText or TUI("ui.options_559a87f7cc"))
+			self:SetScript("OnUpdate", nil)
+			step = nil
+			ShowResults()
+		end)
+		return true
+	end
+
+	local function Commit()
+		local value = edit:GetText()
+		if lookup and SearchInput(value, "add") then return end
+		Save(value)
+	end
+
+	if lookup then row:HookScript("OnHide", StopLookup) end
 	edit:SetScript("OnTextChanged", function(self, userInput)
 		if not userInput then
 			return
 		end
 		RememberDraft(self:GetText())
+		if lookup then SearchInput(self:GetText(), false) end
 	end)
 	edit:SetScript("OnEditFocusGained", function()
 		BeginOptionsTextEdit()
@@ -3002,8 +3132,12 @@ function W:SelectInputButton(parent, selectLabel, valuesFn, getType, setType, in
 		if self._disabled then return end
 		Commit()
 	end)
-	edit:SetScript("OnEnterPressed", Commit)
+	edit:SetScript("OnEnterPressed", function(self)
+		if not lookup then return Commit() end
+		if not SearchInput(self:GetText(), "pick") then self:ClearFocus() end
+	end)
 	edit:SetScript("OnEscapePressed", function(self)
+		StopLookup()
 		row._draft = nil
 		local v = SafeCall(getInput)
 		edit:SetText(v ~= nil and tostring(v) or "")
@@ -3013,18 +3147,16 @@ function W:SelectInputButton(parent, selectLabel, valuesFn, getType, setType, in
 	row.SetDisabled = function(self, disabled)
 		self._disabled = disabled and true or false
 		if disabled then
+			StopLookup()
 			SetEditBoxEnabled(edit, false)
 			addBtn._disabled = true
 			T:SetTextColor(addLabel, "disabled")
-			T:SetTextColor(typeText, "disabled")
 		else
 			SetEditBoxEnabled(edit, true)
 			addBtn._disabled = false
 			T:SetTextColor(addLabel, "text")
-			T:SetTextColor(typeText, "text")
 		end
-		T:SetTextColor(typeLabel, disabled and "disabled" or "text")
-		T:SetTextColor(idLabel, disabled and "disabled" or "text")
+		if selector then selector:SetDisabled(disabled) end
 	end
 
 	row.list = list
@@ -3049,6 +3181,10 @@ local ignoreKeys = {
 local function CancelKeybindingCapture(row)
 	if not row then return end
 	row.waitingForKey = nil
+	if row._watchModifier then
+		row.button:UnregisterEvent("MODIFIER_STATE_CHANGED")
+		row._watchModifier = nil
+	end
 	if row.button then
 		row.button:EnableKeyboard(false)
 		if row.button.UnlockHighlight then
@@ -3069,7 +3205,7 @@ function W:CancelActiveKeybinding()
 	end
 end
 
-function W:Keybinding(parent, text, get, set, tooltipFn)
+function W:Keybinding(parent, text, get, set, tooltipFn, singleKey)
 	local row = CreateFrame("Frame", nil, parent, nil, "widgets:39")
 	local hasLabel = type(text) == "string" and text ~= ""
 	row:SetHeight(hasLabel and 44 or 24)
@@ -3144,6 +3280,12 @@ function W:Keybinding(parent, text, get, set, tooltipFn)
 
 	local function OnKeyDown(_, key)
 		if not row.waitingForKey then return end
+		if singleKey then
+			if key == "UNKNOWN" or key:match("^BUTTON%d") then return end
+			FinishCapture(key)
+			ApplyKeyVisual(get())
+			return
+		end
 		local keyPressed = key
 		if keyPressed == "ESCAPE" then
 			keyPressed = ""
@@ -3163,6 +3305,7 @@ function W:Keybinding(parent, text, get, set, tooltipFn)
 	end
 
 	local function OnMouseDown(_, buttonName)
+		if singleKey then return end
 		if buttonName == "LeftButton" or buttonName == "RightButton" then
 			return
 		elseif buttonName == "MiddleButton" then
@@ -3189,12 +3332,21 @@ function W:Keybinding(parent, text, get, set, tooltipFn)
 		W:CloseOpenDropdown()
 		row.waitingForKey = true
 		activeKeybinding = row
+		if singleKey then
+			row._watchModifier = true
+			button:RegisterEvent("MODIFIER_STATE_CHANGED")
+		end
 		button:EnableKeyboard(true)
 		msgframe:ClearAllPoints()
 		msgframe:SetPoint("BOTTOM", button, "TOP", 0, 4)
 		msgframe:SetWidth(math.max(280, (button:GetWidth() or 200) + 20))
 		msgframe:Show()
 	end)
+	if singleKey then
+		button:SetScript("OnEvent", function(_, event, key, down)
+			if event == "MODIFIER_STATE_CHANGED" and down == 1 then OnKeyDown(nil, key) end
+		end)
+	end
 	button:SetScript("OnKeyDown", OnKeyDown)
 	button:SetScript("OnMouseDown", OnMouseDown)
 	button:SetScript("OnEnter", function(self)

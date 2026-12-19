@@ -288,11 +288,20 @@ local function MakeSlot(parent, iconPath, labelText)
 	bg:SetVertexColor(SLOT_FILL[1], SLOT_FILL[2], SLOT_FILL[3], SLOT_FILL[4])
 	f.bg = bg
 
-	local icon = f:CreateTexture(nil, "ARTWORK")
+	local icon = f:CreateTexture(nil, "BORDER")
 	icon:SetTexture(iconPath or "Interface\\Icons\\INV_Misc_QuestionMark")
 	icon:SetPoint("CENTER", f, "CENTER", 0, 0)
 	f.icon = icon
 	f.auraIcon = icon
+	f._plateAuraPreview = true
+	local style = SarychUI_InterfaceStyle
+	if style and style.SetPlateAuraActive then
+		style:SetPlateAuraActive(f, true)
+		local pool = SarychUI.OptionsPool
+		if pool and pool.records[f] then
+			pool:OnRelease(f, function(owner) style:SetPlateAuraActive(owner, false) end)
+		end
+	end
 	f._sampleTexture = iconPath
 	-- Rectangular player textures can extend beyond their slot. Outline the
 	-- visible texture on a higher frame level so none of the four sides is covered.
@@ -487,6 +496,7 @@ function Preview:Create(parent, tab, noticeText)
 	local centerContainer = CreateFrame("Frame", nil, auraRoot, nil, "plates_auras.layout_preview:6")
 	centerContainer:SetFrameLevel((stage:GetFrameLevel() or 1) + 3)
 	local control = MakeSlot(centerContainer, SampleIcon("control", 118))
+	local secondControl = MakeSlot(centerContainer, SampleIcon("control", 33786))
 	local cast = MakeSlot(centerContainer, SampleIcon("cast", 15487))
 
 	local mobilityContainer = CreateFrame("Frame", nil, auraRoot, nil, "plates_auras.layout_preview:7")
@@ -503,17 +513,17 @@ function Preview:Create(parent, tab, noticeText)
 	end
 
 	auraRoot.centerContainer, auraRoot.mobilityContainer, auraRoot.playerFrame = centerContainer, mobilityContainer, playerFrame
-	host._slots = {control=control, cast=cast, mobility=mobility, other=other, player=playerSlots}
+	host._slots = {control=control, secondControl=secondControl, cast=cast, mobility=mobility, other=other, player=playerSlots}
 	local glow = SarychUI.PlatesAurasGlow
 	local function PaintNativeBorders(selected, resolved)
 		local enabled = ReadDisplay().nativeDebuffColors == true
 		local apply = SarychUI.Frameworks.ApplyDebuffTypeBorder
-		local samples = {control="Magic", cast="Magic", mobility="none", player="none"}
+		local samples = {control="Magic", secondControl="Magic", cast="Magic", mobility="none", player="none"}
 		for group, entry in pairs(host._slots) do
 			local slots = group == "player" and entry or {entry}
 			for _, slot in ipairs(slots) do
 				local debuffType, harmful = samples[group], samples[group] ~= nil
-				if slot == selected then
+				if slot == selected or slot == host._duplicateSpellIcon then
 					local lib = LibStub and LibStub("LibAuraInfo-1.0", true)
 					debuffType = lib and lib.GetDebuffType and lib:GetDebuffType(slot.spellID)
 					local kind = resolved and resolved.type
@@ -529,37 +539,30 @@ function Preview:Create(parent, tab, noticeText)
 		end
 	end
 	local function StopSelectedSpell()
-		local slot = host._selectedSpellIcon
-		if slot and glow then glow.Stop(slot) end
+		if not glow then return end
+		if host._selectedSpellIcon then glow.Stop(host._selectedSpellIcon) end
+		if host._duplicateSpellIcon then glow.Stop(host._duplicateSpellIcon) end
 	end
-	local function RestoreSelectedSpell()
-		local slot = host._selectedSpellIcon
+	local function CanShowSlot(slot)
+		if slot == playerSlots[1] then
+			return Num(LiveOr("MAX_PLAYER_AURAS", ReadSizes().MAX_PLAYER_AURAS), 6) > 0
+		end
+		for group, entry in pairs(host._slots) do
+			if entry == slot then return SarychUI.IsPlateAuraGroupEnabled(group) end
+		end
+	end
+	local function RestoreSelectedSpell(slot)
 		if not slot then return end
-		StopSelectedSpell()
+		if glow then glow.Stop(slot) end
 		slot.icon:SetTexture(slot._sampleTexture)
 		slot.spellID = nil
 		-- Restore a disabled spell's sample without overriding a hidden player row.
-		if slot ~= playerSlots[1] or Num(LiveOr("MAX_PLAYER_AURAS", ReadSizes().MAX_PLAYER_AURAS), 6) > 0 then
+		if CanShowSlot(slot) then
 			slot:Show()
 		end
-		host._selectedSpellIcon = nil
 	end
-	host.RefreshSelectedSpell = function()
-		local owner = Module()
-		local id = Preview._spellMode and Preview._selectedSpell
-		local data = id and owner and owner:GetSpellData()[id]
-		local db = SarychUI.db and SarychUI.db.profile.modules.plates_auras
-		local override = id and db and db.spells and db.spells[id]
-		local resolved = {}
-		for key, value in pairs(data or {}) do resolved[key] = value end
-		for key, value in pairs(override or {}) do resolved[key] = value end
-		local group = Preview._selectedGroup
-		local slot = data and (group == "player" and playerSlots[1] or host._slots[group])
-		if host._selectedSpellIcon ~= slot then RestoreSelectedSpell() end
-		if not slot then PaintNativeBorders(); return end
-		host._selectedSpellIcon = slot
-		slot.spellID = id
-		PaintNativeBorders(slot, resolved)
+	local function PaintSpell(slot, id, resolved, db)
+		if not slot then return end
 		slot.icon:SetTexture(select(3, GetSpellInfo(id)) or "Interface\\Icons\\INV_Misc_QuestionMark")
 		if not slot.border then
 			-- Reuse the real aura glow renderer on the existing layout slot.
@@ -579,22 +582,65 @@ function Preview:Create(parent, tab, noticeText)
 		if resolved.removed or resolved.enabled == false or resolved.enabled == 0
 			or (db and (db.enabled == false or db.enabled == 0)) then
 			slot:Hide()
-			StopSelectedSpell()
+			if glow then glow.Stop(slot) end
 			return
 		end
-		if slot ~= playerSlots[1] or Num(LiveOr("MAX_PLAYER_AURAS", ReadSizes().MAX_PLAYER_AURAS), 6) > 0 then
+		if CanShowSlot(slot) then
 			slot:Show()
 		end
-		if not host:IsVisible() or not slot:IsVisible() then StopSelectedSpell(); return end
+		if not host:IsVisible() or not slot:IsVisible() then
+			if glow then glow.Stop(slot) end
+			return
+		end
 		if glow then glow.Start(slot, resolved) end
 	end
-	local cooldownSlots = {control, cast, mobility, other}
+	local function Highlight(slot, group, extra)
+		local active = IsActive(group) or slot == extra or slot == host._selectedSpellIcon
+		ApplySlotStyle(slot, active)
+		slot:SetAlpha(((not Preview._selectedGroup or active) and ACTIVE_A or DIM_A) * (host._layerAlpha or 1))
+	end
+	local function SlotFor(group)
+		if not SarychUI.IsPlateAuraGroupEnabled(group) then return end
+		return group == "player" and playerSlots[1] or host._slots[group]
+	end
+	host.RefreshSelectedSpell = function()
+		local owner = Module()
+		local id = Preview._spellMode and Preview._selectedSpell
+		local data = id and owner and owner:GetSpellData()[id]
+		local db = SarychUI.db and SarychUI.db.profile.modules.plates_auras
+		local override = id and db and db.spells and db.spells[id]
+		local resolved = {}
+		for key, value in pairs(data or {}) do resolved[key] = value end
+		for key, value in pairs(override or {}) do resolved[key] = value end
+		local slot, extra
+		if data then
+			local groups = SarychUI.PlateAuraGroupByType
+			slot = SlotFor(groups[SarychUI.PlateAuraDisplayType(resolved.type)] or Preview._selectedGroup)
+			if resolved.duplicateType then extra = SlotFor(groups[resolved.duplicateType]) end
+			if extra == slot then extra = nil end
+		end
+		if host._selectedSpellIcon ~= slot then RestoreSelectedSpell(host._selectedSpellIcon) end
+		if host._duplicateSpellIcon ~= extra then RestoreSelectedSpell(host._duplicateSpellIcon) end
+		host._selectedSpellIcon, host._duplicateSpellIcon = slot, extra
+		if slot then slot.spellID = id end
+		if extra then extra.spellID = id end
+		Highlight(control, "control", extra)
+		Highlight(secondControl, "control", extra)
+		Highlight(cast, "cast", extra)
+		Highlight(mobility, "mobility", extra)
+		Highlight(other, "other", extra)
+		for _, player in ipairs(playerSlots) do Highlight(player, "player", extra) end
+		PaintNativeBorders(slot, resolved)
+		PaintSpell(slot, id, resolved, db)
+		PaintSpell(extra, id, resolved, db)
+	end
+	local cooldownSlots = {control, secondControl, cast, mobility, other}
 	for _, slot in ipairs(playerSlots) do tinsert(cooldownSlots, slot) end
-	local timerOptions = {context="auraTracking"}
+	local timerOptions = {context="nameplateAuras"}
 	local function ClearSlotSweep(slot)
 		if SarychUI.TextureCooldown then SarychUI.TextureCooldown.Clear(slot) end
 		-- Keep native/custom borders above the artwork even without a cooldown.
-		slot.icon:SetDrawLayer("ARTWORK")
+		slot.icon:SetDrawLayer("BORDER")
 		slot.bg:Show()
 	end
 	local function ClearSlotCooldown(slot)
@@ -696,8 +742,15 @@ function Preview:Create(parent, tab, noticeText)
 
 		-- centerContainer: CENTER of plate TOP + CentrY (in-game).
 		-- Preview uses 1:1 offsets; clamp so icons stay inside the stage.
-		local centerW = szControl + szCast + 4
-		local centerH = math_max(szControl, szCast)
+		local enabled = SarychUI.IsPlateAuraGroupEnabled
+		local showControl, showCast = enabled("control"), enabled("cast")
+		local showOther, showMobility = enabled("other"), enabled("mobility")
+		local function PairSize(a, b)
+			return math_max(1, a + b + (a > 0 and b > 0 and 4 or 0)), math_max(1, a, b)
+		end
+		local centerW, centerH = PairSize(showControl and szControl or 0, showCast and szCast or 0)
+		local showSecond = showControl and disp.secondControl == true
+		if showSecond then centerW = centerW + szControl + 4 end
 		centerContainer:SetScale(scale)
 		centerContainer:ClearAllPoints()
 		centerContainer:SetSize(centerW, centerH)
@@ -708,6 +761,10 @@ function Preview:Create(parent, tab, noticeText)
 		control:SetSize(szControl, szControl)
 		ApplySlotIconGeometry(control, szControl)
 		control:SetPoint("LEFT", centerContainer, "LEFT", 0, 0)
+		secondControl:ClearAllPoints()
+		secondControl:SetSize(szControl, szControl)
+		ApplySlotIconGeometry(secondControl, szControl)
+		secondControl:SetPoint("LEFT", control, "RIGHT", 4, 0)
 
 		cast:ClearAllPoints()
 		cast:SetSize(szCast, szCast)
@@ -716,8 +773,7 @@ function Preview:Create(parent, tab, noticeText)
 
 		-- mobilityContainer: LEFT of plate RIGHT + RightX/RightY.
 		-- In-game when both shown: Other then Mobility (left -> right), gap 4.
-		local rightW = szOther + szMob + 4
-		local rightH = math_max(szOther, szMob)
+		local rightW, rightH = PairSize(showOther and szOther or 0, showMobility and szMob or 0)
 		mobilityContainer:SetScale(scale)
 		mobilityContainer:ClearAllPoints()
 		mobilityContainer:SetSize(rightW, rightH)
@@ -732,7 +788,7 @@ function Preview:Create(parent, tab, noticeText)
 		mobility:ClearAllPoints()
 		mobility:SetSize(szMob, szMob)
 		ApplySlotIconGeometry(mobility, szMob)
-		mobility:SetPoint("LEFT", other, "RIGHT", 4, 0)
+		mobility:SetPoint("LEFT", showOther and other or mobilityContainer, showOther and "RIGHT" or "LEFT", showOther and 4 or 0, 0)
 
 		-- playerFrame: TOP of centerContainer BOTTOM + PlayerOffsetY.
 		-- Growth bonus is in pixel sizes; SetScale only carries display.scale (like in-game).
@@ -743,11 +799,13 @@ function Preview:Create(parent, tab, noticeText)
 			playerFrame:ClearAllPoints()
 
 			if altRight then
-				-- Mirrors the in-game alternative shape: a two-column block hanging off
-				-- the right container. The preview always draws the mob/other icons, so
-				-- it shows the lifted case.
+				-- Lift the player block only when a right-hand category is visible.
 				playerFrame:SetSize(math_max(2 * playerFrameW + spacing, 1), playerFrameH)
-				playerFrame:SetPoint("BOTTOMLEFT", mobilityContainer, "TOPLEFT", 0, spacing)
+				if showOther or showMobility then
+					playerFrame:SetPoint("BOTTOMLEFT", mobilityContainer, "TOPLEFT", 0, spacing)
+				else
+					playerFrame:SetPoint("BOTTOMLEFT", mobilityContainer, "BOTTOMLEFT", 0, 0)
+				end
 			else
 				playerFrame:SetSize(math_max(maxPlayer * playerFrameW, 1), playerRowH)
 				playerFrame:SetPoint("TOP", centerContainer, "BOTTOM", playerExtraX, playerOffY + playerExtraY)
@@ -805,27 +863,7 @@ function Preview:Create(parent, tab, noticeText)
 			if not altRight then Anchor(playerFrame, "player", ReadLayoutSlot("player").offsetX or 0, playerOffY) end
 		end
 
-		-- Highlight + dim.
-		ApplySlotStyle(control, IsActive("control"))
-		ApplySlotStyle(cast, IsActive("cast"))
-		ApplySlotStyle(mobility, IsActive("mobility"))
-		ApplySlotStyle(other, IsActive("other"))
-		local playerActive = IsActive("player")
-		for i = 1, maxPlayer do
-			ApplySlotStyle(playerSlots[i], playerActive)
-		end
-
-		local layerA = math_max(0, math_min(1, alpha))
-		local function SlotAlpha(name)
-			return ((not Preview._selectedGroup or IsActive(name)) and ACTIVE_A or DIM_A) * layerA
-		end
-		control:SetAlpha(SlotAlpha("control"))
-		cast:SetAlpha(SlotAlpha("cast"))
-		mobility:SetAlpha(SlotAlpha("mobility"))
-		other:SetAlpha(SlotAlpha("other"))
-		for i = 1, maxPlayer do
-			playerSlots[i]:SetAlpha(((not Preview._selectedGroup or playerActive) and ACTIVE_A or DIM_A) * layerA)
-		end
+		host._layerAlpha = math_max(0, math_min(1, alpha))
 		-- Soft-dim whole containers when their group isn't active.
 		centerContainer:SetAlpha(1)
 		mobilityContainer:SetAlpha(1)
@@ -843,6 +881,14 @@ function Preview:Create(parent, tab, noticeText)
 		-- Changing the selected spell only replaces its slot's artwork/glow;
 		-- tab selection itself must not change the composition's geometry.
 		local bounds = LocalBounds(stage)
+		local function Visible(frame, on)
+			if on then frame:Show() else frame:Hide() end
+		end
+		Visible(control, showControl)
+		Visible(secondControl, showSecond)
+		Visible(cast, showCast)
+		Visible(other, showOther)
+		Visible(mobility, showMobility)
 		local left, right, bottom, top
 		local function Include(region)
 			if not region or not region:IsShown() then return end
@@ -855,7 +901,7 @@ function Preview:Create(parent, tab, noticeText)
 		end
 		if not native then Include(plate) end
 		Include(plate.health); Include(plate.border); Include(plate.nameFs); Include(plate.level); Include(plate.distance)
-		Include(control); Include(cast); Include(other); Include(mobility)
+		Include(control); Include(secondControl); Include(cast); Include(other); Include(mobility)
 		for i = 1, maxPlayer do Include(playerSlots[i]); Include(playerSlots[i].icon) end
 		if left then
 			local width, height = math_max(1, right-left), math_max(1, top-bottom)

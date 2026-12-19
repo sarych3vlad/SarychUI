@@ -9,10 +9,117 @@ local CLASS_LABEL_KEYS = {
 	WARLOCK = "ui.options_a0ec787cf6", DRUID = "ui.options_3aece036e2",
 }
 local TAB_ICON = "|TInterface\\AddOns\\SarychUI\\media\\components\\modules\\nameplates\\engines\\elvui\\Media\\Textures\\nameplates:20:20:0:0:256:128:0:38:45:81|t "
-local selectedSpell, newSpellID, selectedClass, viewClass = nil, "", "MAGE", nil
+local selectedSpell, newSpellID, viewClass = nil, "", nil
 local classes = { "DEATHKNIGHT", "DRUID", "HUNTER", "MAGE", "PALADIN", "PRIEST", "ROGUE", "SHAMAN", "WARLOCK", "WARRIOR", "OTHER" }
 
 local function DB() return extension:GetDB() end
+local function CopyList(source)
+    local result = {}
+    for key, value in pairs(source) do
+        result[key] = type(value) == "table" and CopyList(value) or value
+    end
+    return result
+end
+local function EditingEnemies()
+    return extension.spellAudience == "enemies"
+end
+local function SpellList()
+    local db = DB()
+    if not db.enemySpells then db.enemySpells = CopyList(db.spells or {}) end
+    if extension.spellAudience == "interrupts" then return extension:GetSeparateInterrupts(db) or db.enemySpells end
+    return EditingEnemies() and db.enemySpells or db.spells
+end
+local function NewSpellLookup()
+	local enemy = SUI.Data and SUI.Data.EnemyAbilities
+	-- Keep ranks distinct. The selected ID is the one saved in the tracker.
+	return SUI.OptionsSearch:NewSpellLookup(function() return SpellList() end, nil, enemy and enemy.Catalog)
+end
+
+-- Class tabs exclude General, which also lists racial and profession abilities.
+local function SpellbookClass(id)
+	if not (GetNumSpellTabs and GetSpellTabInfo and GetSpellLink and UnitClass) then return end
+	for tab = 2, GetNumSpellTabs() do
+		local _, _, offset, count = GetSpellTabInfo(tab)
+		if offset and count then
+			for i = offset + 1, offset + count do
+				local link = GetSpellLink(i, "spell")
+				if link and tonumber(link:match("spell:(%d+)")) == id then
+					local _, class = UnitClass("player")
+					if CLASS_LABEL_KEYS[class] then return class end
+				end
+			end
+		end
+	end
+end
+
+local function SpellClass(id)
+	local data = SUI.Data or {}
+	local party, enemy = data.PartyAbilities, data.EnemyAbilities
+	if party and party.items and party.items[id] then return "OTHER" end
+	local canonical = enemy and enemy.Aliases and enemy.Aliases[id] or id
+	local record = enemy and enemy.Catalog and enemy.Catalog[canonical]
+	if record and record.class then
+		return CLASS_LABEL_KEYS[record.class] and record.class or "OTHER"
+	end
+	-- A lower rank may be absent from the alias table. For ranked spells
+	-- only, accept a unique class with the same localized name and icon.
+	local name, rank, icon = GetSpellInfo(id)
+	local candidate
+	local function Check(other, class)
+		if other == id or other == canonical then return class end
+		if not rank or rank == "" or not icon or candidate == "OTHER" then return end
+		local otherName, _, otherIcon = GetSpellInfo(other)
+		if name == otherName and icon == otherIcon then
+			candidate = (candidate and candidate ~= class) and "OTHER" or class
+		end
+	end
+	for class, list in pairs(party and party.presets or {}) do
+		for _, preset in ipairs(list) do
+			if Check(preset[1], class) then return class end
+		end
+	end
+	for class, list in pairs(SUI.NameplateGCDSpells or {}) do
+		for _, spell in ipairs(list) do
+			if Check(spell, class) then return class end
+		end
+	end
+	return SpellbookClass(id) or candidate or "OTHER"
+end
+
+-- Seed new entries only. The optional client API returns base cooldown and GCD
+-- in milliseconds. Never use an active cooldown or the second return value.
+local function InitialCooldown(id)
+	local getBase = SUI.NativeAPI and SUI.NativeAPI:GetFunction("GetSpellBaseCooldown")
+	if getBase then
+		local ok, ms = pcall(getBase, id)
+		if ok and type(ms) == "number" and ms >= 0 and ms <= 1200000 then
+			if ms == 0 then return 0 end
+			return math.max(1, math.floor(ms / 1000 + 0.5))
+		end
+	end
+	local data = SUI.Data
+	local enemy = data and data.EnemyAbilities
+	local canonical = enemy and enemy.Aliases and enemy.Aliases[id] or id
+	local party = data and data.PartyAbilities
+	local rules = party and party.cooldownRules
+	local rule = rules and (rules[id] or rules[canonical])
+	local entry = enemy and enemy.Catalog and enemy.Catalog[canonical]
+	if rule and rule.base then return rule.base end
+	if entry and entry.base then return entry.base end
+	local race = party and party.raceBySpell and party.raceBySpell[id]
+	local arena = data and data.ArenaTrinkets
+	local racial = race and arena and arena.racialSpells[arena.raceFileToKey[race]]
+	if racial and (racial.id == id or race == "Draenei" or race == "Orc" or race == "BloodElf") then
+		return racial.cd
+	end
+	for _, list in pairs(party and party.presets or {}) do
+		for _, preset in ipairs(list) do
+			if preset[1] == id then return preset[2] end
+		end
+	end
+	return 0
+end
+
 local function ApplySpell()
 	extension:RefreshConfig()
 	if SUI.PartyAbilitiesPreview then SUI.PartyAbilitiesPreview:RefreshAll(true) end
@@ -27,7 +134,7 @@ local function RefreshAppearance()
 end
 local function Spell()
 	local db = DB()
-	return db and db.spells and selectedSpell and db.spells[selectedSpell]
+	return db and selectedSpell and SpellList()[selectedSpell]
 end
 local function GlowKind()
 	local spell = Spell()
@@ -64,9 +171,11 @@ local function Layout()
 	db.layouts[kind] = db.layouts[kind] or {}
 	return db.layouts[kind]
 end
+
 local function Range(key, label, min, max, step, order)
 	return { type = "range", name = function() return L[label] end, min = min, max = max,
 		step = step, order = order,
+		disabled = key == "perRow" and function() return Layout().adaptiveTwoRows == true end or nil,
 		get = function() return tonumber(Layout()[key]) or ({ x = 2, y = 0, size = 24, spacing = 2, perRow = 6 })[key] end,
 		set = function(_, value) Layout()[key] = value; Refresh() end }
 end
@@ -91,14 +200,20 @@ function extension:GetOptions(forGroupFrames)
 		end
 	end
 	local db = DB()
-	if not viewClass then
-		viewClass = selectedSpell and db.spells[selectedSpell] and db.spells[selectedSpell].class
-			or selectedClass
+	local interrupts = self.GetSeparateInterrupts and self:GetSeparateInterrupts(db)
+	if self.spellAudience == "interrupts" and not interrupts then self.spellAudience = "enemies" end
+	local function VisibleSpell(data)
+		return (data.class or "OTHER") == viewClass
 	end
-	if not selectedSpell or not db.spells[selectedSpell] or db.spells[selectedSpell].class ~= viewClass then
+	local configured = SpellList()
+	if not viewClass then
+		viewClass = selectedSpell and configured[selectedSpell] and configured[selectedSpell].class
+			or "MAGE"
+	end
+	if not selectedSpell or not configured[selectedSpell] or not VisibleSpell(configured[selectedSpell]) then
 		selectedSpell = nil
-		for id, data in pairs(db.spells) do
-			if data.class == viewClass then selectedSpell = id; break end
+		for id, data in pairs(configured) do
+			if VisibleSpell(data) then selectedSpell = id; break end
 		end
 	end
 	local classValues = { __order = classes }
@@ -146,13 +261,14 @@ function extension:GetOptions(forGroupFrames)
                     get = function() return DB().trinketsInsideFrame == true end,
                     set = function(_, value) DB().trinketsInsideFrame = value and true or false; Refresh() end },
 				showPlayer = { type = "toggle", name = function() return L["PA_ShowPlayer"] end, order = 3,
-					get = function() return DB().showPlayer ~= false end,
+					hidden = function() return extension:PlayerFrameHidden() end,
+					get = function() return DB().showPlayer ~= false and not extension:PlayerFrameHidden() end,
 					set = function(_, value) DB().showPlayer = value; Refresh() end },
 			} },
 			position = { type = "group", name = function() return L["PA_Position"] end, order = 20, args = {
 				preview = { type = "description", name = "", order = 1, width = "full",
 					suiPreview = "PartyAbilitiesPreview" },
-				controls = { type = "group", inline = true, name = "", order = 2, suiTwoCol = true, args = {
+				controls = { type = "group", inline = true, name = function() return L["Appearance"] end, order = 2, suiTwoCol = true, args = {
 					side = { type = "select", name = function() return L["PA_Side"] end, order = 1,
 						values = { LEFT = L["PA_Left"], RIGHT = L["PA_Right"], TOP = L["PA_Up"], BOTTOM = L["PA_Down"],
 							__order = { "LEFT", "RIGHT", "TOP", "BOTTOM" } },
@@ -168,6 +284,11 @@ function extension:GetOptions(forGroupFrames)
 					spacing = Range("spacing", "PA_Spacing", 0, 30, 1, 5),
 					perRow = Range("perRow", "PA_PerRow", 1, 20, 1, 6),
 					size = Range("size", "PA_Size", 12, 128, 1, 7),
+					adaptiveTwoRows = { type = "toggle", order = 8,
+						name = function() return L["PA_AdaptiveTwoRows"] end,
+						desc = function() return L["PA_AdaptiveTwoRowsDesc"] end,
+						get = function() return Layout().adaptiveTwoRows == true end,
+						set = function(_, value) Layout().adaptiveTwoRows = value and true or false; Refresh() end },
 				} },
 				cooldownEdge = { type = "toggle", name = function() return L["PA_CooldownEdge"] end, order = 4,
 					get = function() return Layout().cooldownEdge == true end,
@@ -175,26 +296,40 @@ function extension:GetOptions(forGroupFrames)
 			} },
 			spells = { type = "group", name = function() return L["PA_Spells"] end,
 				order = 30, suiTwoPane = true, suiKeepEmptyTwoPane = true, args = {
-				newID = { type = "input", name = function() return L["PA_SpellID"] end, order = 1,
+				newID = { type = "input", name = "ui.plates_auras.spell_filter", order = 1,
+					_inputSearch = NewSpellLookup,
 					get = function() return newSpellID end,
 					set = function(_, value) newSpellID = value end },
-				newClass = { type = "select", name = function() return L["PA_Class"] end, order = 2,
-					values = classValues, get = function() return selectedClass end,
-					set = function(_, value) selectedClass = value end },
 				add = { type = "execute", name = function() return L["PA_Add"] end, order = 3,
 					func = function()
-						local id = tonumber(newSpellID)
-						if not id or id <= 0 or id ~= math.floor(id) or not GetSpellInfo(id) then
+						local id = SUI.OptionsSearch:DraftSpellID(newSpellID)
+						if not id or id <= 0 or id > 2147483647 or id ~= math.floor(id) or not GetSpellInfo(id) then
 							SUI:Print(L["PA_InvalidID"]); return
 						end
-					DB().spells[id] = DB().spells[id] or { class = selectedClass, cooldown = 0,
-							order = 100, enabled = true, glowWhen = "cooldown" }
-						selectedSpell = id; viewClass = DB().spells[id].class or selectedClass
+						local spells = SpellList()
+						if EditingEnemies() and DB().enemyRemoved then DB().enemyRemoved[id] = nil end
+						if not spells[id] then
+							local party = SUI.Data and SUI.Data.PartyAbilities
+							local race = party and party.raceBySpell and party.raceBySpell[id]
+							spells[id] = { class = race and "OTHER" or SpellClass(id), race = race,
+								cooldown = InitialCooldown(id), order = 100, enabled = true, glowWhen = "cooldown" }
+						end
+						selectedSpell = id; viewClass = spells[id].class or "OTHER"
 						newSpellID = ""; Rebuild(id)
 					end },
 				remove = { type = "execute", name = function() return L["PA_Remove"] end, order = 99, width = "full",
 					disabled = function() return not Spell() end,
-					func = function() if selectedSpell then DB().spells[selectedSpell] = nil; selectedSpell = nil; Rebuild() end end },
+					func = function()
+                        if not selectedSpell then return end
+                        if EditingEnemies() then
+                            local db = DB()
+                            db.enemyRemoved = db.enemyRemoved or {}
+                            db.enemyRemoved[selectedSpell] = true
+                        end
+                        SpellList()[selectedSpell] = nil
+                        selectedSpell = nil
+                        Rebuild()
+                    end },
 				spellEnabled = { type = "toggle", name = function() return L["PA_SpellEnabled"] end, order = 10,
 					disabled = function() return not Spell() end,
 					get = function() return Spell() and Spell().enabled ~= false end,
@@ -229,7 +364,7 @@ function extension:GetOptions(forGroupFrames)
 						min = 12, max = 64, step = 1, disabled = function() return not Spell() end,
 						get = function()
 							local spell = Spell()
-							return (spell and tonumber(spell.size)) or 24
+							return (spell and tonumber(spell.size)) or (EditingEnemies() and DB().enemyMode == "plates" and (DB().plateLayout and DB().plateLayout.size or 22)) or 24
 						end,
 						set = function(_, value)
 							local spell = Spell()
@@ -276,6 +411,10 @@ function extension:GetOptions(forGroupFrames)
 						Spell().highlightColor = { r, g, b, a }
 						ApplySpell()
 					end },
+				glowStartAnim = { type = "toggle", name = "ui.glow.start_animation", order = 5.4,
+					hidden = function() return GlowKind() ~= "proc" end,
+					get = function() return Spell() and Spell().glowStartAnim ~= false end,
+					set = function(_, value) Spell().glowStartAnim = not not value; ApplySpell() end },
 				glowDuration = { type = "range", name = function() return SUI:T("ui.cooldowns.glow_cycle_duration") end,
                     order = 5.5, min = 0.1, max = 5, step = 0.1,
                     hidden = function() return GlowKind() ~= "proc" end,
@@ -337,6 +476,7 @@ function extension:GetOptions(forGroupFrames)
 		},
 	}
 	if forGroupFrames then
+		group.args.position.args.controls.args.size.suiRowBreakAfter = true
 		group.args.general.args.enabled = group.args.enabled
 		group.args.enabled.name = SarychUI:T("ui.enable_a54eaf37")
 		group.args.enabled.order = 0
@@ -360,7 +500,7 @@ function extension:GetOptions(forGroupFrames)
 	local controls = { enabled = old.spellEnabled }
 	controls.enabled.name = function() return L["Enable"] end
 	for key, option in pairs(old) do
-		if key ~= "newID" and key ~= "newClass" and key ~= "add"
+		if key ~= "newID" and key ~= "add"
 			and key ~= "spellEnabled" then controls[key] = option end
 	end
 	old.newID.suiSaveButton = L["PA_Add"]
@@ -369,10 +509,24 @@ function extension:GetOptions(forGroupFrames)
 		newSpellID = value or ""
 		old.add.func()
 	end
-	spells.args = {
+	local audiences = { allies = "ui.cooldown_tracking.allies", enemies = "ui.cooldown_tracking.enemies",
+		__order = {"allies", "enemies"} }
+	if interrupts then
+		audiences.interrupts = SUI:T("interrupts")
+		audiences.__order[3] = "interrupts"
+	end
+	local shared = {
+		audience = { type = "select", order = 0, width = "full", suiFullRow = true,
+			name = "ui.cooldown_tracking.audience", values = audiences,
+			get = function() return self.spellAudience or "allies" end,
+			set = function(_, value)
+				self.spellAudience = value
+				selectedSpell, newSpellID = nil, ""
+				Rebuild()
+			end },
 		addSpell = { type = "group", inline = true, suiOneRowAdd = true,
 			name = function() return L["PA_AddSpell"] end, order = 1,
-			args = { spellType = old.newClass, spellID = old.newID } },
+			args = { spellID = old.newID } },
 		configure = { type = "group", inline = true, suiSelectWithButton = true,
 			name = function() return L["PA_ConfigureSpells"] end, order = 2,
 			args = { select = { type = "select", order = 1,
@@ -381,7 +535,7 @@ function extension:GetOptions(forGroupFrames)
 				set = function(_, value) viewClass = value; selectedSpell = nil; Rebuild() end },
 				button = { type = "execute", order = 2, name = function() return L["PA_Default"] end,
 					confirm = function() return L["PA_ResetConfirm"] end,
-					func = function() extension:ResetSpellDefaults(); selectedSpell = nil; Rebuild() end } } },
+					func = function() extension:ResetSpellDefaults(self.spellAudience); selectedSpell = nil; Rebuild() end } } },
 	}
 	spells.suiBindListRefresh = function(refresh)
 		refreshList = refresh
@@ -390,15 +544,15 @@ function extension:GetOptions(forGroupFrames)
 		end
 	end
 	PopulateSpells = function()
-		spells.args = { addSpell = spells.args.addSpell, configure = spells.args.configure }
-		for id, data in pairs(DB().spells) do
-			if data.class == viewClass then
+		spells.args = { audience = shared.audience, addSpell = shared.addSpell, configure = shared.configure }
+		for id, data in pairs(SpellList()) do
+			if VisibleSpell(data) then
 				local spellID = id
 				spells.args["spell" .. spellID] = { type = "group", order = tonumber(data.order) or 100,
-					name = function() return extension:EntryLabel(spellID, DB().spells[spellID]) end,
-					icon = function() return extension:EntryIcon(spellID, DB().spells[spellID]) end,
+					name = function() return extension:EntryLabel(spellID, SpellList()[spellID]) end,
+					icon = function() return extension:EntryIcon(spellID, SpellList()[spellID]) end,
 					desc = function()
-						local spell = DB().spells[spellID]
+						local spell = SpellList()[spellID]
 						if spell and spell.item then return "Item: " .. spell.item end
 						return "ID: " .. spellID
 					end,

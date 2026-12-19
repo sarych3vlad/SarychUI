@@ -229,10 +229,35 @@ local function Wake()
     end
 end
 
+-- Indirect units have no Blizzard frame in layeredUnits. Share the loss driver.
+function UFL:TrackHealthLoss(owner, loss)
+    if loss.animationStartTime then
+        activeLoss[owner] = loss
+        Wake()
+    end
+end
+
 -- Bit 1 = health, bit 2 = resource. Avoid allocating per-event records.
 local function Mark(unit, mask)
     if dirty[unit] ~= mask then dirty[unit] = dirty[unit] and 3 or mask end
     Wake()
+end
+
+function UFL:RefreshArenaEffects()
+    demo, arenaTestLossElapsed = nil, 0
+    for i = 1, 5 do
+        local unit = "arena" .. i
+        local f = GetUnitFrameByUnit(unit)
+        if f then
+            activeLoss[f] = nil
+            f._uflArenaTestIndex = nil
+            self:ClearFrameEffects(f)
+            if self:IsFrameEffectsEnabled(f) and f.unit and f:IsVisible() then
+                RefreshUnitFrameLayers(f, "UFL_SETTINGS", unit)
+                Mark(unit, 3)
+            end
+        end
+    end
 end
 
 function UFL:QueueVehicleRefresh()
@@ -301,6 +326,20 @@ local function RefreshVisual(unit, unitFrame, mask)
     end
     local arena = unit:match("^arena%d+$")
     local testIndex = arena and ArenaTestIndex(unitFrame)
+    if arena and not UFL:IsFrameEffectsEnabled(unitFrame) then
+        if demo == unitFrame then demo, arenaTestLossElapsed = nil, 0 end
+        activeLoss[unitFrame] = nil
+        if unitFrame._uflArenaTestIndex or (loss and loss.animationStartTime) then
+            unitFrame._uflArenaTestIndex = nil
+            UFL:ClearFrameEffects(unitFrame)
+        end
+        -- Keep the test opponents' static health even without animated layers.
+        if testIndex and testIndex > 1 and healthbar then
+            healthbar:SetMinMaxValues(0,100)
+            healthbar:SetValue(arenaTestHealthSamples[testIndex])
+        end
+        return
+    end
     if unitFrame._uflVisualSuspended then
         unitFrame._uflVisualSuspended = nil
         mask = 3
@@ -347,7 +386,7 @@ Flush = function(_, elapsed)
         demo, healthColorPending, healthColorAll = nil, false, false
     else
         if demo then
-            if not demo:IsVisible() or ArenaTestIndex(demo) ~= 2 then
+            if not demo:IsVisible() or ArenaTestIndex(demo) ~= 2 or not UFL:IsFrameEffectsEnabled(demo) then
                 demo, arenaTestLossElapsed = nil, 0
             else
                 arenaTestLossElapsed = arenaTestLossElapsed + (elapsed or 0)

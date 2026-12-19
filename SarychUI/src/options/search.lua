@@ -12,6 +12,11 @@ local upper = {"А","Б","В","Г","Д","Е","Ё","Ж","З","И","Й","К","Л",
 local small = {"а","б","в","г","д","е","е","ж","з","и","й","к","л","м","н","о","п","р","с","т","у","ф","х","ц","ч","ш","щ","ъ","ы","ь","э","ю","я","і","ї","є","ґ","á","é","í","ó","ú","ü","ñ"}
 for i, char in ipairs(upper) do caseMap[char] = small[i] end
 caseMap["ё"] = "е"
+for capital, smallLetter in pairs({
+    ["À"]="à", ["Â"]="â", ["Ä"]="ä", ["Ã"]="ã", ["Ç"]="ç", ["È"]="è", ["Ê"]="ê",
+    ["Ë"]="ë", ["Î"]="î", ["Ï"]="ï", ["Ô"]="ô", ["Ö"]="ö", ["Õ"]="õ", ["Œ"]="œ",
+    ["Ù"]="ù", ["Û"]="û", ["Ÿ"]="ÿ", ["ẞ"]="ß",
+}) do caseMap[capital] = smallLetter end
 local altAliases = { ["фде"]="alt", ["альт"]="alt", ["алт"]="alt" }
 -- Explicit bytes: Windows Lua character classes can classify UTF-8 bytes as punctuation.
 local WORD_PATTERN = "[a-z0-9\128-\255]+"
@@ -25,10 +30,104 @@ local function Plain(text)
         :gsub("[ \t\r\n]+", " "):gsub("^ +", ""):gsub(" +$", ""))
 end
 
-function Search:Normalize(text)
+function Search:FoldPlain(text)
     -- Lua 5.1's C-locale lower() can corrupt UTF-8 bytes on Windows.
-    return (Plain(text):gsub("[A-Z]", lower):gsub("[\194-\244][\128-\191]+", caseMap)
-        :gsub(WORD_PATTERN, altAliases))
+    return (text:gsub("[A-Z]", lower):gsub("[\194-\244][\128-\191]+", caseMap))
+end
+
+function Search:Fold(text)
+    return self:FoldPlain(Plain(text))
+end
+
+-- Keep the draft unambiguous across type changes and options rebuilds.
+local function SpellDraft(id)
+    return GetSpellInfo(id).." ("..id..")"
+end
+
+function Search:DraftSpellID(text)
+    local id = tonumber(text)
+    if id then return id end
+    local name, digits = text:match("^(.+) %((%d+)%)$")
+    if digits and GetSpellInfo(tonumber(digits)) == name then return tonumber(digits) end
+end
+
+-- GetSpellLink(name) only covers spells known to the character. Search the
+-- client's localized names in slices, including unlearned enemy abilities.
+-- Retain only hits for the last completed query while this input is mounted.
+function Search:NewSpellLookup(getSpells, aliases, records)
+    local search = self
+    aliases = aliases or {}
+    local previous, hits
+    return function(text)
+        local query = search:Fold(text)
+        if query == "" or search:DraftSpellID(text) then return end
+        local exact, prefix, partial, seen = {}, {}, {}, {}
+        local function Match(id)
+            id = aliases[id] or id
+            if not id or seen[id] then return end
+            local name = GetSpellInfo(id)
+            if not name then return end
+            local folded = search:FoldPlain(name)
+            local at = folded:find(query, 1, true)
+            if not at then return end
+            seen[id] = true
+            local bucket = folded == query and exact or at == 1 and prefix or partial
+            bucket[#bucket+1] = id
+        end
+        local function Label(id)
+            local name, rank, icon = GetSpellInfo(id)
+            local image = icon and ("|T"..icon..":16|t ") or ""
+            local suffix = rank and rank ~= "" and (" ("..rank..")") or ""
+            return image.."|cffffd700"..id.."|r  "..name..suffix
+        end
+        local subset = previous and query:find(previous, 1, true) and hits
+        -- Seed the first suggestions from the addon and spellbook, including
+        -- custom IDs outside the stock client range. Numeric entry is uncapped.
+        local cursor, limit = 1, subset and #subset or 100000
+        local seed = not subset and (records or {})
+        local key
+        local function Results()
+            local ids = {}
+            for _, bucket in ipairs({exact, prefix, partial}) do
+                for _, id in ipairs(bucket) do ids[#ids+1] = id end
+            end
+            return { keys=ids, label=Label, draft=SpellDraft, choice=#exact == 1 and exact[1] or (#ids == 1 and ids[1]) }
+        end
+        if GetSpellLink then
+            local ok, link = pcall(GetSpellLink, text)
+            if ok and type(link) == "string" then Match(tonumber(link:match("spell:(%d+)"))) end
+        end
+        return function()
+            local start = debugprofilestop and debugprofilestop()
+            if seed then
+                for i=1,512 do
+                    key = next(seed, key)
+                    if not key then
+                        seed = nil
+                        for id in pairs(getSpells() or {}) do Match(id) end
+                        if next(seen) then return nil, Results() end
+                        break
+                    end
+                    Match(key)
+                end
+                if seed then return end
+            end
+            local stop = math.min(cursor + 4095, limit)
+            while cursor <= stop do
+                Match(subset and subset[cursor] or cursor)
+                cursor = cursor + 1
+                if start and cursor % 128 == 0 and debugprofilestop() - start >= 2 then break end
+            end
+            if cursor <= limit then return end
+            local result = Results()
+            previous, hits = query, result.keys
+            return result
+        end
+    end
+end
+
+function Search:Normalize(text)
+    return (self:Fold(text):gsub(WORD_PATTERN, altAliases))
 end
 
 local function HasAlt(text)
