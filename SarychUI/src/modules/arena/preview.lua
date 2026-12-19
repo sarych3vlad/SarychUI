@@ -897,18 +897,18 @@ function Preview:Create(parent)
 				local texture = arenaModule and arenaModule.GetArenaSpecIcon
 					and arenaModule:GetArenaSpecIcon(row.class, row.spec)
 				if texture and arenaModule:PaintClassicSpecPortrait(row.specPortrait, texture) then
-					row.portrait:SetAlpha(0)
+					row.portrait:Hide()
 					row.specPortrait:Show()
 					row.classicSpecLabel:Show()
 				else
 					SetClassIcon(row.portrait, row.class)
-					row.portrait:SetAlpha(1)
+					row.portrait:Show()
 					row.specPortrait:Hide()
 					row.classicSpecLabel:Hide()
 				end
 			else
 				if not gladius then SetClassIcon(row.portrait, row.class) end
-				row.portrait:SetAlpha(1)
+				row.portrait:Show()
 				row.specPortrait:Hide()
 				row.classicSpecLabel:Hide()
 			end

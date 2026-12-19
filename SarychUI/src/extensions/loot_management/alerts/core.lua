@@ -17,6 +17,7 @@ local tInsert = table.insert;
 local tWipe = table.wipe;
 
 local private = select(2,...);
+local MatchLoot = SarychUI.LootMessages.Match
 local config = private.config;
 local mixin = private.Mixin;
 
@@ -39,36 +40,12 @@ local castbar_offset = config.castbar_offset;
 
 local LOOTALERT_NUM_BUTTONS = config.numbuttons;
 
-local function IsPlayerCastbarVisible()
-    local module = SarychUI and SarychUI.modules and SarychUI.modules.castbar
-    local bar
-    if module and module.GetStyleFrame then
-        bar = module:GetStyleFrame("player")
-    else
-        bar = CastingBarFrame
-    end
-    return bar and bar:IsVisible() and true or false
-end
-
--- Смещение по Y при показе кастбара: из SarychUI (вкладка Аддоны) или из config по умолчанию
-local function GetCastbarOffsetY()
-	local a = SarychUI and SarychUI.db and SarychUI.db.profile and SarychUI.db.profile.addons and SarychUI.db.profile.addons.pretty_lootalert
-	if a then
-		if a.castbarOffsetEnabled == false then
-			return 0
-		end
-		local v = a.castbarOffsetY
-		if v ~= nil then
-			return v
-		end
-	end
-	return castbar_offset
-end
-
-local function GetCastbarOffsetX()
-    local a = SarychUI and SarychUI.db and SarychUI.db.profile.addons and SarychUI.db.profile.addons.pretty_lootalert
-    if not a or a.castbarOffsetEnabled == false then return 0 end
-    return tonumber(a.castbarOffsetX) or 0
+-- The existing profile keys now position both live alerts and previews.
+local function GetLootOffsets()
+    local profile = SarychUI.db and SarychUI.db.profile
+    local opts = profile and profile.addons and profile.addons.pretty_lootalert
+    if opts and opts.castbarOffsetEnabled == false then return 0, 0 end
+    return tonumber(opts and opts.castbarOffsetX) or 0, tonumber(opts and opts.castbarOffsetY) or castbar_offset
 end
 
 -- /* api's */
@@ -352,7 +329,7 @@ end
 
 local previewButtons = {}
 
-local function AnchorButtons(buttons, count, preview)
+local function AnchorButtons(buttons, count)
 	-- Reserve the artwork outside the 276x96 template (legendary, recipe, PvP).
 	local left, right, top, bottom = 25, 18, 12, 16
 	local first, previous
@@ -381,10 +358,8 @@ local function AnchorButtons(buttons, count, preview)
 	-- until OnHide. Clamping each row separately would pile them up at the top.
 	first:SetClampRectInsets(-left, right, rise + top, -bottom)
 	first:SetClampedToScreen(true)
-	local x, y = point_x, point_y
-	if preview or IsPlayerCastbarVisible() then
-		x, y = x + GetCastbarOffsetX(), y + GetCastbarOffsetY()
-	end
+	local x, y = GetLootOffsets()
+	x, y = point_x + x, point_y + y
 	if DungeonCompletionAlertFrame1:IsShown() then
 		first:SetPoint("BOTTOM", DungeonCompletionAlertFrame1, "TOP", x, y)
 	else
@@ -393,9 +368,9 @@ local function AnchorButtons(buttons, count, preview)
 end
 
 function LootAlertFrameMixIn:AdjustAnchors()
-	AnchorButtons(self.alertButton, LOOTALERT_NUM_BUTTONS, false)
+	AnchorButtons(self.alertButton, LOOTALERT_NUM_BUTTONS)
 	if previewButtons[1] and previewButtons[1]:IsShown() then
-		AnchorButtons(previewButtons, #previewButtons, true)
+		AnchorButtons(previewButtons, #previewButtons)
 	end
 end
 
@@ -424,7 +399,7 @@ function LootAlertFrameMixIn:SetPreview(enabled)
 		-- The normal entrance animation chains into automatic dismissal.
 		button:Show()
 	end
-	AnchorButtons(previewButtons, #previewButtons, true)
+	AnchorButtons(previewButtons, #previewButtons)
 end
 
 function LootAlertFrame_OnLoad(self)
@@ -435,10 +410,6 @@ function LootAlertFrame_OnLoad(self)
 	self:RegisterEvent("CHAT_MSG_SYSTEM");
 	self:RegisterEvent("CHAT_MSG_MONEY");
 	self:RegisterEvent("UPDATE_BATTLEFIELD_STATUS");
-	self:RegisterEvent("UNIT_SPELLCAST_START");
-	self:RegisterEvent("UNIT_SPELLCAST_STOP");
-	self:RegisterEvent("UNIT_SPELLCAST_INTERRUPTED");
-	self:RegisterEvent("UNIT_SPELLCAST_FAILED");
 
 	mixin(self, LootAlertFrameMixIn);
 end
@@ -449,7 +420,7 @@ local function LootAlertFrame_HandleChatMessage(message)
 	end
 	local link, quantity, rollType, roll;
 
-	link = message:cmatch(LOOT_ROLL_YOU_WON)
+	link = MatchLoot(message, LOOT_ROLL_YOU_WON)
 	if link and expectations_list[link] then
 		rollType, roll = expectations_list[link][1], expectations_list[link][2];
 		expectations_list[link] = nil
@@ -459,7 +430,7 @@ local function LootAlertFrame_HandleChatMessage(message)
 	end
 
 	for rollType, pattern in pairs(patterns.rolled) do
-		local roll, link, player = message:cmatch(pattern);
+		local roll, link, player = MatchLoot(message, pattern);
 		if roll and player == playerName then
 			expectations_list[link] = {rollType, roll};
 			return;
@@ -467,7 +438,7 @@ local function LootAlertFrame_HandleChatMessage(message)
 	end
 
 	for rollType, pattern in pairs(patterns.won) do
-		local roll, link = message:cmatch(pattern);
+		local roll, link = MatchLoot(message, pattern);
 		if roll then
 			if rollType == LOOT_ROLL_TYPE_DISENCHANT then return end
 			return link, 1, rollType, roll;
@@ -481,14 +452,6 @@ function LootAlertFrame_OnEvent(self, event, ...)
 	if not IsEnabled() then
 		return;
 	end
-	if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED" then
-		local unit = ...;
-		if unit == "player" then
-			LootAlertFrameMixIn:AdjustAnchors();
-		end
-		return;
-	end
-	
 	local arg1 = ...
 	if event == "CHAT_MSG_LOOT" or event == "CHAT_MSG_SYSTEM" or event == "UI_INFO_MESSAGE" then
 		if type(arg1) ~= "string" then return end
@@ -599,13 +562,6 @@ function LootAlertFrame_OnUpdate(self, elapsed)
 	if not IsEnabled() then
 		return;
 	end
-    -- Visibility settles after spell events and can persist through fade-out.
-    -- Follow the active style, including channels and delayed DF creation.
-    local castbarVisible = IsPlayerCastbarVisible();
-    if self.castbarVisible ~= castbarVisible then
-        self.castbarVisible = castbarVisible;
-        LootAlertFrameMixIn:AdjustAnchors();
-    end
 	self.updateTime = self.updateTime - elapsed;
 	if self.updateTime <= 0 then
 		local alert = LootAlertFrameMixIn:CreateAlert();

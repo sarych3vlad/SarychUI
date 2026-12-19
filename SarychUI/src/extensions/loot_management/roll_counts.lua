@@ -12,52 +12,7 @@ local GetLocale = GetLocale
 local CreateFrame = CreateFrame
 local GetLootRollItemLink = GetLootRollItemLink
 
-do
-	if not string.cmatch then
-		local assert, unpack = assert, unpack
-		local sanitize_cache, capture_cache = {}, {}
-
-		local function SanitizePattern(pattern)
-			assert(pattern, "bad pattern")
-			if not sanitize_cache[pattern] then
-				local ret = pattern
-				ret = ret:gsub("([%+%-%*%(%)%?%[%]%^])", "%%%1")
-				ret = ret:gsub("%d%$", "")
-				ret = ret:gsub("(%%%a)", "(%1+)")
-				ret = ret:gsub("%%s%+", ".+")
-				ret = ret:gsub("%(.%+%)%(%%d%+%)", "%(.-%)%(%%d%+%)")
-				sanitize_cache[pattern] = ret
-			end
-			return sanitize_cache[pattern]
-		end
-
-		local function GetCaptures(pat)
-			if not capture_cache[pat] then
-				local result = {}
-				for capture_index in pat:gmatch("%%(%d)%$") do
-					tinsert(result, tonumber(capture_index))
-				end
-				capture_cache[pat] = #result > 0 and result
-			end
-			return capture_cache[pat]
-		end
-
-		function string.cmatch(str, pat)
-			local capture_indexes = GetCaptures(pat)
-			local sanitized_pat = SanitizePattern(pat)
-			if not capture_indexes then
-				return str:match(sanitized_pat)
-			end
-			local captures = { str:match(sanitized_pat) }
-			if #captures == 0 then return end
-			local result = {}
-			for current_index, capture in pairs(captures) do
-				result[capture_indexes[current_index]] = capture
-			end
-			return unpack(result)
-		end
-	end
-end
+local MatchLoot = SarychUI.LootMessages.Match
 
 local FALLBACK_FONT = "Fonts\\FRIZQT__.TTF"
 local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
@@ -467,16 +422,16 @@ end
 
 local function MatchChatPattern(msg, pat, selfOnly)
 	if not msg or not pat or pat == "" then return end
-	local useCmatch = pat:find("%%[sd]") or pat:find("%%%d%$")
-	if useCmatch then
+	local isTemplate = pat:find("%%[sd]") or pat:find("%%%d%$")
+	if isTemplate then
 		if selfOnly then
-			local itemToken = string.cmatch(msg, pat)
+			local itemToken = MatchLoot(msg, pat)
 			if itemToken then
 				return UnitName("player"), itemToken
 			end
 			return
 		end
-		local c1, c2 = string.cmatch(msg, pat)
+		local c1, c2 = MatchLoot(msg, pat)
 		if c1 and c2 then return c1, c2 end
 		return
 	end

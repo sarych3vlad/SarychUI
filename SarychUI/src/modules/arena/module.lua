@@ -836,21 +836,55 @@ function module:PlaceFirstArenaFrame()
 	frame:SetPoint("TOP", UIParent, "BOTTOMLEFT", x / ratio, (y - 8) / ratio)
 end
 
+function module:VisibleArenaBounds()
+	local parentScale = UIParent:GetEffectiveScale()
+	if not parentScale or parentScale <= 0 then return end
+	local left, bottom, right, top
+	local function Include(frame)
+		if not frame then return end
+		local l, b, r, t = frame:GetLeft(), frame:GetBottom(), frame:GetRight(), frame:GetTop()
+		local scale = frame:GetEffectiveScale()
+		if not (l and b and r and t and scale and scale > 0 and r > l and t > b) then return end
+		local ratio = scale / parentScale
+		l, b, r, t = l * ratio, b * ratio, r * ratio, t * ratio
+		left = left and math.min(left, l) or l
+		bottom = bottom and math.min(bottom, b) or b
+		right = right and math.max(right, r) or r
+		top = top and math.max(top, t) or t
+	end
+
+	if arenaTestContainer and arenaTestContainer:IsShown() then
+		for i = 1, 5 do
+			local frame = arenaTestFrames[i]
+			if frame and frame:IsVisible() then
+				Include(frame)
+				if frame._suiGladiusPet and frame._suiGladiusPet:IsShown() then Include(frame._suiGladiusPet) end
+				if i == 1 and classicTestPet and classicTestPet:IsShown() then Include(classicTestPet) end
+				if arenaTestCastbars[i] and arenaTestCastbars[i]:IsShown() then Include(arenaTestCastbars[i]) end
+				for _, suffix in ipairs({ "Trinket1", "Racial" }) do
+					local icon = _G["SarychUIArenaTestTrinket" .. i .. suffix]
+					if icon and icon:IsShown() then Include(icon) end
+				end
+			end
+		end
+	else
+		for i = 1, (MAX_ARENA_ENEMIES or 5) do
+			local frame = _G["ArenaEnemyFrame" .. i]
+			if frame and frame:IsVisible() then
+				Include(frame)
+				if frame._suiGladiusPet and frame._suiGladiusPet:IsShown() then Include(frame._suiGladiusPet) end
+			end
+		end
+	end
+	return left, bottom, right, top
+end
+
 function module:ClampArenaToScreen()
 	if not arenaContainer or (InCombatLockdown and InCombatLockdown()) then return end
 	local drag = SarychUI.DragMode and SarychUI.DragMode:GetFrameData("arenaContainer")
 	if drag and drag.isMoving then return end
-	local first = _G.ArenaEnemyFrame1
-	local last = _G.ArenaEnemyFrame5
-	if not first or not last then return end
-	local parentScale = UIParent:GetEffectiveScale()
-	local scale = first:GetEffectiveScale()
-	if not parentScale or parentScale <= 0 or not scale then return end
-	local ratio = scale / parentScale
-	local left, right = first:GetLeft(), first:GetRight()
-	local top, bottom = first:GetTop(), last:GetBottom()
-	if not (left and right and top and bottom) then return end
-	left, right, top, bottom = left * ratio, right * ratio, top * ratio, bottom * ratio
+	local left, bottom, right, top = self:VisibleArenaBounds()
+	if not left then return end
 	local width, height = UIParent:GetWidth(), UIParent:GetHeight()
 	local dx, dy = 0, 0
 	if right - left > width then
@@ -1014,7 +1048,8 @@ function module:ApplyContainerPosition()
     -- Проверяем, не происходит ли сейчас drag или только что был drag - если да, не применяем позицию
     -- Это предотвращает перезапись позиции во время drag и сразу после него
     local dragData = SarychUI.DragMode and SarychUI.DragMode:GetFrameData("arenaContainer")
-    if dragData and (dragData.isMoving or dragData.justDragged or dragData._settleUpdater) then return end
+    if dragData and (dragData.isMoving or dragData.justDragged
+        or (dragData._settleUpdater and dragData._settleUpdater:GetScript("OnUpdate"))) then return end
     
     -- Вычисляем дефолтную позицию если еще не вычислена
     if not arenaDefaultPosition then
@@ -1415,21 +1450,23 @@ local classicDeathIcons = {}
 local arenaCombatIcons = {}
 local classicSpecIcons = {}
 
-local function SetSpecCover(icon, cover)
+-- Range tinting reapplies cached vertex colors, including alpha. Use the
+-- texture's visibility for the cover and leave the secure unit button alone.
+local function SetPortraitCover(icon, cover)
 	local portrait = icon._portrait
 	if not portrait then return end
 	if cover then
-		if icon._savedAlpha == nil then icon._savedAlpha = portrait:GetAlpha() end
-		if portrait:GetAlpha() ~= 0 then portrait:SetAlpha(0) end
-	elseif icon._savedAlpha ~= nil then
-		portrait:SetAlpha(icon._savedAlpha)
-		icon._savedAlpha = nil
+		if icon._wasShown == nil then icon._wasShown = portrait:IsShown() and true or false end
+		if portrait:IsShown() then portrait:Hide() end
+	elseif icon._wasShown ~= nil then
+		if icon._wasShown and not portrait:IsShown() then portrait:Show() end
+		icon._wasShown = nil
 	end
 end
 
 function module:HideClassicSpecVisuals()
 	for _, icon in pairs(classicSpecIcons) do
-		SetSpecCover(icon, false)
+		SetPortraitCover(icon, false)
 		if icon.texture then icon.texture:Hide() end
 		if icon._frame then
 			icon._frame._suiClassicSpecTexture = nil
@@ -1490,7 +1527,7 @@ function module:UpdateClassicSpecVisuals()
 		if icon then
 			if texture then
 				if icon._portrait ~= portrait or icon._portraitParent ~= portrait:GetParent() then
-					SetSpecCover(icon, false)
+					SetPortraitCover(icon, false)
 					if icon.texture then icon.texture:Hide() end
 					icon.texture = portrait:GetParent():CreateTexture(nil, "ARTWORK", nil, 1)
 					icon.texture:SetSize(26, 26)
@@ -1513,7 +1550,7 @@ function module:UpdateClassicSpecVisuals()
 					end
 					icon._texture = textureKey
 				end
-				SetSpecCover(icon, specTexture ~= nil)
+				SetPortraitCover(icon, true)
 				icon.texture:Show()
 				frame._suiClassicPortraitTexture = icon.texture
 				frame._suiClassicSpecTexture = specTexture and icon.texture or nil
@@ -1540,7 +1577,7 @@ function module:UpdateClassicSpecVisuals()
 				if icon:GetAlpha() ~= frame:GetAlpha() then icon:SetAlpha(frame:GetAlpha()) end
 				if specTexture then icon:Show() else icon:Hide() end
 			else
-				SetSpecCover(icon, false)
+				SetPortraitCover(icon, false)
 				if frame then
 					frame._suiClassicSpecTexture = nil
 					frame._suiClassicPortraitTexture = nil
@@ -1978,14 +2015,15 @@ function module:Test(numOpponents)
 	if db and db.Trinkets then self:ShowTestTrinkets(numOpponents, db.Trinkets) end
 	local abilities = SarychUI.extensions and SarychUI.extensions.party_abilities
 	if abilities and abilities.RefreshConfig then abilities:RefreshConfig() end
-	if SarychUI.DragMode then
-		SarychUI.DragMode:RefreshDragOverlay("arenaContainer")
-	end
 	if GladiusIcons() and self.UpdateGladiusVisuals then self:UpdateGladiusVisuals() end
 	self:UpdateArenaAppearance()
 	if self.Diminishings then self.Diminishings:Refresh() end
 	if self.ProcTrinkets then self.ProcTrinkets:Refresh() end
-	
+	self:ClampArenaToScreen()
+	if SarychUI.DragMode then
+		SarychUI.DragMode:RefreshDragOverlay("arenaContainer")
+	end
+
 	return true
 end
 
@@ -3149,45 +3187,7 @@ end
 -- The container is an unprotected position editor; arena unit buttons stay in
 -- Blizzard's protected hierarchy.
 local function ArenaDragBounds()
-	local parentScale = UIParent:GetEffectiveScale()
-	if not parentScale or parentScale <= 0 then return end
-	local left, bottom, right, top
-	local function Include(frame)
-		if not frame then return end
-		local l, b, r, t = frame:GetLeft(), frame:GetBottom(), frame:GetRight(), frame:GetTop()
-		local scale = frame:GetEffectiveScale()
-		if not (l and b and r and t and scale and scale > 0 and r > l and t > b) then return end
-		local ratio = scale / parentScale
-		l, b, r, t = l * ratio, b * ratio, r * ratio, t * ratio
-		left = left and math.min(left, l) or l
-		bottom = bottom and math.min(bottom, b) or b
-		right = right and math.max(right, r) or r
-		top = top and math.max(top, t) or t
-	end
-
-	if arenaTestContainer and arenaTestContainer:IsShown() then
-		for i = 1, 5 do
-			local frame = arenaTestFrames[i]
-			if frame and frame:IsVisible() then
-				Include(frame)
-				if frame._suiGladiusPet and frame._suiGladiusPet:IsShown() then Include(frame._suiGladiusPet) end
-				if i == 1 and classicTestPet and classicTestPet:IsShown() then Include(classicTestPet) end
-				if arenaTestCastbars[i] and arenaTestCastbars[i]:IsShown() then Include(arenaTestCastbars[i]) end
-				for _, suffix in ipairs({ "Trinket1", "Racial" }) do
-					local icon = _G["SarychUIArenaTestTrinket" .. i .. suffix]
-					if icon and icon:IsShown() then Include(icon) end
-				end
-			end
-		end
-	else
-		for i = 1, (MAX_ARENA_ENEMIES or 5) do
-			local frame = _G["ArenaEnemyFrame" .. i]
-			if frame and frame:IsShown() then
-				Include(frame)
-				if frame._suiGladiusPet and frame._suiGladiusPet:IsShown() then Include(frame._suiGladiusPet) end
-			end
-		end
-	end
+	local left, bottom, right, top = module:VisibleArenaBounds()
 	-- Keep the left snap corner fixed; trim only the right edge of the editor.
 	return left, bottom, right and right - 20, top
 end
@@ -3318,6 +3318,7 @@ function module:SetScale(value)
 	end
 	self:RefreshAttachedArenaScales()
 	if self.UpdateGladiusVisuals then self:UpdateGladiusVisuals() end
+	self:ClampArenaToScreen()
 	if SarychUI.DragMode then
 		SarychUI.DragMode:RefreshDragOverlay("arenaContainer")
 	end
@@ -3373,6 +3374,7 @@ function module:Enable()
 				eventFrame:UnregisterEvent("PLAYER_REGEN_ENABLED")
 				self:ApplyFrameSpacing()
 				if self.ApplyGladiusStyle then self:ApplyGladiusStyle() end
+				self:ClampArenaToScreen()
 				return
 			end
 			if event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" then
@@ -3399,6 +3401,7 @@ function module:Enable()
 			if event == "ARENA_OPPONENT_UPDATE" then
 				if select(2, IsInInstance()) == "arena" then
 					ArenaOpponentUpdate(addonName, updateReason)
+					self:ClampArenaToScreen()
 				end
 				self:UpdateArenaAppearance()
 				self:ScheduleSecureFramePaint()

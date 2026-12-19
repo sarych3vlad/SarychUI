@@ -5,6 +5,5 @@
 <Script file="Interface\FrameXML\GlobalStrings.lua"/>
 <Include file="Interface\FrameXML\UIPanelTemplates.xml"/>
 
-<Script file="util.lua"/>
 <Script file="C_LootHistory.lua"/>
 </Ui>

@@ -7323,7 +7323,10 @@ SarychUI.RegisterUIMap("enUS", {
 
     ["ui.options_448cd691ec"] = "Items: %d",
 
-    ["ui.options_464421ba3a"] = "Shift when the cast bar is shown",
+    ["ui.options_464421ba3a"] = "Enable offset",
+    ["ui.loot.offset_desc"] = "Move loot alerts and their previews together.",
+    ["ui.loot.offset_y_desc"] = "Positive values move alerts up, negative values move them down.",
+    ["ui.loot.castbar_offset_x_desc"] = "Positive values move alerts right, negative values move them left.",
 
     ["ui.options_471f9e4430"] = "Show pets",
 

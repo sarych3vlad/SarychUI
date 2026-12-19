@@ -143,6 +143,7 @@ function module:UpdateNativeTimerText(text, remaining, appearance)
         return false
     end
     local value, color, _, size = formatCooldownText(remaining, appearance)
+    if appearance and appearance.trimPadding then value = value:match("^%s*(.-)%s*$") end
     text:SetText(value)
     text:SetTextColor(color[1], color[2], color[3], color[4] or 1)
     text:Show()
@@ -386,6 +387,17 @@ local function UpdateGCDEdge(frame, state, now)
 end
 
 -- Per-frame update
+-- Group aura slots can shrink without changing the cooldown clock. Check
+-- their current icon size independently of the text refresh interval.
+local function GroupIconTooSmall(frame, owner)
+    if not owner then return false end
+    if timerContexts[frame] ~= "groupAuras" then
+        if not frame.__sary_partyAbility or SizeExempt(frame) then return false end
+    end
+    local limit = getSetting("minIconSize", 23)
+    return owner:GetWidth() < limit or owner:GetHeight() < limit
+end
+
 local function cooldown_OnUpdate(frame, elapsed, now)
     local state = ccState[frame]
     local textObj = state and state.text
@@ -402,6 +414,7 @@ local function cooldown_OnUpdate(frame, elapsed, now)
     if not isEnabledFlag or textureAlpha <= 0 or frame.__sary_cc_noCount
         or (not state.action and frame.IsVisible and not frame:IsVisible())
         or not AddonTimerAllowed(state)
+        or GroupIconTooSmall(frame, owner)
         or not WithinDisplayLimit(remain)
         or (state.native and frame.noCooldownCount) then
         if state.host and state.host:IsShown() then HideCountdown(state) end
@@ -781,7 +794,11 @@ end)
 -- Cooldown prototype. API reads recover native buttons already running at startup.
 function SarychUI_NotifyCooldown(frame, start, duration, enable, context)
     if context then module:SetTimerContext(frame, context) end
-    handleSetCooldown(frame, start, duration, enable)
+    local state = handleSetCooldown(frame, start, duration, enable)
+    if state and (context == "groupAuras" or frame.__sary_partyAbility) and GroupIconTooSmall(frame, frame:GetParent()) then
+        HideCountdown(state)
+        state.nextUpdate = 0
+    end
 end
 
 -- Transient cooldown owners can drop their widget without leaving an anchored

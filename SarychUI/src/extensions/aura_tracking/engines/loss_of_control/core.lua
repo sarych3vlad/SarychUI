@@ -87,10 +87,8 @@ local MECHANIC_ENRAGED          = 31;
 local TEXT_OVERRIDE = {
 	[33786] = LOSS_OF_CONTROL_DISPLAY_CYCLONE
 };
-local LOSS_OF_CONTROL_TIME_OFFSET = 0;
 local SINGLE_ICON_X = -62;
 local SINGLE_TEXT_LEFT = SINGLE_ICON_X + 24 + 8;
-local NAME_LEFT_NUDGE = -4;
 local DISPLAY_TYPE_FULL = 2;
 local DISPLAY_TYPE_ALERT = 1;
 local DISPLAY_TYPE_NONE = 0;
@@ -248,14 +246,10 @@ local function ApplyTextSizes(size)
 	timeLeft:SetHeight(math.max(timerSize, 20));
 	timeLeft.NumberText:ClearAllPoints();
 	timeLeft.NumberText:SetPoint("LEFT", timeLeft, "LEFT", 0, 0);
+	-- Both labels start at the same x. The timer has no icon padding.
+	timeLeft.secondsGap = math.max(1, math.floor(timerSize * 0.2 + 0.5));
 	timeLeft.SecondsText:ClearAllPoints();
-	timeLeft.SecondsText:SetPoint("LEFT", timeLeft.NumberText, "RIGHT", LOSS_OF_CONTROL_TIME_OFFSET, 0);
-	local previousNumber = timeLeft.NumberText:GetText();
-	timeLeft.NumberText:SetText(" ");
-	timeLeft.spaceWidth = timeLeft.NumberText:GetStringWidth() or 0;
-	timeLeft.NumberText:SetText(previousNumber or "");
-	timeLeft.secondsWidth = timeLeft.SecondsText:GetStringWidth();
-	timeLeft.baseNumberWidth = timeLeft.NumberText:GetStringWidth() + LOSS_OF_CONTROL_TIME_OFFSET;
+	timeLeft.SecondsText:SetPoint("LEFT", timeLeft.NumberText, "RIGHT", timeLeft.secondsGap, 0);
 	self.locTextSizesApplied = true;
 	return true;
 end
@@ -265,14 +259,13 @@ local function LayoutSingleTexts(self)
 	local timerSize = self.locTimerFontSize or DEFAULT_TIMER_FONT_SIZE;
 	local nameY = nameSize * 0.45 + 2;
 	local timerY = -(timerSize * 0.45 + 2);
-	local spaceWidth = self.TimeLeft and self.TimeLeft.spaceWidth or 0;
 	self.Icon:ClearAllPoints();
 	self.Icon:SetPoint("CENTER", self, "CENTER", SINGLE_ICON_X, 0);
 	self.AbilityName:ClearAllPoints();
 	self.AbilityName:SetJustifyH("LEFT");
-	self.AbilityName:SetPoint("LEFT", self, "CENTER", SINGLE_TEXT_LEFT + NAME_LEFT_NUDGE, nameY);
+	self.AbilityName:SetPoint("LEFT", self, "CENTER", SINGLE_TEXT_LEFT, nameY);
 	self.TimeLeft:ClearAllPoints();
-	self.TimeLeft:SetPoint("LEFT", self, "CENTER", SINGLE_TEXT_LEFT - spaceWidth, timerY);
+	self.TimeLeft:SetPoint("LEFT", self, "CENTER", SINGLE_TEXT_LEFT, timerY);
 end
 
 local function GetDisplayMode()
@@ -971,7 +964,7 @@ function LossOfControlFrame_OnAnimationFinished(self)
 	end
 end
 
-local timerAppearance = {context="auraTracking"};
+local timerAppearance = {context="auraTracking", trimPadding=true};
 function LossOfControlSetTimeLeft(self, timeRemaining)
 	local cc = SarychUI.modules and SarychUI.modules.cc;
 	local shown, color, size;
@@ -996,7 +989,7 @@ function LossOfControlSetTimeLeft(self, timeRemaining)
 	else
 		self.SecondsText:Hide();
 	end
-	self.numberWidth = self.NumberText:GetStringWidth() + LOSS_OF_CONTROL_TIME_OFFSET;
+	self.numberWidth = self.NumberText:GetStringWidth() + (seconds and self.secondsGap or 0);
 	self.secondsWidth = seconds and self.SecondsText:GetStringWidth() or 0;
 	self:SetWidth(math.max(1, self.numberWidth + self.secondsWidth));
 	self:Show();

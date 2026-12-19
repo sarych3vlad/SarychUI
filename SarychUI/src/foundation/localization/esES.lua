@@ -7103,7 +7103,10 @@ SarychUI.RegisterUIMap("esES", {
 
     ["ui.options_448cd691ec"] = "Objetos: %d",
 
-    ["ui.options_464421ba3a"] = "Desplazar al mostrar la barra de lanzamiento",
+    ["ui.options_464421ba3a"] = "Activar desplazamiento",
+    ["ui.loot.offset_desc"] = "Desplaza los avisos de botín y sus vistas previas.",
+    ["ui.loot.offset_y_desc"] = "Los valores positivos desplazan los avisos hacia arriba y los negativos hacia abajo.",
+    ["ui.loot.castbar_offset_x_desc"] = "Los valores positivos desplazan los avisos a la derecha y los negativos a la izquierda.",
 
     ["ui.options_471f9e4430"] = "Mostrar mascotas",
 

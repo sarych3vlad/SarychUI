@@ -1541,6 +1541,13 @@ function CompactUnitFrame_UtilSetDebuff(debuffFrame, unit, index, filter, isBoss
         debuffFrame.count:Hide();
     end
     debuffFrame:SetID(index);
+    -- Size the reused slot before notifying the timer, even for an unchanged aura.
+    if ( isBossAura ) then
+        local size = min(debuffFrame.baseSize + BOSS_DEBUFF_SIZE_INCREASE, debuffFrame.maxHeight);
+        debuffFrame:SetSize(size, size);
+    else
+        debuffFrame:SetSize(debuffFrame.baseSize, debuffFrame.baseSize);
+    end
     -- Re-evaluate on every assignment: pooled slots can switch from CC to a
     -- regular debuff. Preserve the actual aura duration, including DR.
     debuffFrame.cooldown.__sary_controlAura = SarychUI.Compat.SpellIsPriorityAura
@@ -1555,12 +1562,6 @@ function CompactUnitFrame_UtilSetDebuff(debuffFrame, unit, index, filter, isBoss
     local color = DebuffTypeColor[debuffType] or DebuffTypeColor["none"];
     debuffFrame.border:SetVertexColor(color.r, color.g, color.b);
     debuffFrame.isBossBuff = isBossBuff;
-    if ( isBossAura ) then
-        local size = min(debuffFrame.baseSize + BOSS_DEBUFF_SIZE_INCREASE, debuffFrame.maxHeight);
-        debuffFrame:SetSize(size, size);
-    else
-        debuffFrame:SetSize(debuffFrame.baseSize, debuffFrame.baseSize);
-    end
     debuffFrame:SetFrameStrata("MEDIUM");
     debuffFrame:Show();
 end

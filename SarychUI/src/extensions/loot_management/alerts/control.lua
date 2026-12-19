@@ -24,7 +24,7 @@ function owner:Applypretty_lootalert(forceOff)
     pretty_lootalertEnabled = enable and true or false
     local running = false
     if LootAlertFrame then
-        local events = {"CHAT_MSG_LOOT", "UI_INFO_MESSAGE", "CHAT_MSG_SYSTEM", "CHAT_MSG_MONEY", "UPDATE_BATTLEFIELD_STATUS", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED"}
+        local events = {"CHAT_MSG_LOOT", "UI_INFO_MESSAGE", "CHAT_MSG_SYSTEM", "CHAT_MSG_MONEY", "UPDATE_BATTLEFIELD_STATUS"}
         for _, event in ipairs(events) do
             if enable then LootAlertFrame:RegisterEvent(event) else LootAlertFrame:UnregisterEvent(event) end
         end
@@ -72,8 +72,8 @@ function owner:Getpretty_lootalertOptions()
 			},
 			castbarOffsetEnabled = {
 				type = "toggle",
-				name = "Смещать по Y при касте",
-				desc = "Когда отображается полоса заклинания игрока, сдвигать всплывающие уведомления о луте по вертикали, чтобы не перекрывали кастбар",
+				name = "ui.options_464421ba3a",
+				desc = "ui.loot.offset_desc",
 				order = 2,
 				width = "full",
 				disabled = function()
@@ -95,8 +95,8 @@ function owner:Getpretty_lootalertOptions()
 			},
 			castbarOffsetY = {
 				type = "range",
-				name = "Смещение Y при касте",
-				desc = "Дополнительный отступ по вертикали (пиксели), пока открыта полоса каста. Положительные значения сдвигают тосты выше, отрицательные - ниже.",
+				name = "ui.options_09d695be7c",
+				desc = "ui.loot.offset_y_desc",
 				order = 3,
 				min = -2000,
 				max = 2000,

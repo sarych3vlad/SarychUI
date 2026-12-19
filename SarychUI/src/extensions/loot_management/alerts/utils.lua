@@ -2,11 +2,7 @@
 -- /@ loot toast; // s0h2x, pretty_wow @/
 
 local _, private = ...;
-local assert, next, pairs = assert, next, pairs;
-local unpack = unpack;
-local tonumber = tonumber;
-local getmetatable = getmetatable;
-local tInsert = table.insert;
+local next, pairs = next, pairs;
 
 -- mixin frames to table
 private.Mixin = function(object, ...)
@@ -43,84 +39,4 @@ private.GetAmountBattlefieldBonus = function()
 	return hasWon, winHonorAmount, winArenaAmount;
 end
 
--- sanitizes and convert patterns into gmatch compatible ones
-local sanitize_cache = {};
-local function SanitizePattern(pattern)
-	assert(pattern, "bad argument #1 to \'SanitizePattern\' (string expected, got nil)");
-	if not sanitize_cache[pattern] then
-		-- @param [string] "pattern" - unformatted pattern
-		local ret = pattern;
-		-- remove '|3-formid(text)' grammar sequence (no need to handle this for this case)
-		-- ret = ret:gsub("%|3%-1%((.-)%)", "%1")
-		-- escape magic characters
-		ret = ret:gsub("([%+%-%*%(%)%?%[%]%^])", "%%%1");
-		-- remove capture indexes
-		ret = ret:gsub("%d%$", "");
-		-- catch all characters
-		ret = ret:gsub("(%%%a)", "%(%1+%)");
-		-- convert all %s to .+
-		ret = ret:gsub("%%s%+", ".+");
-		-- set priority to numbers over strings
-		ret = ret:gsub("%(.%+%)%(%%d%+%)", "%(.-%)%(%%d%+%)");
-		-- cache it
-		sanitize_cache[pattern] = ret;
-	end
-	-- returns: [string] simplified gmatch compatible pattern
-	return sanitize_cache[pattern];
-end
-
--- Personal receipt formats have one item and optionally one quantity.
--- Match the whole line and honor the physical order of localized %2$s / %1$d.
-function private.ItemMessagePattern(template)
-	if not template or template == "" then return end
-	local pattern = "^" .. SanitizePattern((template:gsub("%.", "%%."))) .. "$"
-	local countFirst = template:match("%%[%d%$]*([sd])") == "d"
-	return function(message)
-		local first, second = message:match(pattern)
-		if countFirst then return second, first end
-		return first, second
-	end
-end
-
-local capture_cache = {};
-local function GetCaptures(pat)
-	-- returns the indexes of a given regex pattern
-	-- @param [string] "pat" - unformatted pattern
-	if not capture_cache[pat] then
-		local result = {};
-		for capture_index in pat:gmatch("%%(%d)%$") do
-			capture_index = tonumber(capture_index);
-			tInsert(result, capture_index);
-		end
-		capture_cache[pat] = #result > 0 and result;
-	end
-	-- returns: [numbers] capture indexes
-	return capture_cache[pat];
-end
-
--- same as string.match but aware of capture indexes
-string.cmatch = function(str, pat)
-	-- @param [string] "str" - input string that should be matched
-	-- @param [string] "pat" - unformatted pattern
-	
-	-- read capture indexes:
-	local capture_indexes = GetCaptures(pat);
-	local sanitized_pat = SanitizePattern(pat);
-	
-	-- if no capture indexes then use original string.match
-	if not capture_indexes then
-		return str:match(sanitized_pat);
-	end
-	-- read captures
-	local captures = {str:match(sanitized_pat)};
-	if #captures == 0 then return; end
-	
-	-- put entries into the proper return values
-	local result = {};
-	for current_index, capture in pairs(captures) do
-		local correct_index = capture_indexes[current_index];
-		result[correct_index] = capture;
-	end
-	-- returns: [strings] matched string in capture order
-	return unpack(result);
-end
+private.ItemMessagePattern = SarychUI.LootMessages.ItemMessagePattern

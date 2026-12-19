@@ -1,3 +1,4 @@
+local MatchLoot = SarychUI.LootMessages.Match
 local _G, pairs, select = _G, pairs, select
 local tinsert = table.insert
 local UnitName, UnitClass = UnitName, UnitClass
@@ -54,7 +55,7 @@ local function GetItemIndex(itemLink, playerName)
       if playerName then
         -- если передано имя игрока, то ищем предмет, который этот игрок еще не разыграл
         local playerIdx = GetPlayerIndex(itemIdx, playerName)
-        if not itemData.players[playerIdx].rollType then
+        if playerIdx and not itemData.players[playerIdx].rollType then
           return itemIdx
         end
       else
@@ -148,7 +149,7 @@ f:SetScript('OnEvent', function(self, event, ...)
     local message = ...
 
     -- all passed
-    local itemLink = message:cmatch(LOOT_ROLL_ALL_PASSED)
+    local itemLink = MatchLoot(message, LOOT_ROLL_ALL_PASSED)
     if itemLink then
       local itemIdx = GetItemIndex(itemLink)
       if not itemIdx then return end
@@ -158,7 +159,7 @@ f:SetScript('OnEvent', function(self, event, ...)
     end
     -- you_won_no_spam
     for pattern, rollType in pairs(patterns.you_won_no_spam) do
-      local roll, itemLink = message:cmatch(_G[pattern])
+      local roll, itemLink = MatchLoot(message, _G[pattern])
       if roll then
         local playerName = UnitName('player')
         local itemIdx = GetItemIndex(itemLink, playerName)
@@ -175,7 +176,7 @@ f:SetScript('OnEvent', function(self, event, ...)
     end
     -- won_no_spam
     for pattern, rollType in pairs(patterns.won_no_spam) do
-      local playerName, roll, itemLink = message:cmatch(_G[pattern])
+      local playerName, roll, itemLink = MatchLoot(message, _G[pattern])
       if roll then
         local itemIdx = GetItemIndex(itemLink, playerName)
         if not itemIdx then return end
@@ -191,7 +192,7 @@ f:SetScript('OnEvent', function(self, event, ...)
     end
     -- you_roll
     for pattern, rollType in pairs(patterns.you_roll) do
-      local itemLink = message:cmatch(_G[pattern])
+      local itemLink = MatchLoot(message, _G[pattern])
       if itemLink then
         local itemIdx = GetItemIndex(itemLink, you_name)
         if not itemIdx then return end
@@ -203,7 +204,7 @@ f:SetScript('OnEvent', function(self, event, ...)
     end
     -- roll
     for pattern, rollType in pairs(patterns.roll) do
-      local playerName, itemLink = message:cmatch(_G[pattern])
+      local playerName, itemLink = MatchLoot(message, _G[pattern])
       if playerName then
         local itemIdx = GetItemIndex(itemLink, playerName)
         if not itemIdx then return end
@@ -215,22 +216,24 @@ f:SetScript('OnEvent', function(self, event, ...)
     end
     -- roll_result
     for pattern in pairs(patterns.roll_result) do
-      local roll, itemLink, playerName = message:cmatch(_G[pattern])
+      local roll, itemLink, playerName = MatchLoot(message, _G[pattern])
       if roll then
         local itemIdx = GetItemIndex(itemLink)
         if not itemIdx then return end
         local playerIdx = GetPlayerIndex(itemIdx, playerName)
+        if not playerIdx then return end
         local data_table = items_data[itemIdx]
         data_table.players[playerIdx].roll = tonumber(roll)
         return LootHistoryFrame_OnEvent(LootHistoryFrame, "LOOT_HISTORY_ROLL_CHANGED", itemIdx, playerIdx)
       end
     end
     -- you won
-    local itemLink = message:cmatch(LOOT_ROLL_YOU_WON)
+    local itemLink = MatchLoot(message, LOOT_ROLL_YOU_WON)
     if itemLink then
       local itemIdx = GetItemIndex(itemLink)
       if not itemIdx then return end
       local playerIdx = GetPlayerIndex(itemIdx, you_name)
+      if not playerIdx then return end
       local data_table = items_data[itemIdx]
       data_table.players[playerIdx].isWinner = true
       data_table.winnerIdx = playerIdx
@@ -238,11 +241,12 @@ f:SetScript('OnEvent', function(self, event, ...)
       return LootHistoryFrame_OnEvent(LootHistoryFrame, "LOOT_HISTORY_ROLL_COMPLETE")
     end
     -- won
-    local playerName, itemLink = message:cmatch(LOOT_ROLL_WON)
+    local playerName, itemLink = MatchLoot(message, LOOT_ROLL_WON)
     if itemLink then
       local itemIdx = GetItemIndex(itemLink)
       if not itemIdx then return end
       local playerIdx = GetPlayerIndex(itemIdx, playerName)
+      if not playerIdx then return end
       local data_table = items_data[itemIdx]
       data_table.players[playerIdx].isWinner = true
       data_table.winnerIdx = playerIdx

@@ -97,21 +97,10 @@ function module:RefreshCompactAuras(guid)
 end
 
 local function NewCenterAura(frame)
-    -- Keep the shade on LOW, below the MEDIUM aura row. Only the icon goes above it.
-    local shade = CreateFrame("Frame", nil, frame.healthBar)
-    shade:EnableMouse(false)
-    shade:SetFrameLevel(frame.overlay:GetFrameLevel() + 1)
-    shade:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
-    shade:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -1, 1)
-    local fill = shade:CreateTexture(nil, "BACKGROUND")
-    fill:SetAllPoints()
-    fill:SetTexture(0, 0, 0, 0.5)
-
     local view = CreateFrame("Frame", nil, frame.healthBar)
-    view.shade = shade
     view:EnableMouse(false)
     view:SetFrameStrata("HIGH")
-    view:SetFrameLevel(shade:GetFrameLevel() + 1)
+    view:SetFrameLevel(frame.overlay:GetFrameLevel() + 2)
     view.texture = view:CreateTexture(nil, "ARTWORK")
     view.texture:SetAllPoints()
     view.cooldown = CreateFrame("Cooldown", nil, view, "CooldownFrameTemplate")
@@ -139,7 +128,6 @@ function module:ClearCenterAura(frame)
     local view = frame._suiCenterAura
     frame._suiCenterID = nil
     view:Hide()
-    view.shade:Hide()
     SarychUI.CooldownSweep.Release(view.cooldown, "auraTracking")
     view.expires, view.duration = nil, nil
     SetAuraRow(frame, frame._suiBaseAuraSize, frame:GetHeight() - frame._suiAuraBottom - CUF_NAME_SECTION_SIZE)
@@ -228,7 +216,6 @@ function module:UpdateCenterAura(frame)
         frame.name:Hide()
         frame.statusText:Hide()
         frame.raidTargetIcon:Hide()
-        view.shade:Show()
         view:Show()
     end
     frame._suiCenterID = id
